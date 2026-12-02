@@ -60,6 +60,8 @@
       "showcase.sAutoUpdateSub": "Opt-in check via GitHub Releases on launch",
       "showcase.sLanguage": "Language",
       "showcase.sLanguageValue": "Follow System (5 Languages)",
+      "showcase.sTitleTruncation": "Title Truncation",
+      "showcase.sTitleTruncationValue": "Truncate Middle / Tail",
       "showcase.sOn": "ON",
       "showcase.sOff": "OFF",
       "showcase.sShortcut": "Shortcut",
@@ -92,7 +94,7 @@
       "capture.desc":
         "Choose List, Icon, or opt-in Capture View for the Window Switcher—and List or Capture View independently for the Search Launcher. In Capture View, live window thumbnails make multiple windows of the same app recognizable at a glance.",
       "capture.bullet1":
-        "Zero-latency display: opens immediately with cached thumbnails or placeholders and refreshes asynchronously in the background",
+        "Zero-latency display: opens immediately with cached thumbnails or placeholders and refreshes asynchronously while open",
       "capture.bullet2":
         "Switch styles and app grouping independently for the Switcher and Search Launcher right from the menu bar",
       "capture.bullet3":
@@ -250,6 +252,8 @@
       "showcase.sAutoUpdateSub": "起動時に GitHub Releases の最新安定版を確認（オプトイン）",
       "showcase.sLanguage": "言語",
       "showcase.sLanguageValue": "システム設定に従う（5 言語対応）",
+      "showcase.sTitleTruncation": "タイトルの省略位置",
+      "showcase.sTitleTruncationValue": "途中を省略 / 末尾を省略",
       "showcase.sOn": "ON",
       "showcase.sOff": "OFF",
       "showcase.sShortcut": "ショートカット",
@@ -282,7 +286,7 @@
       "capture.desc":
         "通常スイッチャーは「リスト型」「アイコン型」「キャプチャ表示型」の 3 種類、検索ランチャーも「リスト型」「キャプチャ表示型」を独立して選択可能。キャプチャ表示型では各ウィンドウの実際の見た目をプレビュー表示し、同じアプリの複数ウィンドウも一目で判別できます。",
       "capture.bullet1":
-        "ショートカット押下でキャッシュまたはプレースホルダーを即座に表示し、バックグラウンドで最新キャプチャへ滑らかに差し替え",
+        "ショートカット押下でキャッシュまたはプレースホルダーを即座に表示し、パネル表示中のみ非同期で最新キャプチャへ差し替え",
       "capture.bullet2":
         "メニューバーから通常スイッチャー・検索ランチャーそれぞれの表示形式とグルーピングを個別に切替可能",
       "capture.bullet3":
@@ -440,6 +444,8 @@
       "showcase.sAutoUpdateSub": "启动时通过 GitHub Releases 检查稳定版（可选）",
       "showcase.sLanguage": "语言",
       "showcase.sLanguageValue": "跟随系统（支持 5 种语言）",
+      "showcase.sTitleTruncation": "标题省略位置",
+      "showcase.sTitleTruncationValue": "省略中间 / 省略末尾",
       "showcase.sOn": "开",
       "showcase.sOff": "关",
       "showcase.sShortcut": "快捷键",
@@ -468,7 +474,7 @@
       "capture.titleAccent": "凭画面一眼识别。",
       "capture.desc":
         "窗口切换器支持列表、图标与可选截图视图，搜索启动器也独立支持列表与截图缩略图视图。开启截图视图后，即使同一应用有多个窗口也能一目了然。",
-      "capture.bullet1": "零延迟弹出：优先展示缓存或占位图标，并在后台异步刷新最新窗口截图",
+      "capture.bullet1": "零延迟弹出：优先展示缓存或占位图标，仅在面板显示期间异步刷新最新窗口截图",
       "capture.bullet2": "可直接通过菜单栏为切换器和启动器独立切换样式与按应用分组",
       "capture.bullet3": "屏幕录制权限严格遵循可选原则：列表与图标样式完全无需该权限",
       "capture.styleList": "列表",
@@ -601,6 +607,8 @@
       "showcase.sAutoUpdateSub": "啟動時透過 GitHub Releases 檢查穩定版（可選）",
       "showcase.sLanguage": "語言",
       "showcase.sLanguageValue": "跟隨系統（支援 5 種語言）",
+      "showcase.sTitleTruncation": "標題省略位置",
+      "showcase.sTitleTruncationValue": "省略中間 / 省略結尾",
       "showcase.sOn": "開",
       "showcase.sOff": "關",
       "showcase.sShortcut": "快捷鍵",
@@ -629,7 +637,7 @@
       "capture.titleAccent": "憑畫面一眼辨識。",
       "capture.desc":
         "視窗切換器支援清單、圖示與可選擷取檢視，搜尋啟動器亦可獨立選擇清單或縮圖擷取檢視，讓同一應用程式的多個視窗一目了然。",
-      "capture.bullet1": "零延遲開啟：立即顯示快取縮圖或預留圖示，並於背景非同步更新最新畫面",
+      "capture.bullet1": "零延遲開啟：立即顯示快取縮圖或預留圖示，僅於面板顯示期間非同步更新最新畫面",
       "capture.bullet2": "可由選單列獨立調整切換器與搜尋啟動器的顯示樣式及分組狀態",
       "capture.bullet3": "螢幕錄製權限嚴格採自願啟用制：清單與圖示模式完全無需該權限",
       "capture.styleList": "清單",
@@ -762,6 +770,8 @@
       "showcase.sAutoUpdateSub": "실행 시 GitHub Releases에서 최신 안정 버전 확인(선택)",
       "showcase.sLanguage": "언어",
       "showcase.sLanguageValue": "시스템 설정 따르기(5개 언어)",
+      "showcase.sTitleTruncation": "제목 생략 위치",
+      "showcase.sTitleTruncationValue": "가운데 생략 / 끝부분 생략",
       "showcase.sOn": "켬",
       "showcase.sOff": "끔",
       "showcase.sShortcut": "단축키",
@@ -790,7 +800,7 @@
       "capture.titleAccent": "화면 미리보기로 한눈에.",
       "capture.desc":
         "일반 전환기는 목록형·아이콘형·캡처 보기 3가지를, 검색 런처도 목록형·캡처 보기를 독립적으로 선택할 수 있습니다. 캡처 보기에서는 실제 창 썸네일로 같은 앱의 여러 창도 바로 구분할 수 있습니다.",
-      "capture.bullet1": "지연 없는 표시: 캐시된 썸네일이나 플레이스홀더를 먼저 띄우고 백그라운드에서 최신 캡처로 갱신",
+      "capture.bullet1": "지연 없는 표시: 캐시된 썸네일이나 플레이스홀더를 먼저 띄우고 패널 표시 중에만 비동기로 최신 캡처 갱신",
       "capture.bullet2": "메뉴 막대에서 일반 전환기와 검색 런처의 스타일·그룹화를 각각 즉시 변경",
       "capture.bullet3": "화면 기록 권한은 캡처 보기를 선택한 경우에만 선택적으로 사용(목록형·아이콘형에서는 불필요)",
       "capture.styleList": "목록형",

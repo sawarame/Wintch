@@ -1020,14 +1020,77 @@ html[data-theme="dark"] .demo-row:hover {
   }
 }
 
-/* アイコン型グリッド（グルーピング OFF） */
-.demo-icon-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+/* 固定グリッド共通（アイコン型・キャプチャ表示型、グルーピング ON/OFF 共通） */
+.demo-grid-stack {
+  --grid-gap: 10px;
+  --group-inset: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-gap);
   padding: 14px;
 }
 
+.demo-grid-row {
+  position: relative;
+}
+
+.demo-grid-row-items {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(var(--grid-cols, 3), minmax(0, 1fr));
+  gap: var(--grid-gap);
+}
+
+/* 2 枚以上ウィンドウを持つアプリグループの背面コンテナ枠（行またぎ開放エッジ・選択グループ強調対応） */
+.demo-grid-group-frame {
+  --col-w: calc((100% - (var(--grid-cols, 3) - 1) * var(--grid-gap)) / var(--grid-cols, 3));
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  top: calc(var(--group-inset) * -1);
+  bottom: calc(var(--group-inset) * -1);
+  left: calc(var(--seg-start, 0) * (var(--col-w) + var(--grid-gap)) - var(--group-inset));
+  width: calc(
+    var(--seg-span, 1) * var(--col-w) +
+    (var(--seg-span, 1) - 1) * var(--grid-gap) +
+    var(--group-inset) * 2
+  );
+  border-radius: 13px;
+  background: rgba(15, 23, 42, 0.065);
+  border: 1px solid rgba(15, 23, 42, 0.22);
+  transition: background-color 0.14s, border-color 0.14s;
+}
+
+html[data-theme="dark"] .demo-grid-group-frame {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.demo-grid-group-frame.is-highlighted {
+  background: rgba(37, 99, 235, 0.14);
+  border-width: 1.5px;
+  border-color: rgba(37, 99, 235, 0.6);
+}
+
+html[data-theme="dark"] .demo-grid-group-frame.is-highlighted {
+  background: rgba(96, 165, 250, 0.16);
+  border-color: rgba(96, 165, 250, 0.62);
+}
+
+.demo-grid-group-frame.is-open-leading {
+  border-left-width: 0;
+  border-top-left-radius: 2px;
+  border-bottom-left-radius: 2px;
+}
+
+.demo-grid-group-frame.is-open-trailing {
+  border-right-width: 0;
+  border-top-right-radius: 2px;
+  border-bottom-right-radius: 2px;
+}
+
+/* アイコン型タイル */
 .demo-icon-tile {
   position: relative;
   display: flex;
@@ -1036,16 +1099,23 @@ html[data-theme="dark"] .demo-row:hover {
   gap: 6px;
   padding: 12px 8px 10px;
   border: 1.5px solid transparent;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.04);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.045);
   color: inherit;
   cursor: pointer;
   text-align: center;
   transition: background-color 0.14s, border-color 0.14s;
 }
 
+.demo-icon-tile-media {
+  position: relative;
+  border-radius: 13px;
+  overflow: hidden;
+  display: inline-flex;
+}
+
 html[data-theme="dark"] .demo-icon-tile {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.055);
 }
 
 .demo-icon-tile:hover {
@@ -1084,14 +1154,7 @@ html[data-theme="dark"] .demo-icon-tile:hover {
   opacity: 0.9;
 }
 
-/* キャプチャ表示型グリッド（グルーピング OFF） */
-.capture-grid-stage {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  padding: 12px;
-}
-
+/* キャプチャ表示型カード */
 .capture-grid-card {
   position: relative;
   display: flex;
@@ -1105,6 +1168,12 @@ html[data-theme="dark"] .demo-icon-tile:hover {
   text-align: left;
   cursor: pointer;
   transition: background-color 0.14s, border-color 0.14s;
+}
+
+.capture-card-thumb-wrap {
+  position: relative;
+  border-radius: 7px;
+  overflow: hidden;
 }
 
 html[data-theme="dark"] .capture-grid-card {
@@ -1773,11 +1842,28 @@ html[data-theme="dark"] .settings-group {
   flex-shrink: 0;
 }
 
-/* キャプチャ表示カード（機能紹介用） */
+/* キャプチャ表示カード（機能紹介用・複数ウィンドウのグループ背面枠付き） */
 .capture-preview-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.65rem;
+}
+
+.capture-preview-group {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  padding: 4px;
+  margin: -4px;
+  border-radius: 15px;
+  border: 1.5px solid rgba(51, 102, 204, 0.55);
+  background: rgba(51, 102, 204, 0.08);
+}
+
+html[data-theme="dark"] .capture-preview-group {
+  border-color: rgba(96, 165, 250, 0.6);
+  background: rgba(96, 165, 250, 0.12);
 }
 
 .capture-preview-card {
@@ -1786,13 +1872,13 @@ html[data-theme="dark"] .settings-group {
   gap: 0.45rem;
   padding: 0.5rem;
   border: 1px solid var(--color-border);
-  border-radius: 12px;
+  border-radius: 11px;
   background: var(--color-surface);
 }
 
 .capture-preview-card.is-active {
   border-color: var(--color-primary);
-  background: rgba(51, 102, 204, 0.1);
+  background: rgba(51, 102, 204, 0.12);
   box-shadow: 0 4px 14px rgba(51, 102, 204, 0.14);
 }
 
@@ -2210,14 +2296,6 @@ html[data-theme="dark"] .settings-group {
   .bottom-cta-section {
     padding: 3.5rem 0;
   }
-
-  .capture-grid-stage {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .demo-icon-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 640px) {
@@ -2244,13 +2322,9 @@ html[data-theme="dark"] .settings-group {
     min-height: 380px;
   }
 
-  .capture-grid-stage,
-  .capture-preview-grid {
+  .capture-preview-grid,
+  .capture-preview-group {
     grid-template-columns: 1fr;
-  }
-
-  .demo-icon-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .settings-mock {

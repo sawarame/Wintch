@@ -14,7 +14,7 @@
 
   const RELEASES_API_URL = "https://api.github.com/repos/sawarame/Wintch/releases/latest";
   const RELEASES_PAGE_URL = "https://github.com/sawarame/Wintch/releases/latest";
-  const FALLBACK_VERSION = "v0.4.3";
+  const FALLBACK_VERSION = "v0.5.1";
   const VERSION_CACHE_KEY = "wintch-docs-latest-release";
   const VERSION_CACHE_TTL_MS = 10 * 60 * 1000;
 
@@ -568,86 +568,215 @@
     return ordered;
   }
 
+  /**
+   * 現在のビューポート幅と表示形式に応じたスイッチャーグリッドの列数を返す
+   * @param {"icon" | "capture"} style 表示形式
+   * @returns {number} 1 行あたりの列数
+   */
+  function getSwitcherGridColumns(style) {
+    const width = typeof window !== "undefined" ? window.innerWidth : 1200;
+    if (style === "icon") {
+      if (width <= 640) return 2;
+      if (width <= 900) return 3;
+      return 4;
+    }
+    if (width <= 640) return 1;
+    if (width <= 900) return 2;
+    return 3;
+  }
+
+  /**
+   * グルーピング済みアプリ一覧と列数から、2 枚以上ウィンドウを持つアプリのみの行単位背面枠セグメントを算出する
+   * @param {Array<{ app: string, items: Array<object> }>} groups アプリ単位のグループ配列
+   * @param {number} columns 1 行あたりの列数
+   * @param {number} selectedIndex 現在選択中の全体インデックス
+   * @returns {Record<number, Array<object>>} 行インデックスをキーとした背面枠セグメント配列マップ
+   */
+  function buildGridGroupSegmentsByRow(groups, columns, selectedIndex) {
+    const safeColumns = Math.max(1, columns);
+    const segmentsByRow = Object.create(null);
+    let cursor = 0;
+
+    for (let g = 0; g < groups.length; g += 1) {
+      const grp = groups[g];
+      const count = grp.items.length;
+      const groupStart = cursor;
+      const groupEnd = groupStart + count - 1;
+      cursor += count;
+
+      // 1 枚のみのアプリは単体タイル／カードとして表示し、背面枠の対象外とする
+      if (count < 2) continue;
+
+      const isHighlighted = selectedIndex >= groupStart && selectedIndex <= groupEnd;
+      const firstRow = Math.floor(groupStart / safeColumns);
+      const lastRow = Math.floor(groupEnd / safeColumns);
+
+      for (let row = firstRow; row <= lastRow; row += 1) {
+        const rowStartIndex = row * safeColumns;
+        const rowEndIndex = rowStartIndex + safeColumns - 1;
+        const segStartIndex = Math.max(groupStart, rowStartIndex);
+        const segEndIndex = Math.min(groupEnd, rowEndIndex);
+        const startColumn = segStartIndex - rowStartIndex;
+        const endColumn = segEndIndex - rowStartIndex;
+
+        if (!segmentsByRow[row]) segmentsByRow[row] = [];
+        segmentsByRow[row].push({
+          app: grp.app,
+          rowIndex: row,
+          startColumn: startColumn,
+          endColumn: endColumn,
+          columnSpan: endColumn - startColumn + 1,
+          continuesFromPreviousRow: segStartIndex > groupStart,
+          continuesToNextRow: segEndIndex < groupEnd,
+          isHighlighted: isHighlighted,
+        });
+      }
+    }
+
+    return segmentsByRow;
+  }
+
+  /**
+   * 固定グリッド（アイコン型／キャプチャ表示型）の HTML を構築する
+   * グルーピング ON 時は 2 枚以上ウィンドウを持つアプリのみ行単位の背面枠でまとめる
+   * @param {Array<object>} ordered 表示順に並んだウィンドウ配列
+   * @param {"icon" | "capture"} style 表示形式
+   * @returns {string} グリッド領域の HTML
+   */
+  function renderSwitcherGridHtml(ordered, style) {
+    const columns = getSwitcherGridColumns(style);
+    const groups = state.switcherGrouped ? groupWindowsByApp(state.windows) : [];
+    const segmentsByRow = state.switcherGrouped
+      ? buildGridGroupSegmentsByRow(groups, columns, state.selectedIndex)
+      : Object.create(null);
+    const totalRows = Math.ceil(ordered.length / columns);
+
+    let html =
+      '<div class="demo-grid-stack is-' +
+      style +
+      '" style="--grid-cols:' +
+      columns +
+      ';">';
+
+    for (let rowIndex = 0; rowIndex < totalRows; rowIndex += 1) {
+      const start = rowIndex * columns;
+      const end = Math.min(start + columns, ordered.length);
+      const segments = segmentsByRow[rowIndex] || [];
+
+      html += '<div class="demo-grid-row">';
+
+      // 複数ウィンドウグループの背面コンテナ枠（行またぎ時は開放エッジ表現）
+      for (let s = 0; s < segments.length; s += 1) {
+        const seg = segments[s];
+        const frameClasses = [
+          "demo-grid-group-frame",
+          seg.isHighlighted ? "is-highlighted" : "",
+          seg.continuesFromPreviousRow ? "is-open-leading" : "",
+          seg.continuesToNextRow ? "is-open-trailing" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+
+        html +=
+          '<div class="' +
+          frameClasses +
+          '" style="--seg-start:' +
+          seg.startColumn +
+          ";--seg-span:" +
+          seg.columnSpan +
+          ';" aria-hidden="true"></div>';
+      }
+
+      // 前面の固定グリッドアイテム列
+      html += '<div class="demo-grid-row-items">';
+      for (let i = start; i < end; i += 1) {
+        const w = ordered[i];
+        const isSel = i === state.selectedIndex;
+        const isClosing = state.closingId === w.id;
+
+        if (style === "capture") {
+          html +=
+            '<button type="button" class="capture-grid-card' +
+            (isSel ? " is-selected" : "") +
+            '" data-demo-select="' +
+            i +
+            '">' +
+            '<div class="capture-card-thumb-wrap">' +
+            renderThumbHtml(w, false) +
+            (isClosing ? '<div class="closing-overlay"><span class="closing-spinner"></span></div>' : "") +
+            "</div>" +
+            '<div class="capture-card-footer">' +
+            '<span class="demo-app-badge is-sm ' +
+            w.badgeClass +
+            '">' +
+            escapeHtml(w.code) +
+            "</span>" +
+            '<div class="capture-card-text">' +
+            '<div class="capture-card-app">' +
+            escapeHtml(w.app) +
+            "</div>" +
+            '<div class="capture-card-title">' +
+            escapeHtml(w.title) +
+            "</div>" +
+            "</div>" +
+            "</div>" +
+            "</button>";
+        } else {
+          html +=
+            '<button type="button" class="demo-icon-tile' +
+            (isSel ? " is-selected" : "") +
+            '" data-demo-select="' +
+            i +
+            '">' +
+            '<div class="demo-icon-tile-media">' +
+            '<span class="demo-app-badge is-xl ' +
+            w.badgeClass +
+            '">' +
+            escapeHtml(w.code) +
+            "</span>" +
+            (isClosing ? '<div class="closing-overlay"><span class="closing-spinner"></span></div>' : "") +
+            "</div>" +
+            '<div class="demo-icon-tile-app">' +
+            escapeHtml(w.app) +
+            "</div>" +
+            '<div class="demo-icon-tile-title">' +
+            escapeHtml(w.title) +
+            "</div>" +
+            "</button>";
+        }
+      }
+      html += "</div>";
+      html += "</div>";
+    }
+
+    html += "</div>";
+    return html;
+  }
+
+  /**
+   * 通常スイッチャー Showcase の HTML を生成する
+   * @returns {string} スイッチャー Showcase 領域の HTML
+   */
   function renderSwitcherStage() {
     const ordered = getSwitcherOrderedWindows();
     if (state.selectedIndex >= ordered.length) {
       state.selectedIndex = Math.max(0, ordered.length - 1);
     }
 
-    const isWide =
-      !state.switcherGrouped && (state.switcherStyle === "capture" || state.switcherStyle === "icon");
+    const isWide = state.switcherStyle === "capture" || state.switcherStyle === "icon";
     const isModified = state.windows.length < INITIAL_WINDOWS.length;
 
     let panelBody = "";
     if (ordered.length === 0) {
       panelBody = '<div class="launcher-empty">' + escapeHtml(t("showcase.emptySwitcher")) + "</div>";
-    } else if (!state.switcherGrouped && state.switcherStyle === "capture") {
-      // グルーピング OFF のキャプチャ表示型（Windows Alt+Tab 風カードグリッド）
-      panelBody = '<div class="capture-grid-stage">';
-      for (let i = 0; i < ordered.length; i += 1) {
-        const w = ordered[i];
-        const isSel = i === state.selectedIndex;
-        const isClosing = state.closingId === w.id;
-        panelBody +=
-          '<button type="button" class="capture-grid-card' +
-          (isSel ? " is-selected" : "") +
-          '" data-demo-select="' +
-          i +
-          '">' +
-          '<div style="position:relative;">' +
-          renderThumbHtml(w, false) +
-          (isClosing ? '<div class="closing-overlay"><span class="closing-spinner"></span></div>' : "") +
-          "</div>" +
-          '<div class="capture-card-footer">' +
-          '<span class="demo-app-badge is-sm ' +
-          w.badgeClass +
-          '">' +
-          escapeHtml(w.code) +
-          "</span>" +
-          '<div class="capture-card-text">' +
-          '<div class="capture-card-app">' +
-          escapeHtml(w.app) +
-          "</div>" +
-          '<div class="capture-card-title">' +
-          escapeHtml(w.title) +
-          "</div>" +
-          "</div>" +
-          "</div>" +
-          "</button>";
-      }
-      panelBody += "</div>";
-    } else if (!state.switcherGrouped && state.switcherStyle === "icon") {
-      // グルーピング OFF のアイコン型（macOS Command+Tab 風タイルグリッド）
-      panelBody = '<div class="demo-icon-grid">';
-      for (let i = 0; i < ordered.length; i += 1) {
-        const w = ordered[i];
-        const isSel = i === state.selectedIndex;
-        const isClosing = state.closingId === w.id;
-        panelBody +=
-          '<button type="button" class="demo-icon-tile' +
-          (isSel ? " is-selected" : "") +
-          '" data-demo-select="' +
-          i +
-          '">' +
-          '<div style="position:relative;">' +
-          '<span class="demo-app-badge is-xl ' +
-          w.badgeClass +
-          '">' +
-          escapeHtml(w.code) +
-          "</span>" +
-          (isClosing ? '<div class="closing-overlay"><span class="closing-spinner"></span></div>' : "") +
-          "</div>" +
-          '<div class="demo-icon-tile-app">' +
-          escapeHtml(w.app) +
-          "</div>" +
-          '<div class="demo-icon-tile-title">' +
-          escapeHtml(w.title) +
-          "</div>" +
-          "</button>";
-      }
-      panelBody += "</div>";
+    } else if (state.switcherStyle === "capture") {
+      // キャプチャ表示型（グルーピング ON/OFF いずれも固定カードグリッド、ON 時は複数ウィンドウアプリのみ背面枠表示）
+      panelBody = renderSwitcherGridHtml(ordered, "capture");
+    } else if (state.switcherStyle === "icon") {
+      // アイコン型（グルーピング ON/OFF いずれも固定タイルグリッド、ON 時は複数ウィンドウアプリのみ背面枠表示）
+      panelBody = renderSwitcherGridHtml(ordered, "icon");
     } else if (state.switcherGrouped) {
-      // グルーピング ON（リスト型／アイコン型／キャプチャ表示型いずれもアプリ見出し付き縦型リスト）
+      // リスト型のグルーピング ON（アプリ見出し付き縦型リスト）
       const groups = groupWindowsByApp(state.windows);
       let flatIdx = 0;
       panelBody = '<div class="demo-list">';
@@ -669,24 +798,12 @@
           const w = grp.items[i];
           const isSel = flatIdx === state.selectedIndex;
           const isClosing = state.closingId === w.id;
-          let leading = "";
-          if (state.switcherStyle === "capture") {
-            leading = renderThumbHtml(w, true);
-          } else if (state.switcherStyle === "icon") {
-            leading =
-              '<span class="demo-app-badge is-lg ' +
-              w.badgeClass +
-              '">' +
-              escapeHtml(w.code) +
-              "</span>";
-          }
           panelBody +=
             '<button type="button" class="demo-row is-indented' +
             (isSel ? " is-selected" : "") +
             '" data-demo-select="' +
             flatIdx +
             '">' +
-            leading +
             '<span class="demo-row-title" style="opacity:1;">' +
             escapeHtml(w.title) +
             "</span>" +
@@ -697,7 +814,7 @@
       }
       panelBody += "</div>";
     } else {
-      // グルーピング OFF のリスト型（フラット表示）
+      // リスト型のグルーピング OFF（フラット表示）
       panelBody = '<div class="demo-list">';
       for (let i = 0; i < ordered.length; i += 1) {
         const w = ordered[i];
@@ -1010,6 +1127,11 @@
         '</div><span class="settings-pill-val">' +
         escapeHtml(t("showcase.sLanguageValue")) +
         "</span></div>" +
+        '<div class="settings-row"><div class="settings-row-label">' +
+        escapeHtml(t("showcase.sTitleTruncation")) +
+        '</div><span class="settings-pill-val">' +
+        escapeHtml(t("showcase.sTitleTruncationValue")) +
+        "</span></div>" +
         "</div>";
     } else if (state.settingsTab === "switcher") {
       paneHtml =
@@ -1215,9 +1337,18 @@
         return;
       }
 
-      // 通常スイッチャーグルーピング切替
+      // 通常スイッチャーグルーピング切替（選択中のウィンドウを維持して再配置する）
       if (e.target.closest("[data-switcher-group-toggle]")) {
+        const beforeOrdered = getSwitcherOrderedWindows();
+        const selectedWin = beforeOrdered[state.selectedIndex];
         state.switcherGrouped = !state.switcherGrouped;
+        if (selectedWin) {
+          const afterOrdered = getSwitcherOrderedWindows();
+          const nextIdx = afterOrdered.findIndex(function (w) {
+            return w.id === selectedWin.id;
+          });
+          if (nextIdx !== -1) state.selectedIndex = nextIdx;
+        }
         renderShowcase();
         return;
       }
@@ -1297,6 +1428,23 @@
       const sTab = e.target.closest("[data-settings-tab]");
       if (sTab) {
         state.settingsTab = sTab.getAttribute("data-settings-tab") || "general";
+        renderShowcase();
+      }
+    });
+
+    // ビューポート幅変更でグリッド列数が切り替わった場合に再描画し、行またぎ背面枠を追従させる
+    let lastIconCols = getSwitcherGridColumns("icon");
+    let lastCaptureCols = getSwitcherGridColumns("capture");
+    window.addEventListener("resize", function () {
+      const nextIconCols = getSwitcherGridColumns("icon");
+      const nextCaptureCols = getSwitcherGridColumns("capture");
+      if (nextIconCols === lastIconCols && nextCaptureCols === lastCaptureCols) return;
+      lastIconCols = nextIconCols;
+      lastCaptureCols = nextCaptureCols;
+      if (
+        state.activeTab === "switcher" &&
+        (state.switcherStyle === "icon" || state.switcherStyle === "capture")
+      ) {
         renderShowcase();
       }
     });

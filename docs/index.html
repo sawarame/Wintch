@@ -8,26 +8,26 @@
       name="description"
       content="A simple, lightweight, privacy-first per-window switcher and search launcher for macOS 14.0+. Switch individual windows across Spaces, fuzzy search windows and apps, and close windows from the panel."
     />
-    <link rel="canonical" href="https://sawarame.github.io/Wintch/" />
+    <link rel="canonical" href="https://wintch.sawara.me/" />
     <link rel="icon" type="image/svg+xml" href="./assets/app-icon.svg" />
 
     <!-- OGP / Twitter Card メタデータ -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Wintch" />
-    <meta property="og:url" content="https://sawarame.github.io/Wintch/" />
+    <meta property="og:url" content="https://wintch.sawara.me/" />
     <meta property="og:title" content="Wintch — Per-window switcher &amp; search launcher for macOS" />
     <meta
       property="og:description"
       content="A simple, lightweight, privacy-first per-window switcher and search launcher for macOS 14.0+."
     />
-    <meta property="og:image" content="https://sawarame.github.io/Wintch/assets/ogp.svg" />
+    <meta property="og:image" content="https://wintch.sawara.me/assets/ogp.svg" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Wintch — Per-window switcher &amp; search launcher for macOS" />
     <meta
       name="twitter:description"
       content="A simple, lightweight, privacy-first per-window switcher and search launcher for macOS 14.0+."
     />
-    <meta name="twitter:image" content="https://sawarame.github.io/Wintch/assets/ogp.svg" />
+    <meta name="twitter:image" content="https://wintch.sawara.me/assets/ogp.svg" />
 
     <!-- 初期描画時のテーマちらつき（FOUC）を防止するためのインライン初期化 -->
     <script>
@@ -218,7 +218,7 @@
           <div class="hero-app-badge">
             <img src="./assets/app-icon.svg" alt="Wintch App Icon" width="84" height="84" class="hero-icon" />
             <span class="meta-pill">
-              <span data-version-text>v0.4.3</span>&nbsp;·&nbsp;<span data-i18n="hero.metaRest">macOS 14.0+ · MIT License</span>
+              <span data-version-text>v0.5.1</span>&nbsp;·&nbsp;<span data-i18n="hero.metaRest">macOS 14.0+ · MIT License</span>
             </span>
           </div>
 
@@ -254,7 +254,7 @@
                 <polyline points="7 10 12 15 17 10" />
                 <line x1="12" x2="12" y1="15" y2="3" />
               </svg>
-              <span data-download-label>Download (v0.4.3)</span>
+              <span data-download-label>Download (v0.5.1)</span>
             </a>
 
             <button
@@ -450,7 +450,7 @@
               <ul class="bullet-list">
                 <li class="bullet-item">
                   <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
-                  <span data-i18n="capture.bullet1">Zero-latency display: opens immediately with cached thumbnails or placeholders and refreshes asynchronously in the background</span>
+                  <span data-i18n="capture.bullet1">Zero-latency display: opens immediately with cached thumbnails or placeholders and refreshes asynchronously while open</span>
                 </li>
                 <li class="bullet-item">
                   <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
@@ -490,24 +490,6 @@
                     </div>
                   </div>
 
-                  <div class="capture-preview-card is-active">
-                    <div class="capture-thumb-box">
-                      <div class="capture-thumb-header"><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span></div>
-                      <div class="capture-thumb-body thumb-browser">
-                        <span class="thumb-bar-accent"></span>
-                        <span class="thumb-bar-wide"></span>
-                        <span class="thumb-bar-short"></span>
-                      </div>
-                    </div>
-                    <div class="capture-card-footer">
-                      <span class="demo-app-badge is-sm badge-safari">S</span>
-                      <div class="capture-card-text">
-                        <div class="capture-card-app">Safari</div>
-                        <div class="capture-card-title">Wintch — GitHub Releases</div>
-                      </div>
-                    </div>
-                  </div>
-
                   <div class="capture-preview-card">
                     <div class="capture-thumb-box">
                       <div class="capture-thumb-header"><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span></div>
@@ -526,20 +508,40 @@
                     </div>
                   </div>
 
-                  <div class="capture-preview-card">
-                    <div class="capture-thumb-box">
-                      <div class="capture-thumb-header"><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span></div>
-                      <div class="capture-thumb-body thumb-browser">
-                        <span class="thumb-bar-accent"></span>
-                        <span class="thumb-bar-wide"></span>
-                        <span class="thumb-bar-short"></span>
+                  <div class="capture-preview-group">
+                    <div class="capture-preview-card is-active">
+                      <div class="capture-thumb-box">
+                        <div class="capture-thumb-header"><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span></div>
+                        <div class="capture-thumb-body thumb-browser">
+                          <span class="thumb-bar-accent"></span>
+                          <span class="thumb-bar-wide"></span>
+                          <span class="thumb-bar-short"></span>
+                        </div>
+                      </div>
+                      <div class="capture-card-footer">
+                        <span class="demo-app-badge is-sm badge-safari">S</span>
+                        <div class="capture-card-text">
+                          <div class="capture-card-app">Safari</div>
+                          <div class="capture-card-title">Wintch — GitHub Releases</div>
+                        </div>
                       </div>
                     </div>
-                    <div class="capture-card-footer">
-                      <span class="demo-app-badge is-sm badge-safari">S</span>
-                      <div class="capture-card-text">
-                        <div class="capture-card-app">Safari</div>
-                        <div class="capture-card-title">Developer Documentation</div>
+
+                    <div class="capture-preview-card">
+                      <div class="capture-thumb-box">
+                        <div class="capture-thumb-header"><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span></div>
+                        <div class="capture-thumb-body thumb-browser">
+                          <span class="thumb-bar-accent"></span>
+                          <span class="thumb-bar-wide"></span>
+                          <span class="thumb-bar-short"></span>
+                        </div>
+                      </div>
+                      <div class="capture-card-footer">
+                        <span class="demo-app-badge is-sm badge-safari">S</span>
+                        <div class="capture-card-text">
+                          <div class="capture-card-app">Safari</div>
+                          <div class="capture-card-title">Developer Documentation</div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -981,7 +983,7 @@
                 <polyline points="7 10 12 15 17 10" />
                 <line x1="12" x2="12" y1="15" y2="3" />
               </svg>
-              <span data-download-label>Download (v0.4.3)</span>
+              <span data-download-label>Download (v0.5.1)</span>
             </a>
 
             <button
