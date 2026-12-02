@@ -118,6 +118,59 @@ struct WindowCaptureAndMatchingTests {
         #expect(ordered == [14, 12, 13, 11])
     }
 
+    /// 切り替え元ウィンドウとして指定された現在画面表示中のウィンドウが既キャッシュであっても先頭（最優先）に配置され、
+    /// 重複せず残りの優先順位が維持されること、また画面外・最小化ウィンドウは先頭優遇されないことを検証する
+    @Test("prioritizedCaptureWindowIDs は既キャッシュの切り替え元表示中ウィンドウを最優先に配置する")
+    @MainActor
+    func prioritizedCaptureWindowIDsPlacesCachedSourceWindowFirst() {
+        let entries = [
+            WindowEntry(id: "source-cached", cgWindowID: 12, pid: 1, applicationName: "App", windowTitle: "SourceCached", isMinimized: false, isOnScreen: true),
+            WindowEntry(id: "off-cached", cgWindowID: 10, pid: 1, applicationName: "App", windowTitle: "OffCached", isMinimized: false, isOnScreen: false),
+            WindowEntry(id: "min-uncached", cgWindowID: 11, pid: 1, applicationName: "App", windowTitle: "MinUncached", isMinimized: true, isOnScreen: false),
+            WindowEntry(id: "off-uncached", cgWindowID: 13, pid: 1, applicationName: "App", windowTitle: "OffUncached", isMinimized: false, isOnScreen: false),
+            WindowEntry(id: "on-uncached", cgWindowID: 14, pid: 1, applicationName: "App", windowTitle: "OnUncached", isMinimized: false, isOnScreen: true),
+            WindowEntry(id: "on-cached-other", cgWindowID: 15, pid: 1, applicationName: "App", windowTitle: "OnCachedOther", isMinimized: false, isOnScreen: true)
+        ]
+        let dummyImage = NSImage(size: NSSize(width: 10, height: 10))
+        let cached: [UInt32: NSImage] = [
+            10: dummyImage,
+            12: dummyImage,
+            15: dummyImage
+        ]
+
+        // 既キャッシュの切り替え元ウィンドウ（12）が未キャッシュ表示中（14）より先頭に配置される
+        let prioritized = SwitcherViewModel.prioritizedCaptureWindowIDs(
+            from: entries,
+            cachedThumbnails: cached,
+            prioritySourceWindowID: 12
+        )
+        #expect(prioritized == [12, 14, 15, 13, 11])
+
+        // 画面外ウィンドウ（10）を優先指定しても先頭優遇されず、既存オフスクリーンキャッシュ保護が維持される
+        let ignoredOffScreen = SwitcherViewModel.prioritizedCaptureWindowIDs(
+            from: entries,
+            cachedThumbnails: cached,
+            prioritySourceWindowID: 10
+        )
+        #expect(ignoredOffScreen == [14, 12, 15, 13, 11])
+    }
+
+    /// sourceWindowIDForCapture が MRU 先頭の画面表示中・非最小化・CGWindow ID ありウィンドウのみを切り替え元として返すことを検証する
+    @Test("sourceWindowIDForCapture は先頭が現在画面表示中かつ非最小化のウィンドウ ID のみ返す")
+    @MainActor
+    func sourceWindowIDForCaptureSelectsFrontmostVisibleWindowOnly() {
+        let onScreenFront = WindowEntry(id: "w1", cgWindowID: 101, pid: 1, applicationName: "App", windowTitle: "Front", isMinimized: false, isOnScreen: true)
+        let offScreenFront = WindowEntry(id: "w2", cgWindowID: 102, pid: 1, applicationName: "App", windowTitle: "Off", isMinimized: false, isOnScreen: false)
+        let minimizedFront = WindowEntry(id: "w3", cgWindowID: 103, pid: 1, applicationName: "App", windowTitle: "Min", isMinimized: true, isOnScreen: true)
+        let noCGIDFront = WindowEntry(id: "w4", cgWindowID: nil, pid: 1, applicationName: "App", windowTitle: "NoID", isMinimized: false, isOnScreen: true)
+
+        #expect(SwitcherViewModel.sourceWindowIDForCapture(from: [onScreenFront, offScreenFront]) == 101)
+        #expect(SwitcherViewModel.sourceWindowIDForCapture(from: [offScreenFront, onScreenFront]) == nil)
+        #expect(SwitcherViewModel.sourceWindowIDForCapture(from: [minimizedFront, onScreenFront]) == nil)
+        #expect(SwitcherViewModel.sourceWindowIDForCapture(from: [noCGIDFront, onScreenFront]) == nil)
+        #expect(SwitcherViewModel.sourceWindowIDForCapture(from: []) == nil)
+    }
+
     /// runWithTimeout が応答しない非同期処理を待機し続けずタイムアウトで nil を返して解放し、
     /// 期限内完了時は即座に結果を返すことを検証する
     @Test("runWithTimeout はハングした処理をタイムアウトで中断し通常完了時は即座に値を返す")

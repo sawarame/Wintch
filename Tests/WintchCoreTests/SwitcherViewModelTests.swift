@@ -3357,4 +3357,669 @@ struct SwitcherViewModelTests {
 
         viewModel.cancel()
     }
+
+    /// 通常スイッチャーのキャプチャ表示型で短時間表示から別スペースへ切り替えた際、
+    /// 既キャッシュの切り替え元ウィンドウが最優先で取得され、パネル閉鎖直後に元ウィンドウの完了を待って
+    /// 残りタスクをキャンセルしたうえで activateWindow が実行されることを検証する
+    @Test("通常スイッチャーで別スペース切替時に元ウィンドウの最新キャプチャ完了を待ってから切り替え、残りタスクをキャンセルする")
+    @MainActor
+    func confirmOtherSpaceSwitchWaitsForSourceWindowCaptureThenCancelsRemaining() async {
+        let windowService = MockWindowService()
+        let hotKeyMonitor = MockHotKeyMonitor()
+        let permissionService = MockAccessibilityPermissionService()
+        let iconProvider = MockIconProvider()
+        let screenRecordingService = MockScreenRecordingPermissionService()
+        screenRecordingService.stubbedStatus = .granted
+        let captureService = MockWindowCaptureService()
+
+        let baseNow = Date(timeIntervalSince1970: 1_700_005_000)
+        let oldSourceImage = NSImage(size: NSSize(width: 100, height: 70))
+        let freshSourceImage = NSImage(size: NSSize(width: 120, height: 80))
+        let lateOtherImage = NSImage(size: NSSize(width: 90, height: 60))
+        captureService.cachedThumbnails[701] = oldSourceImage
+
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "w-source", cgWindowID: 701, pid: 10, applicationName: "Safari", title: "Source", isOnScreen: true, lastActivatedAt: baseNow),
+            RawWindowCandidate(id: "w-other-space", cgWindowID: 702, pid: 20, applicationName: "Terminal", title: "OtherSpace", isOnScreen: false, lastActivatedAt: baseNow.addingTimeInterval(-10)),
+            RawWindowCandidate(id: "w-same-space-uncached", cgWindowID: 703, pid: 30, applicationName: "Notes", title: "SameSpaceUncached", isOnScreen: true, lastActivatedAt: baseNow.addingTimeInterval(-20))
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: hotKeyMonitor,
+            permissionService: permissionService,
+            iconProvider: iconProvider,
+            screenRecordingPermissionService: screenRecordingService,
+            windowCaptureService: captureService,
+            normalDisplayStyle: .capture,
+            isNormalSwitcherGroupedByApp: false,
+            sourceCaptureWaitTimeout: .seconds(2)
+        )
+
+        var sourceGate: CheckedContinuation<Void, Never>?
+        var remainingGate: CheckedContinuation<Void, Never>?
+        var remainingWasCancelled = false
+        var captureTaskFinished = false
+
+        captureService.captureWithAttemptHandler = { _, onCaptured, onAttemptFinished in
+            // 1. 切り替え元ウィンドウ（701）の撮影完了を待機する
+            await withCheckedContinuation { cont in
+                sourceGate = cont
+            }
+            if !Task.isCancelled {
+                onCaptured(701, freshSourceImage)
+                onAttemptFinished?(701)
+            }
+            // 2. 他ウィンドウ（703）の処理が継続している状態を模擬する
+            await withCheckedContinuation { cont in
+                remainingGate = cont
+            }
+            remainingWasCancelled = Task.isCancelled
+            if !Task.isCancelled {
+                onCaptured(703, lateOtherImage)
+                onAttemptFinished?(703)
+            }
+            captureTaskFinished = true
+        }
+
+        // パネルを開くと初期選択は MRU 2 番目の別スペースウィンドウ（w-other-space）になる
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        for _ in 0..<100 where sourceGate == nil {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(sourceGate != nil)
+        // 既キャッシュの切り替え元ウィンドウ 701 が、未キャッシュの 703 より先頭（最優先）に要求されている
+        #expect(captureService.capturedRequestWindowIDs == [[701, 703, 702]])
+
+        // 元ウィンドウの撮影が終わる前に素早く切り替えを確定する
+        viewModel.confirmSelection()
+
+        // パネル自体は即座に閉じるが、元ウィンドウの更新待ちの間は activateWindow がまだ呼ばれない
+        #expect(viewModel.isPresented == false)
+        #expect(hotKeyMonitor.activeMode == .inactive)
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(windowService.activatedWindows.isEmpty)
+
+        // 元ウィンドウ 701 の最新キャプチャ完了を通知する
+        let gate1 = sourceGate
+        sourceGate = nil
+        gate1?.resume()
+
+        for _ in 0..<100 where windowService.activatedWindows.isEmpty {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        // 元ウィンドウのキャッシュが最新画像へ更新され、別スペースウィンドウの activateWindow が呼ばれる
+        #expect(captureService.cachedThumbnails[701] === freshSourceImage)
+        #expect(windowService.activatedWindows.map(\.id) == ["w-other-space"])
+
+        // 残っていた他ウィンドウ処理（703）は切り替え直前にキャンセルされており、遅延完了してもキャッシュされない
+        for _ in 0..<100 where remainingGate == nil {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let gate2 = remainingGate
+        remainingGate = nil
+        gate2?.resume()
+
+        for _ in 0..<100 where !captureTaskFinished {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(remainingWasCancelled == true)
+        #expect(captureService.cachedThumbnails[703] == nil)
+    }
+
+    /// 検索ランチャーのキャプチャ表示型で別スペースウィンドウへ切り替える際、
+    /// 検索絞り込みで元のウィンドウが候補一覧から隠れていても最新キャプチャ完了を待ってから切り替えることを検証する
+    @Test("検索ランチャーのキャプチャ表示型でも別スペース切替時に元ウィンドウの最新キャプチャ完了を待つ")
+    @MainActor
+    func launcherOtherSpaceSwitchWaitsForSourceWindowCaptureEvenWhenFilteredOut() async {
+        let windowService = MockWindowService()
+        let hotKeyMonitor = MockHotKeyMonitor()
+        let permissionService = MockAccessibilityPermissionService()
+        let iconProvider = MockIconProvider()
+        let screenRecordingService = MockScreenRecordingPermissionService()
+        screenRecordingService.stubbedStatus = .granted
+        let captureService = MockWindowCaptureService()
+
+        let baseNow = Date(timeIntervalSince1970: 1_700_005_100)
+        let oldSourceImage = NSImage(size: NSSize(width: 100, height: 70))
+        let freshSourceImage = NSImage(size: NSSize(width: 120, height: 80))
+        captureService.cachedThumbnails[711] = oldSourceImage
+
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "w-source", cgWindowID: 711, pid: 10, applicationName: "Safari", title: "Docs", isOnScreen: true, lastActivatedAt: baseNow),
+            RawWindowCandidate(id: "w-remote", cgWindowID: 712, pid: 20, applicationName: "Xcode", title: "ProjectSpace2", isOnScreen: false, lastActivatedAt: baseNow.addingTimeInterval(-10))
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: hotKeyMonitor,
+            permissionService: permissionService,
+            iconProvider: iconProvider,
+            screenRecordingPermissionService: screenRecordingService,
+            windowCaptureService: captureService,
+            normalDisplayStyle: .list,
+            launcherDisplayStyle: .capture,
+            isLauncherGroupedByApp: false,
+            sourceCaptureWaitTimeout: .seconds(2)
+        )
+
+        var sourceGate: CheckedContinuation<Void, Never>?
+        captureService.captureWithAttemptHandler = { _, onCaptured, onAttemptFinished in
+            await withCheckedContinuation { cont in
+                sourceGate = cont
+            }
+            if !Task.isCancelled {
+                onCaptured(711, freshSourceImage)
+                onAttemptFinished?(711)
+            }
+        }
+
+        // 検索ランチャーを開き、別スペースウィンドウのみに絞り込んで確定する
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        for _ in 0..<100 where sourceGate == nil {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        viewModel.updateSearchQuery("ProjectSpace2")
+        #expect(viewModel.entries.map(\.id) == ["w-remote"])
+
+        viewModel.confirmSelection()
+        #expect(viewModel.isPresented == false)
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(windowService.activatedWindows.isEmpty)
+
+        // 元ウィンドウの最新化完了後に activateWindow が実行される
+        let gate = sourceGate
+        sourceGate = nil
+        gate?.resume()
+
+        for _ in 0..<100 where windowService.activatedWindows.isEmpty {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(captureService.cachedThumbnails[711] === freshSourceImage)
+        #expect(windowService.activatedWindows.map(\.id) == ["w-remote"])
+    }
+
+    /// 待機不要な条件（既完了・同一スペース切替・元ウィンドウ自身・非キャプチャ形式・アプリ起動候補・元ウィンドウ閉鎖済み）では
+    /// 待機せず即座に activateWindow / launchApplication が実行されることを検証する
+    @Test("待機不要な条件では遅延せず即座にウィンドウ切替またはアプリ起動を実行する")
+    @MainActor
+    func immediateActivationWithoutWaitingWhenWaitConditionsAreNotMet() async {
+        let baseNow = Date(timeIntervalSince1970: 1_700_005_200)
+
+        // 1. 元ウィンドウの更新がパネル表示中にすでに完了している状態での別スペース切替は即時実行される
+        do {
+            let windowService = MockWindowService()
+            let hotKeyMonitor = MockHotKeyMonitor()
+            let permissionService = MockAccessibilityPermissionService()
+            let iconProvider = MockIconProvider()
+            let screenRecordingService = MockScreenRecordingPermissionService()
+            screenRecordingService.stubbedStatus = .granted
+            let captureService = MockWindowCaptureService()
+            let freshImage = NSImage(size: NSSize(width: 100, height: 70))
+            captureService.stubbedAsyncThumbnails[721] = freshImage
+            windowService.stubbedCandidates = [
+                RawWindowCandidate(id: "w-source", cgWindowID: 721, pid: 10, applicationName: "Safari", title: "Source", isOnScreen: true, lastActivatedAt: baseNow),
+                RawWindowCandidate(id: "w-other", cgWindowID: 722, pid: 20, applicationName: "Terminal", title: "Other", isOnScreen: false, lastActivatedAt: baseNow.addingTimeInterval(-10))
+            ]
+
+            let viewModel = SwitcherViewModel(
+                windowService: windowService,
+                hotKeyMonitor: hotKeyMonitor,
+                permissionService: permissionService,
+                iconProvider: iconProvider,
+                screenRecordingPermissionService: screenRecordingService,
+                windowCaptureService: captureService,
+                normalDisplayStyle: .capture,
+                isNormalSwitcherGroupedByApp: false,
+                sourceCaptureWaitTimeout: .seconds(5)
+            )
+            viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+            for _ in 0..<100 where viewModel.capturedThumbnails[721] == nil {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            viewModel.confirmSelection()
+            // 同期的に即座に activateWindow が呼ばれる
+            #expect(windowService.activatedWindows.map(\.id) == ["w-other"])
+        }
+
+        // 2. 同一スペース内への切替および元ウィンドウ自身への確定は、進行中キャプチャ未完了でも即座に実行される
+        do {
+            let windowService = MockWindowService()
+            let hotKeyMonitor = MockHotKeyMonitor()
+            let permissionService = MockAccessibilityPermissionService()
+            let iconProvider = MockIconProvider()
+            let screenRecordingService = MockScreenRecordingPermissionService()
+            screenRecordingService.stubbedStatus = .granted
+            let captureService = MockWindowCaptureService()
+            windowService.stubbedCandidates = [
+                RawWindowCandidate(id: "w-source", cgWindowID: 731, pid: 10, applicationName: "Safari", title: "Source", isOnScreen: true, lastActivatedAt: baseNow),
+                RawWindowCandidate(id: "w-same", cgWindowID: 732, pid: 20, applicationName: "Notes", title: "SameSpace", isOnScreen: true, lastActivatedAt: baseNow.addingTimeInterval(-10))
+            ]
+
+            let viewModel = SwitcherViewModel(
+                windowService: windowService,
+                hotKeyMonitor: hotKeyMonitor,
+                permissionService: permissionService,
+                iconProvider: iconProvider,
+                screenRecordingPermissionService: screenRecordingService,
+                windowCaptureService: captureService,
+                normalDisplayStyle: .capture,
+                isNormalSwitcherGroupedByApp: false,
+                sourceCaptureWaitTimeout: .seconds(5)
+            )
+
+            var pendingGate: CheckedContinuation<Void, Never>?
+            captureService.captureWithAttemptHandler = { _, _, _ in
+                await withCheckedContinuation { cont in
+                    pendingGate = cont
+                }
+            }
+
+            // 同一スペース（w-same）への確定は即時実行
+            viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+            for _ in 0..<100 where pendingGate == nil {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            viewModel.confirmSelection()
+            #expect(windowService.activatedWindows.map(\.id) == ["w-same"])
+            pendingGate?.resume()
+            pendingGate = nil
+
+            // 元ウィンドウ自身（w-source）への確定も即時実行
+            viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+            for _ in 0..<100 where pendingGate == nil {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            viewModel.selectAndActivate(at: 0)
+            #expect(windowService.activatedWindows.map(\.id) == ["w-same", "w-source"])
+            pendingGate?.resume()
+        }
+
+        // 3. 非キャプチャ表示形式（リスト型）では別スペース切替でも待機・キャプチャせず即時実行される
+        do {
+            let windowService = MockWindowService()
+            let hotKeyMonitor = MockHotKeyMonitor()
+            let permissionService = MockAccessibilityPermissionService()
+            let iconProvider = MockIconProvider()
+            let screenRecordingService = MockScreenRecordingPermissionService()
+            screenRecordingService.stubbedStatus = .granted
+            let captureService = MockWindowCaptureService()
+            windowService.stubbedCandidates = [
+                RawWindowCandidate(id: "w-source", cgWindowID: 741, pid: 10, applicationName: "Safari", title: "Source", isOnScreen: true, lastActivatedAt: baseNow),
+                RawWindowCandidate(id: "w-other", cgWindowID: 742, pid: 20, applicationName: "Terminal", title: "Other", isOnScreen: false, lastActivatedAt: baseNow.addingTimeInterval(-10))
+            ]
+
+            let viewModel = SwitcherViewModel(
+                windowService: windowService,
+                hotKeyMonitor: hotKeyMonitor,
+                permissionService: permissionService,
+                iconProvider: iconProvider,
+                screenRecordingPermissionService: screenRecordingService,
+                windowCaptureService: captureService,
+                normalDisplayStyle: .list,
+                isNormalSwitcherGroupedByApp: false,
+                sourceCaptureWaitTimeout: .seconds(5)
+            )
+            viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+            viewModel.confirmSelection()
+            #expect(windowService.activatedWindows.map(\.id) == ["w-other"])
+            #expect(captureService.capturedRequestWindowIDs.isEmpty)
+        }
+
+        // 4. 検索ランチャーでアプリ起動候補を確定した場合は待機せず即座に launchApplication が呼ばれる
+        do {
+            let windowService = MockWindowService()
+            let hotKeyMonitor = MockHotKeyMonitor()
+            let permissionService = MockAccessibilityPermissionService()
+            let iconProvider = MockIconProvider()
+            let installedAppService = MockInstalledAppService()
+            let screenRecordingService = MockScreenRecordingPermissionService()
+            screenRecordingService.stubbedStatus = .granted
+            let captureService = MockWindowCaptureService()
+            let calcApp = LaunchableApp(
+                displayName: "Calculator",
+                bundleIdentifier: "com.apple.calculator",
+                bundleURL: URL(fileURLWithPath: "/System/Applications/Calculator.app")
+            )
+            installedAppService.stubbedApps = [calcApp]
+            windowService.stubbedCandidates = [
+                RawWindowCandidate(id: "w-source", cgWindowID: 751, pid: 10, applicationName: "Safari", title: "Source", isOnScreen: true, lastActivatedAt: baseNow)
+            ]
+
+            var pendingGate: CheckedContinuation<Void, Never>?
+            captureService.captureWithAttemptHandler = { _, _, _ in
+                await withCheckedContinuation { cont in
+                    pendingGate = cont
+                }
+            }
+
+            let viewModel = SwitcherViewModel(
+                windowService: windowService,
+                hotKeyMonitor: hotKeyMonitor,
+                permissionService: permissionService,
+                iconProvider: iconProvider,
+                installedAppService: installedAppService,
+                screenRecordingPermissionService: screenRecordingService,
+                windowCaptureService: captureService,
+                launcherDisplayStyle: .capture,
+                sourceCaptureWaitTimeout: .seconds(5)
+            )
+            viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+            for _ in 0..<100 where pendingGate == nil {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            viewModel.updateSearchQuery("Calculator")
+            viewModel.confirmSelection()
+            #expect(installedAppService.launchedApps == [calcApp])
+            pendingGate?.resume()
+        }
+
+        // 5. パネル表示中に元ウィンドウ自身が閉じられたあとに別スペースへ切り替えた場合は待機せず即時実行される
+        do {
+            let windowService = MockWindowService()
+            let hotKeyMonitor = MockHotKeyMonitor()
+            let permissionService = MockAccessibilityPermissionService()
+            let iconProvider = MockIconProvider()
+            let screenRecordingService = MockScreenRecordingPermissionService()
+            screenRecordingService.stubbedStatus = .granted
+            let captureService = MockWindowCaptureService()
+            windowService.stubbedCandidates = [
+                RawWindowCandidate(id: "w-source", cgWindowID: 761, pid: 10, applicationName: "Safari", title: "Source", isOnScreen: true, lastActivatedAt: baseNow),
+                RawWindowCandidate(id: "w-other", cgWindowID: 762, pid: 20, applicationName: "Terminal", title: "Other", isOnScreen: false, lastActivatedAt: baseNow.addingTimeInterval(-10))
+            ]
+
+            var pendingGate: CheckedContinuation<Void, Never>?
+            captureService.captureWithAttemptHandler = { _, _, _ in
+                await withCheckedContinuation { cont in
+                    pendingGate = cont
+                }
+            }
+
+            let viewModel = SwitcherViewModel(
+                windowService: windowService,
+                hotKeyMonitor: hotKeyMonitor,
+                permissionService: permissionService,
+                iconProvider: iconProvider,
+                screenRecordingPermissionService: screenRecordingService,
+                windowCaptureService: captureService,
+                normalDisplayStyle: .capture,
+                isNormalSwitcherGroupedByApp: false,
+                sourceCaptureWaitTimeout: .seconds(5)
+            )
+            viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+            for _ in 0..<100 where pendingGate == nil {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            windowService.simulateWindowClosed(windowID: "w-source", cgWindowID: 761, pid: 10)
+            viewModel.confirmSelection()
+            #expect(windowService.activatedWindows.map(\.id) == ["w-other"])
+            pendingGate?.resume()
+        }
+    }
+
+    /// 切り替え直前の待機でタイムアウト・失敗（onAttemptFinished のみ）・画面収録権限失効が起きた場合でも、
+    /// 残りキャプチャタスクを確実にキャンセルし、キャッシュ保護／破棄を行ったうえで activateWindow が実行されることを検証する
+    @Test("待機中のタイムアウト・取得失敗・権限失効でも安全に後始末して activateWindow を確実に実行する")
+    @MainActor
+    func otherSpaceSwitchHandlesTimeoutFailureAndPermissionRevocationSafely() async {
+        let baseNow = Date(timeIntervalSince1970: 1_700_005_300)
+
+        // 1. タイムアウト時: 上限時間経過後に残りタスクがキャンセルされ、既存キャッシュを維持して activateWindow が実行される
+        do {
+            let windowService = MockWindowService()
+            let hotKeyMonitor = MockHotKeyMonitor()
+            let permissionService = MockAccessibilityPermissionService()
+            let iconProvider = MockIconProvider()
+            let screenRecordingService = MockScreenRecordingPermissionService()
+            screenRecordingService.stubbedStatus = .granted
+            let captureService = MockWindowCaptureService()
+            let existingImage = NSImage(size: NSSize(width: 100, height: 70))
+            captureService.cachedThumbnails[801] = existingImage
+            windowService.stubbedCandidates = [
+                RawWindowCandidate(id: "w-source", cgWindowID: 801, pid: 10, applicationName: "Safari", title: "Source", isOnScreen: true, lastActivatedAt: baseNow),
+                RawWindowCandidate(id: "w-other", cgWindowID: 802, pid: 20, applicationName: "Terminal", title: "Other", isOnScreen: false, lastActivatedAt: baseNow.addingTimeInterval(-10))
+            ]
+
+            var gate: CheckedContinuation<Void, Never>?
+            var wasCancelledAfterTimeout = false
+            var captureFinished = false
+            captureService.captureWithAttemptHandler = { _, _, _ in
+                await withCheckedContinuation { cont in
+                    gate = cont
+                }
+                wasCancelledAfterTimeout = Task.isCancelled
+                captureFinished = true
+            }
+
+            let viewModel = SwitcherViewModel(
+                windowService: windowService,
+                hotKeyMonitor: hotKeyMonitor,
+                permissionService: permissionService,
+                iconProvider: iconProvider,
+                screenRecordingPermissionService: screenRecordingService,
+                windowCaptureService: captureService,
+                normalDisplayStyle: .capture,
+                isNormalSwitcherGroupedByApp: false,
+                sourceCaptureWaitTimeout: .milliseconds(50)
+            )
+            viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+            for _ in 0..<100 where gate == nil {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            viewModel.confirmSelection()
+            #expect(windowService.activatedWindows.isEmpty)
+
+            for _ in 0..<100 where windowService.activatedWindows.isEmpty {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(windowService.activatedWindows.map(\.id) == ["w-other"])
+            #expect(captureService.cachedThumbnails[801] === existingImage)
+
+            gate?.resume()
+            for _ in 0..<100 where !captureFinished {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(wasCancelledAfterTimeout == true)
+        }
+
+        // 2. 元ウィンドウ取得失敗（onAttemptFinished のみ通知）: タイムアウト満了を待たず即座に残りをキャンセルして切り替える
+        do {
+            let windowService = MockWindowService()
+            let hotKeyMonitor = MockHotKeyMonitor()
+            let permissionService = MockAccessibilityPermissionService()
+            let iconProvider = MockIconProvider()
+            let screenRecordingService = MockScreenRecordingPermissionService()
+            screenRecordingService.stubbedStatus = .granted
+            let captureService = MockWindowCaptureService()
+            let existingImage = NSImage(size: NSSize(width: 100, height: 70))
+            captureService.cachedThumbnails[811] = existingImage
+            windowService.stubbedCandidates = [
+                RawWindowCandidate(id: "w-source", cgWindowID: 811, pid: 10, applicationName: "Safari", title: "Source", isOnScreen: true, lastActivatedAt: baseNow),
+                RawWindowCandidate(id: "w-other", cgWindowID: 812, pid: 20, applicationName: "Terminal", title: "Other", isOnScreen: false, lastActivatedAt: baseNow.addingTimeInterval(-10))
+            ]
+
+            var failGate: CheckedContinuation<Void, Never>?
+            var tailGate: CheckedContinuation<Void, Never>?
+            var tailWasCancelled = false
+            captureService.captureWithAttemptHandler = { _, _, onAttemptFinished in
+                await withCheckedContinuation { cont in
+                    failGate = cont
+                }
+                // 全面透明拒否等で画像返却せず試行完了のみ通知されたケースを模擬する
+                onAttemptFinished?(811)
+                await withCheckedContinuation { cont in
+                    tailGate = cont
+                }
+                tailWasCancelled = Task.isCancelled
+            }
+
+            let viewModel = SwitcherViewModel(
+                windowService: windowService,
+                hotKeyMonitor: hotKeyMonitor,
+                permissionService: permissionService,
+                iconProvider: iconProvider,
+                screenRecordingPermissionService: screenRecordingService,
+                windowCaptureService: captureService,
+                normalDisplayStyle: .capture,
+                isNormalSwitcherGroupedByApp: false,
+                sourceCaptureWaitTimeout: .seconds(5)
+            )
+            viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+            for _ in 0..<100 where failGate == nil {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            viewModel.confirmSelection()
+            failGate?.resume()
+
+            for _ in 0..<100 where windowService.activatedWindows.isEmpty {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(windowService.activatedWindows.map(\.id) == ["w-other"])
+            #expect(captureService.cachedThumbnails[811] === existingImage)
+
+            for _ in 0..<100 where tailGate == nil {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            tailGate?.resume()
+            for _ in 0..<100 where !tailWasCancelled {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(tailWasCancelled == true)
+        }
+
+        // 3. 待機中の画面収録権限失効: キャッシュを全破棄したうえで activateWindow は確実に実行される
+        do {
+            let windowService = MockWindowService()
+            let hotKeyMonitor = MockHotKeyMonitor()
+            let permissionService = MockAccessibilityPermissionService()
+            let iconProvider = MockIconProvider()
+            let screenRecordingService = MockScreenRecordingPermissionService()
+            screenRecordingService.stubbedStatus = .granted
+            let captureService = MockWindowCaptureService()
+            captureService.cachedThumbnails[821] = NSImage(size: NSSize(width: 100, height: 70))
+            windowService.stubbedCandidates = [
+                RawWindowCandidate(id: "w-source", cgWindowID: 821, pid: 10, applicationName: "Safari", title: "Source", isOnScreen: true, lastActivatedAt: baseNow),
+                RawWindowCandidate(id: "w-other", cgWindowID: 822, pid: 20, applicationName: "Terminal", title: "Other", isOnScreen: false, lastActivatedAt: baseNow.addingTimeInterval(-10))
+            ]
+
+            var revokeGate: CheckedContinuation<Void, Never>?
+            captureService.captureWithAttemptHandler = { _, _, onAttemptFinished in
+                await withCheckedContinuation { cont in
+                    revokeGate = cont
+                }
+                screenRecordingService.markAccessRevoked()
+                onAttemptFinished?(821)
+            }
+
+            let viewModel = SwitcherViewModel(
+                windowService: windowService,
+                hotKeyMonitor: hotKeyMonitor,
+                permissionService: permissionService,
+                iconProvider: iconProvider,
+                screenRecordingPermissionService: screenRecordingService,
+                windowCaptureService: captureService,
+                normalDisplayStyle: .capture,
+                isNormalSwitcherGroupedByApp: false,
+                sourceCaptureWaitTimeout: .seconds(5)
+            )
+            viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+            for _ in 0..<100 where revokeGate == nil {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            viewModel.confirmSelection()
+            revokeGate?.resume()
+
+            for _ in 0..<100 where windowService.activatedWindows.isEmpty {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(windowService.activatedWindows.map(\.id) == ["w-other"])
+            #expect(captureService.cachedThumbnails.isEmpty)
+            #expect(captureService.clearCacheCallCount >= 1)
+        }
+    }
+
+    /// 切り替え確定後の待機中に再起動（present）・stopCaptureWork・対象モードの非キャプチャ切替が起きた場合、
+    /// 進行中キャプチャがキャンセルされ古い切り替え要求の activateWindow が後から実行されないことを検証する
+    @Test("待機中の再起動・停止・非キャプチャ切替で古い切り替え要求の activateWindow が誤実行されない")
+    @MainActor
+    func pendingActivationIsCancelledByRePresentStopAndStyleChange() async {
+        let baseNow = Date(timeIntervalSince1970: 1_700_005_400)
+
+        enum InterruptKind {
+            case rePresent
+            case stopCaptureWork
+            case switchNormalStyleToListWhileLauncherStaysCapture
+        }
+
+        for kind in [InterruptKind.rePresent, .stopCaptureWork, .switchNormalStyleToListWhileLauncherStaysCapture] {
+            let windowService = MockWindowService()
+            let hotKeyMonitor = MockHotKeyMonitor()
+            let permissionService = MockAccessibilityPermissionService()
+            let iconProvider = MockIconProvider()
+            let screenRecordingService = MockScreenRecordingPermissionService()
+            screenRecordingService.stubbedStatus = .granted
+            let captureService = MockWindowCaptureService()
+            windowService.stubbedCandidates = [
+                RawWindowCandidate(id: "w-source", cgWindowID: 851, pid: 10, applicationName: "Safari", title: "Source", isOnScreen: true, lastActivatedAt: baseNow),
+                RawWindowCandidate(id: "w-other", cgWindowID: 852, pid: 20, applicationName: "Terminal", title: "Other", isOnScreen: false, lastActivatedAt: baseNow.addingTimeInterval(-10))
+            ]
+
+            var firstGate: CheckedContinuation<Void, Never>?
+            var firstCallCancelled = false
+            var callCount = 0
+            captureService.captureWithAttemptHandler = { _, onCaptured, onAttemptFinished in
+                callCount += 1
+                if callCount == 1 {
+                    await withCheckedContinuation { cont in
+                        firstGate = cont
+                    }
+                    firstCallCancelled = Task.isCancelled
+                    if !Task.isCancelled {
+                        onCaptured(851, NSImage(size: NSSize(width: 100, height: 70)))
+                        onAttemptFinished?(851)
+                    }
+                }
+            }
+
+            let viewModel = SwitcherViewModel(
+                windowService: windowService,
+                hotKeyMonitor: hotKeyMonitor,
+                permissionService: permissionService,
+                iconProvider: iconProvider,
+                screenRecordingPermissionService: screenRecordingService,
+                windowCaptureService: captureService,
+                normalDisplayStyle: .capture,
+                launcherDisplayStyle: .capture,
+                isNormalSwitcherGroupedByApp: false,
+                sourceCaptureWaitTimeout: .milliseconds(80)
+            )
+
+            viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+            for _ in 0..<100 where firstGate == nil {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            viewModel.confirmSelection()
+            #expect(windowService.activatedWindows.isEmpty)
+
+            // 待機中に割り込みイベントを発生させる
+            switch kind {
+            case .rePresent:
+                viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+                #expect(viewModel.isPresented == true)
+            case .stopCaptureWork:
+                viewModel.stopCaptureWork()
+            case .switchNormalStyleToListWhileLauncherStaysCapture:
+                viewModel.updateNormalDisplayStyle(.list)
+            }
+
+            // 元のゲートを解放し、タイムアウト相当以上の時間が経過しても古い activateWindow が呼ばれないことを確認する
+            firstGate?.resume()
+            try? await Task.sleep(for: .milliseconds(120))
+            #expect(firstCallCancelled == true)
+            #expect(windowService.activatedWindows.isEmpty)
+
+            viewModel.cancel()
+        }
+    }
 }

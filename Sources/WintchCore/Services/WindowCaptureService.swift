@@ -24,6 +24,16 @@ public final class WindowCaptureService: WindowCaptureServicing {
         case permissionDenied(windowID: UInt32, errorCode: Int)
         /// 権限以外の一時的失敗またはタイムアウト
         case failed(windowID: UInt32, isOnScreen: Bool, reason: String)
+
+        /// この結果が対応する CoreGraphics ウィンドウ ID
+        var windowID: UInt32 {
+            switch self {
+            case let .captured(windowID, _),
+                 let .permissionDenied(windowID, _),
+                 let .failed(windowID, _, _):
+                return windowID
+            }
+        }
     }
 
     /// 取得済み CGImage の独立ビットマップ化および可視ピクセル検証結果を表す Sendable 列挙型
@@ -130,6 +140,26 @@ public final class WindowCaptureService: WindowCaptureServicing {
         maxPixelSize: CGSize,
         onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void
     ) async {
+        await captureThumbnails(
+            for: cgWindowIDs,
+            maxPixelSize: maxPixelSize,
+            onCaptured: onCaptured,
+            onAttemptFinished: nil
+        )
+    }
+
+    /// 指定ウィンドウ群の最新サムネイルを非同期取得し、成功時および各ウィンドウの試行完了時に順次通知する
+    /// - Parameters:
+    ///   - cgWindowIDs: 取得対象の CoreGraphics ウィンドウ ID 配列
+    ///   - maxPixelSize: 出力サムネイルの上限ピクセルサイズ
+    ///   - onCaptured: 1 件取得成功するたびに呼ばれるメインアクター上の通知クロージャ
+    ///   - onAttemptFinished: 各ウィンドウの取得試行が完了（成功・失敗・スキップ・不在）した際に呼ばれるメインアクター上の通知クロージャ
+    public func captureThumbnails(
+        for cgWindowIDs: [UInt32],
+        maxPixelSize: CGSize,
+        onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
+        onAttemptFinished: (@MainActor (UInt32) -> Void)?
+    ) async {
         // 防御的チェック: 権限未許可・セッション内失効時は OS ダイアログを誘発する ScreenCaptureKit API を呼ばない
         guard !cgWindowIDs.isEmpty, hasScreenRecordingPermission() else {
             return
@@ -162,6 +192,14 @@ public final class WindowCaptureService: WindowCaptureServicing {
             isOnScreenByID: isOnScreenByID,
             isCached: { hasCachedThumbnail(for: $0) }
         )
+        let selectedIDSet = Set(selection.orderedWindowIDs)
+        if let onAttemptFinished {
+            var notifiedSkipped: Set<UInt32> = []
+            for windowID in cgWindowIDs
+            where !selectedIDSet.contains(windowID) && notifiedSkipped.insert(windowID).inserted {
+                onAttemptFinished(windowID)
+            }
+        }
         let orderedTargets = selection.orderedWindowIDs.compactMap { shareableWindowsByID[$0] }
         Self.logger.debug(
             "キャプチャ開始: requested=\(cgWindowIDs.count) matched=\(orderedTargets.count) onScreen=\(selection.onScreenCount) offScreen=\(selection.offScreenCount) skippedCachedOffScreen=\(selection.skippedCachedOffScreenCount) missing=\(selection.missingCount)"
@@ -199,6 +237,7 @@ public final class WindowCaptureService: WindowCaptureServicing {
                     // 実行中の権限取り消しを検知した時点で残りのキャプチャを中断する
                     handlePermissionDenied()
                     group.cancelAll()
+                    onAttemptFinished?(windowID)
                     return
                 }
 
@@ -217,6 +256,7 @@ public final class WindowCaptureService: WindowCaptureServicing {
                     failedOffScreenCount: &failedOffScreenCount,
                     onCaptured: onCaptured
                 )
+                onAttemptFinished?(result.windowID)
             }
         }
 
