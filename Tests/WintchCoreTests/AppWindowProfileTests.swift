@@ -18,8 +18,8 @@ struct AppWindowProfileTests {
         #expect(unknownProfile.hiddenBackingSignatures.isEmpty)
     }
 
-    /// 登録済みアプリ（システム設定・メモ・カレンダー・Google Chrome・Figma・Gemini）の個別プロファイルが正しく解決されることを検証する
-    @Test("システム設定・メモ・カレンダー・Google Chrome・Figma・Geminiの個別プロファイルを正しく解決する")
+    /// 登録済みアプリ（システム設定・メモ・カレンダー・Xcode・Google Chrome・Figma・Gemini）の個別プロファイルが正しく解決されることを検証する
+    @Test("システム設定・メモ・カレンダー・Xcode・Google Chrome・Figma・Geminiの個別プロファイルを正しく解決する")
     func registeredProfilesResolveExpectedPolicies() {
         let settingsProfile = AppWindowProfileRegistry.profile(for: "com.apple.systempreferences")
         #expect(settingsProfile.bundleIdentifier == "com.apple.systempreferences")
@@ -43,6 +43,16 @@ struct AppWindowProfileTests {
         #expect(
             calendarProfile.hiddenBackingSignatures.contains(
                 HiddenBackingWindowSignature(width: 346, height: 240, requiresZeroOriginX: true)
+            )
+        )
+
+        let xcodeProfile = AppWindowProfileRegistry.profile(for: "com.apple.dt.Xcode")
+        #expect(xcodeProfile.bundleIdentifier == "com.apple.dt.Xcode")
+        #expect(xcodeProfile.offscreenCGPolicy == .requireAXOrMenuTitle)
+        #expect(xcodeProfile.requiresLiveVerificationWhenOffscreen == false)
+        #expect(
+            xcodeProfile.hiddenBackingSignatures.contains(
+                HiddenBackingWindowSignature(width: 800, height: 800, requiresZeroOriginX: false)
             )
         )
 
@@ -213,6 +223,35 @@ struct AppWindowProfileTests {
             isOnScreen: false
         )
         #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(otherApp346))
+
+        // Xcode 固有：画面中央付近の 800x800 未表示補助ウィンドウ（App Shortcuts Preview 等）に一致し、他アプリには誤一致しない
+        let xcodeAux800 = RawWindowCandidate(
+            id: "cg-xcode-800",
+            cgWindowID: 1394,
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: nil,
+            cgWindowName: "App Shortcuts Preview",
+            bounds: WindowBounds(x: 710, y: 212, width: 800, height: 800),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(AppWindowProfileRegistry.isHiddenBackingWindow(xcodeAux800))
+
+        let otherApp800 = RawWindowCandidate(
+            id: "cg-other-800",
+            pid: 891,
+            bundleIdentifier: "com.example.other",
+            applicationName: "Other",
+            title: nil,
+            bounds: WindowBounds(x: 710, y: 212, width: 800, height: 800),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(otherApp800))
     }
 
     /// ユーザーが実際に開いているウィンドウ（AX 捕捉済み・画面表示中・タイトル保持）は
@@ -312,5 +351,46 @@ struct AppWindowProfileTests {
             isOnScreen: false
         )
         #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(calendarTitled346))
+
+        // Xcode の 800x800 でも AX 捕捉済み・画面表示中・タイトル保持のいずれかなら誤除外しない
+        let xcodeAX800 = RawWindowCandidate(
+            id: "ax-xcode-800",
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: nil,
+            bounds: WindowBounds(x: 710, y: 212, width: 800, height: 800),
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(xcodeAX800))
+
+        let xcodeOnScreen800 = RawWindowCandidate(
+            id: "cg-xcode-onscreen-800",
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: nil,
+            bounds: WindowBounds(x: 710, y: 212, width: 800, height: 800),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(xcodeOnScreen800))
+
+        let xcodeTitled800 = RawWindowCandidate(
+            id: "cg-xcode-titled-800",
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: "App Shortcuts Preview",
+            bounds: WindowBounds(x: 710, y: 212, width: 800, height: 800),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(xcodeTitled800))
     }
 }

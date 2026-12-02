@@ -140,6 +140,7 @@ macOS 標準の `Command + Tab` がアプリケーション単位の切り替え
   - `com.apple.systempreferences`（システム設定）: `singleRepresentativeOnly`（単一メインウィンドウ構成のため代表 1 件に制限）。
   - `com.apple.Notes`（メモ）: `requireAXOrMenuTitle` + 内部補助パネル `475×600pt` シグネチャ除外（AX またはメニュー確定タイトルを持つ実ウィンドウのみ表示し、非表示の「(タイトルなし)」ゴーストを防ぐ）。
   - `com.apple.iCal`（カレンダー）: `requireAXOrMenuTitle` + 内部補助ウィンドウ `346×240pt`（`x=0`）シグネチャ除外（ウインドウメニューに `makeKeyAndOrderFront:` 一覧を持たない構造下で、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残し、未表示の「(タイトルなし)」ゴーストを防ぐ）。
+  - `com.apple.dt.Xcode`（Xcode）: `requireAXOrMenuTitle` + 内部補助ウィンドウ `800×800pt` シグネチャ除外（Window メニューに `makeKeyAndOrderFront:` 一覧を持たない構造下で、未表示の `800×800pt` 補助ウィンドウ（`App Shortcuts Preview` 等）や無名画面外 `CGWindow` を除外し、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す）。
   - `com.google.Chrome`（Google Chrome）: `requireAXOrMenuTitle`（全タブ・全ウィンドウ閉鎖後も画面外に残る無名空き殻ウィンドウや予測変換ポップアップ等を除外しつつ、「新しいタブ」等の実ウィンドウタイトルは補完して維持する）。
   - `com.figma.Desktop`（Figma）: `requireAXOrMenuTitle` + 内部補助パネル `400×600pt` シグネチャ除外（全ウィンドウ閉鎖後も画面外に残る未表示の `400×600pt` 補助ウィンドウや無名空き殻ウィンドウを除外しつつ、AX またはメニュー確定タイトルを持つ実ウィンドウを保持する）。
   - `com.google.GeminiMacOS`（Gemini）: `requireAXOrMenuTitle` + オフスクリーンキャッシュ生存再検証（ウィンドウ閉鎖後も `orderOut` 等で元サイズの無名 `CGWindow` を画面外に保持する挙動に対応し、AX 未捕捉の画面外無名 `CGWindow` および未確認オフスクリーンキャッシュを除外しつつ、開いている実ウィンドウや別スペースのメニュー確定ウィンドウを保持する）。

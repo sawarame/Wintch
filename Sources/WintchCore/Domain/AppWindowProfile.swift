@@ -152,6 +152,19 @@ public enum AppWindowProfileRegistry {
             ],
             rationale: "カレンダーはウインドウメニューに makeKeyAndOrderFront: 一覧を持たず、未表示の 346x240 補助 CGWindow 等を保持するため、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す"
         ),
+        "com.apple.dt.Xcode": AppWindowProfile(
+            bundleIdentifier: "com.apple.dt.Xcode",
+            offscreenCGPolicy: .requireAXOrMenuTitle,
+            hiddenBackingSignatures: [
+                // Xcode が画面中央付近に未表示で保持する 800x800 の内部補助ウィンドウ（App Shortcuts Preview 等）
+                HiddenBackingWindowSignature(
+                    width: 800.0,
+                    height: 800.0,
+                    requiresZeroOriginX: false
+                )
+            ],
+            rationale: "Xcode は Window メニューに makeKeyAndOrderFront: 一覧を持たず、未表示の 800x800 補助 CGWindow（App Shortcuts Preview 等）を保持するため、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す"
+        ),
         "com.google.Chrome": AppWindowProfile(
             bundleIdentifier: "com.google.Chrome",
             offscreenCGPolicy: .requireAXOrMenuTitle,
