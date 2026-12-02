@@ -139,6 +139,19 @@ public enum AppWindowProfileRegistry {
             ],
             rationale: "メモアプリはウインドウメニューに makeKeyAndOrderFront: 一覧を持たず、未表示の 475x600 / 500x500 補助 CGWindow を保持するため、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す"
         ),
+        "com.apple.iCal": AppWindowProfile(
+            bundleIdentifier: "com.apple.iCal",
+            offscreenCGPolicy: .requireAXOrMenuTitle,
+            hiddenBackingSignatures: [
+                // カレンダーアプリが Cocoa 原点 (0, 0) 相当（x=0, y=screenHeight-240）に未表示で保持する 346x240 の内部補助ウィンドウ
+                HiddenBackingWindowSignature(
+                    width: 346.0,
+                    height: 240.0,
+                    requiresZeroOriginX: true
+                )
+            ],
+            rationale: "カレンダーはウインドウメニューに makeKeyAndOrderFront: 一覧を持たず、未表示の 346x240 補助 CGWindow 等を保持するため、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す"
+        ),
         "com.google.Chrome": AppWindowProfile(
             bundleIdentifier: "com.google.Chrome",
             offscreenCGPolicy: .requireAXOrMenuTitle,
