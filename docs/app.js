@@ -1149,6 +1149,11 @@
         '</div><span class="settings-pill-val is-granted">' +
         escapeHtml(t("showcase.sOn")) +
         "</span></div>" +
+        '<div class="settings-row"><div class="settings-row-label">' +
+        escapeHtml(t("showcase.sDragTabSwitcher")) +
+        '</div><span class="settings-pill-val is-granted">' +
+        escapeHtml(t("showcase.sOn")) +
+        "</span></div>" +
         "</div>";
     } else if (state.settingsTab === "launcher") {
       paneHtml =

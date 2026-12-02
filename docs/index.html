@@ -208,6 +208,7 @@
         <div class="container hero-inner">
           <nav class="anchor-nav" aria-label="Section navigation">
             <a href="#switcher" class="anchor-pill" data-i18n="nav.switcher">Window Switcher</a>
+            <a href="#drag-tab" class="anchor-pill" data-i18n="nav.dragTab">Drag &amp; Tab</a>
             <a href="#capture" class="anchor-pill" data-i18n="nav.capture">Display Styles</a>
             <a href="#launcher" class="anchor-pill" data-i18n="nav.launcher">Search Launcher</a>
             <a href="#close" class="anchor-pill" data-i18n="nav.close">Close Windows</a>
@@ -426,10 +427,120 @@
         </div>
       </section>
 
-      <!-- セクション 3: 表示形式とオプトイン・キャプチャ表示 -->
-      <section id="capture" class="feature-section">
+      <!-- セクション 3: ファイルドラッグ中の Tab キー単独起動 -->
+      <section id="drag-tab" class="feature-section">
         <div class="container">
           <div class="feature-grid is-reverse">
+            <div class="feature-copy">
+              <span class="eyebrow">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <path d="M9 15h6" />
+                  <path d="m12 12 3 3-3 3" />
+                </svg>
+                <span data-i18n="dragTab.eyebrow">File Drag + Tab Key</span>
+              </span>
+              <h2 class="feature-title">
+                <span data-i18n="dragTab.titleLine1">Dragging a file?</span><br />
+                <span class="feature-title-accent" data-i18n="dragTab.titleAccent">Just tap Tab.</span>
+              </h2>
+              <p class="feature-desc" data-i18n="dragTab.desc">
+                When one hand is busy holding a file on your mouse or trackpad, pressing modifier combos like Option + Tab is awkward. With Wintch, just tap Tab while dragging files to open the switcher, bring the destination window forward without letting go, and drop right in.
+              </p>
+              <ul class="bullet-list">
+                <li class="bullet-item">
+                  <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
+                  <span data-i18n="dragTab.bullet1">Cycle windows with Tab / Shift + Tab or arrow keys, then confirm with Space or Return while keeping the file held</span>
+                </li>
+                <li class="bullet-item">
+                  <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
+                  <span data-i18n="dragTab.bullet2">Triggers exclusively during file drags—never interferes with text selection drags or normal Tab typing</span>
+                </li>
+                <li class="bullet-item">
+                  <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
+                  <span data-i18n="dragTab.bullet3">Auto-cancels on Esc or mouse release, enabled by default and toggleable anytime in Settings &gt; Switcher</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="feature-visual">
+              <div class="visual-card">
+                <div class="drag-file-stage">
+                  <div class="drag-file-chip">
+                    <span class="drag-file-icon" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+                        <polyline points="14 2 14 8 20 8" />
+                      </svg>
+                    </span>
+                    <div class="drag-file-meta">
+                      <span class="drag-file-name">design-spec.pdf</span>
+                      <span class="drag-file-sub" data-i18n="dragTab.fileSub">Holding from Finder</span>
+                    </div>
+                  </div>
+                  <div class="drag-trigger-badge">
+                    <span class="drag-trigger-label" data-i18n="dragTab.draggingLabel">Tap</span>
+                    <kbd class="key-pill">Tab</kbd>
+                  </div>
+                </div>
+
+                <div class="flow-arrow-row">
+                  <span class="flow-pill" data-i18n="dragTab.flowPill">Switch without dropping</span>
+                </div>
+
+                <div class="mini-panel">
+                  <div class="mini-panel-row">
+                    <span class="demo-app-badge is-sm badge-finder">F</span>
+                    <span class="mini-app">Finder</span>
+                    <span class="mini-sub">Downloads</span>
+                  </div>
+                  <div class="mini-panel-row is-active">
+                    <span class="demo-app-badge is-sm badge-slack">S</span>
+                    <span class="mini-app">Slack</span>
+                    <span class="mini-sub">#design-review</span>
+                    <span class="drag-drop-badge" data-i18n="dragTab.dropTargetBadge">Drop target</span>
+                  </div>
+                  <div class="mini-panel-row">
+                    <span class="demo-app-badge is-sm badge-safari">S</span>
+                    <span class="mini-app">Safari</span>
+                    <span class="mini-sub">Wintch — Pull Request</span>
+                  </div>
+                </div>
+
+                <div class="drag-step-bar" aria-label="Drag and Tab workflow">
+                  <span class="drag-step-chip">
+                    <kbd>Tab</kbd>
+                    <span data-i18n="dragTab.step1">Open &amp; Select</span>
+                  </span>
+                  <span class="drag-step-arrow" aria-hidden="true">→</span>
+                  <span class="drag-step-chip">
+                    <kbd>Space</kbd>
+                    <span data-i18n="dragTab.step2">Bring Front</span>
+                  </span>
+                  <span class="drag-step-arrow" aria-hidden="true">→</span>
+                  <span class="drag-step-chip is-done">
+                    <span data-i18n="dragTab.step3">Release to Drop</span>
+                  </span>
+                </div>
+
+                <p class="safe-note">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                  <span data-i18n="dragTab.safeNote">Keeps your drag session intact with zero extra permissions—no Screen Recording needed.</span>
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- セクション 4: 表示形式とオプトイン・キャプチャ表示 -->
+      <section id="capture" class="feature-section section-alt">
+        <div class="container">
+          <div class="feature-grid">
             <div class="feature-copy">
               <span class="eyebrow">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -560,10 +671,10 @@
         </div>
       </section>
 
-      <!-- セクション 4: 検索ランチャー -->
-      <section id="launcher" class="feature-section section-alt">
+      <!-- セクション 5: 検索ランチャー -->
+      <section id="launcher" class="feature-section">
         <div class="container">
-          <div class="feature-grid">
+          <div class="feature-grid is-reverse">
             <div class="feature-copy">
               <span class="eyebrow">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -627,10 +738,10 @@
         </div>
       </section>
 
-      <!-- セクション 5: ウィンドウ／アプリ終了操作 -->
-      <section id="close" class="feature-section">
+      <!-- セクション 6: ウィンドウ／アプリ終了操作 -->
+      <section id="close" class="feature-section section-alt">
         <div class="container">
-          <div class="feature-grid is-reverse">
+          <div class="feature-grid">
             <div class="feature-copy">
               <span class="eyebrow">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -700,10 +811,10 @@
         </div>
       </section>
 
-      <!-- セクション 6: ネイティブ設計・プライバシー・多言語・自動更新 -->
-      <section id="privacy" class="feature-section section-alt">
+      <!-- セクション 7: ネイティブ設計・プライバシー・多言語・自動更新 -->
+      <section id="privacy" class="feature-section">
         <div class="container">
-          <div class="feature-grid">
+          <div class="feature-grid is-reverse">
             <div class="feature-copy">
               <span class="eyebrow">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -799,8 +910,8 @@
         </div>
       </section>
 
-      <!-- セクション 7: キーボードショートカット一覧 -->
-      <section id="shortcuts" class="shortcuts-section">
+      <!-- セクション 8: キーボードショートカット一覧 -->
+      <section id="shortcuts" class="shortcuts-section section-alt">
         <div class="container">
           <div class="section-header">
             <span class="eyebrow" data-i18n="shortcuts.eyebrow">Keyboard Shortcuts</span>
@@ -820,6 +931,11 @@
               <div class="shortcut-key-cell"><kbd class="shortcut-kbd">⌥ + ⇧ + Tab</kbd></div>
               <div class="shortcut-scope-cell"><span class="shortcut-scope-badge" data-i18n="shortcuts.scopeSwitcher">Switcher</span></div>
               <div class="shortcut-desc-cell" data-i18n="shortcuts.descShiftTab">Move selection backward to the previous window</div>
+            </div>
+            <div class="shortcut-row">
+              <div class="shortcut-key-cell"><kbd class="shortcut-kbd">Tab / ⇧ + Tab</kbd></div>
+              <div class="shortcut-scope-cell"><span class="shortcut-scope-badge" data-i18n="shortcuts.scopeDrag">File Drag</span></div>
+              <div class="shortcut-desc-cell" data-i18n="shortcuts.descDragTab">While dragging files, open switcher &amp; select window; press Space or Return to switch (Esc or drop to cancel)</div>
             </div>
             <div class="shortcut-row">
               <div class="shortcut-key-cell"><kbd class="shortcut-kbd">⌥ + Space</kbd></div>
@@ -845,8 +961,8 @@
         </div>
       </section>
 
-      <!-- セクション 8: インストール方法 -->
-      <section id="install" class="install-section section-alt">
+      <!-- セクション 9: インストール方法 -->
+      <section id="install" class="install-section">
         <div class="container">
           <div class="section-header">
             <span class="eyebrow" data-i18n="install.eyebrow">Installation</span>
