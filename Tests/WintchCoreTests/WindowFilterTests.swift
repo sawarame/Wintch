@@ -1413,4 +1413,225 @@ struct WindowFilterTests {
         )
         #expect(onScreenFallbackResult.map(\.id) == ["cg-7450"])
     }
+
+    /// Xcode（com.apple.dt.Xcode）で 1 枚のみ開いている状態・複数ウィンドウ状態・全閉状態において、
+    /// 未表示の裏方 CGWindow（800x800 の App Shortcuts Preview 等）や別サイズの無名画面外 CGWindow が除外され、
+    /// 一方で実ウィンドウ（AX 捕捉済み・画面表示中・タイトル保持・800x800 実ウィンドウ）や他アプリは保持されることを検証する
+    @Test("Xcodeの800x800裏方窓および無名画面外CGWindowを除外し実ウィンドウのみ保持する")
+    func xcodeExcludesHiddenBackingAndUntitledOffscreenWindowsAndKeepsRealWindows() {
+        let xcodeHiddenBacking800WithCGName = RawWindowCandidate(
+            id: "cg-1394",
+            cgWindowID: 1394,
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: nil,
+            cgWindowName: "App Shortcuts Preview",
+            layer: 0,
+            bounds: WindowBounds(x: 710, y: 212, width: 800, height: 800),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 69
+        )
+        let xcodeHiddenBacking800WithoutCGName = RawWindowCandidate(
+            id: "cg-1395",
+            cgWindowID: 1395,
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 710, y: 212, width: 800, height: 800),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 70
+        )
+        let xcodeOtherUntitledOffscreen = RawWindowCandidate(
+            id: "cg-1399",
+            cgWindowID: 1399,
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 300, y: 200, width: 640, height: 480),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 72
+        )
+
+        // 1. 既知の 800x800 裏方ウィンドウは画面収録権限の有無（cgWindowName 有無）を問わず isValid 段階で即座に除外される
+        #expect(!WindowFilter.isValid(xcodeHiddenBacking800WithCGName))
+        #expect(!WindowFilter.isValid(xcodeHiddenBacking800WithoutCGName))
+
+        // 2. 全閉状態では 800x800 裏方窓も別サイズの無名画面外候補もすべて除外され 0 件になる
+        #expect(
+            WindowFilter.filterAndMap([
+                xcodeHiddenBacking800WithCGName,
+                xcodeHiddenBacking800WithoutCGName,
+                xcodeOtherUntitledOffscreen
+            ]).isEmpty
+        )
+
+        // 3. 1 枚のみプロジェクトウィンドウを開いている状態では裏方窓を除外し実ウィンドウ 1 枚のみを保持する
+        let xcodeWorkspaceOnScreen = RawWindowCandidate(
+            id: "ax-11413-main",
+            cgWindowID: 1393,
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: "OCRft — OCRft.xcodeproj",
+            cgWindowName: "OCRft — OCRft.xcodeproj",
+            layer: 0,
+            bounds: WindowBounds(x: 254, y: 145, width: 1400, height: 900),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: true,
+            zOrderIndex: 71
+        )
+        let singleWindowResult = WindowFilter.filterAndMap([
+            xcodeHiddenBacking800WithCGName,
+            xcodeOtherUntitledOffscreen,
+            xcodeWorkspaceOnScreen
+        ])
+        #expect(singleWindowResult.map(\.id) == ["ax-11413-main"])
+
+        // 4. 複数ウィンドウ（別スペースの AX 捕捉済み窓、800x800 の実ウィンドウ、タイトル確定済み別スペース窓）はすべて保持する
+        let xcodeOtherSpaceAX = RawWindowCandidate(
+            id: "ax-11413-other-space",
+            cgWindowID: 1410,
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: "Wintch — Package.swift",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 120, y: 80, width: 1400, height: 900),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false,
+            zOrderIndex: 73
+        )
+        let xcodeReal800PreviewAX = RawWindowCandidate(
+            id: "ax-11413-preview-800",
+            cgWindowID: 1411,
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: "App Shortcuts Preview",
+            cgWindowName: "App Shortcuts Preview",
+            layer: 0,
+            bounds: WindowBounds(x: 710, y: 212, width: 800, height: 800),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: true,
+            zOrderIndex: 74
+        )
+        let xcodeTitledOffspace = RawWindowCandidate(
+            id: "cg-1412",
+            cgWindowID: 1412,
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: "Organizer",
+            cgWindowName: "Organizer",
+            layer: 0,
+            bounds: WindowBounds(x: 320, y: 160, width: 960, height: 640),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 75
+        )
+        let multiWindowResult = WindowFilter.filterAndMap([
+            xcodeHiddenBacking800WithCGName,
+            xcodeOtherUntitledOffscreen,
+            xcodeWorkspaceOnScreen,
+            xcodeOtherSpaceAX,
+            xcodeReal800PreviewAX,
+            xcodeTitledOffspace
+        ])
+        #expect(
+            multiWindowResult.map(\.id) == [
+                "ax-11413-main",
+                "ax-11413-other-space",
+                "ax-11413-preview-800",
+                "cg-1412"
+            ]
+        )
+
+        // 5. 画面表示中の実ウィンドウ（AX 未捕捉時フォールバック救済対象）は誤除外されない
+        let xcodeOnScreenUnmatched = RawWindowCandidate(
+            id: "cg-1393",
+            cgWindowID: 1393,
+            pid: 11413,
+            bundleIdentifier: "com.apple.dt.Xcode",
+            applicationName: "Xcode",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 254, y: 145, width: 1400, height: 900),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true,
+            zOrderIndex: 71
+        )
+        let onScreenFallbackResult = WindowFilter.filterAndMap([
+            xcodeHiddenBacking800WithCGName,
+            xcodeOnScreenUnmatched
+        ])
+        #expect(onScreenFallbackResult.map(\.id) == ["cg-1393"])
+
+        // 6. 他アプリの 800x800 オフスクリーン CGWindow 候補は Xcode 固有シグネチャに巻き込まれない
+        let otherApp800Offscreen = RawWindowCandidate(
+            id: "cg-9800",
+            cgWindowID: 9800,
+            pid: 55555,
+            bundleIdentifier: "com.example.other",
+            applicationName: "Other",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 710, y: 212, width: 800, height: 800),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 80
+        )
+        #expect(WindowFilter.filterAndMap([otherApp800Offscreen]).map(\.id) == ["cg-9800"])
+    }
 }
