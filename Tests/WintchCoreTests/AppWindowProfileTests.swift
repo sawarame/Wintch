@@ -18,8 +18,8 @@ struct AppWindowProfileTests {
         #expect(unknownProfile.hiddenBackingSignatures.isEmpty)
     }
 
-    /// 登録済みアプリ（システム設定・メモ・Google Chrome・Figma・Gemini）の個別プロファイルが正しく解決されることを検証する
-    @Test("システム設定・メモ・Google Chrome・Figma・Geminiの個別プロファイルを正しく解決する")
+    /// 登録済みアプリ（システム設定・メモ・カレンダー・Google Chrome・Figma・Gemini）の個別プロファイルが正しく解決されることを検証する
+    @Test("システム設定・メモ・カレンダー・Google Chrome・Figma・Geminiの個別プロファイルを正しく解決する")
     func registeredProfilesResolveExpectedPolicies() {
         let settingsProfile = AppWindowProfileRegistry.profile(for: "com.apple.systempreferences")
         #expect(settingsProfile.bundleIdentifier == "com.apple.systempreferences")
@@ -33,6 +33,16 @@ struct AppWindowProfileTests {
         #expect(
             notesProfile.hiddenBackingSignatures.contains(
                 HiddenBackingWindowSignature(width: 475, height: 600, requiresZeroOriginX: false)
+            )
+        )
+
+        let calendarProfile = AppWindowProfileRegistry.profile(for: "com.apple.iCal")
+        #expect(calendarProfile.bundleIdentifier == "com.apple.iCal")
+        #expect(calendarProfile.offscreenCGPolicy == .requireAXOrMenuTitle)
+        #expect(calendarProfile.requiresLiveVerificationWhenOffscreen == false)
+        #expect(
+            calendarProfile.hiddenBackingSignatures.contains(
+                HiddenBackingWindowSignature(width: 346, height: 240, requiresZeroOriginX: true)
             )
         )
 
@@ -162,6 +172,47 @@ struct AppWindowProfileTests {
             isOnScreen: false
         )
         #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(otherApp400))
+
+        // カレンダー固有：画面左端（x ≈ 0）の 346x240 未表示補助ウィンドウに一致し、x が離れた位置や他アプリには誤一致しない
+        let calendarAux346 = RawWindowCandidate(
+            id: "cg-calendar-346",
+            cgWindowID: 7454,
+            pid: 43808,
+            bundleIdentifier: "com.apple.iCal",
+            applicationName: "カレンダー",
+            title: nil,
+            bounds: WindowBounds(x: 0, y: 810, width: 346, height: 240),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(AppWindowProfileRegistry.isHiddenBackingWindow(calendarAux346))
+
+        let calendarCentered346 = RawWindowCandidate(
+            id: "cg-calendar-centered-346",
+            pid: 43808,
+            bundleIdentifier: "com.apple.iCal",
+            applicationName: "カレンダー",
+            title: nil,
+            bounds: WindowBounds(x: 320, y: 240, width: 346, height: 240),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(calendarCentered346))
+
+        let otherApp346 = RawWindowCandidate(
+            id: "cg-other-346",
+            pid: 890,
+            bundleIdentifier: "com.example.other",
+            applicationName: "Other",
+            title: nil,
+            bounds: WindowBounds(x: 0, y: 810, width: 346, height: 240),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(otherApp346))
     }
 
     /// ユーザーが実際に開いているウィンドウ（AX 捕捉済み・画面表示中・タイトル保持）は
@@ -220,5 +271,46 @@ struct AppWindowProfileTests {
             isOnScreen: true
         )
         #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(figmaOnScreen400))
+
+        // カレンダーの 346x240 でも AX 捕捉済み・画面表示中・タイトル保持のいずれかなら誤除外しない
+        let calendarAX346 = RawWindowCandidate(
+            id: "ax-calendar-346",
+            pid: 43808,
+            bundleIdentifier: "com.apple.iCal",
+            applicationName: "カレンダー",
+            title: nil,
+            bounds: WindowBounds(x: 0, y: 810, width: 346, height: 240),
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(calendarAX346))
+
+        let calendarOnScreen346 = RawWindowCandidate(
+            id: "cg-calendar-onscreen-346",
+            pid: 43808,
+            bundleIdentifier: "com.apple.iCal",
+            applicationName: "カレンダー",
+            title: nil,
+            bounds: WindowBounds(x: 0, y: 810, width: 346, height: 240),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(calendarOnScreen346))
+
+        let calendarTitled346 = RawWindowCandidate(
+            id: "cg-calendar-titled-346",
+            pid: 43808,
+            bundleIdentifier: "com.apple.iCal",
+            applicationName: "カレンダー",
+            title: "カレンダー",
+            bounds: WindowBounds(x: 0, y: 810, width: 346, height: 240),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(calendarTitled346))
     }
 }

@@ -1264,4 +1264,153 @@ struct WindowFilterTests {
         ])
         #expect(openResult.map(\.id) == ["ax-6017-1", "cg-2001"])
     }
+
+    /// カレンダー（com.apple.iCal）が開いている状態および全閉状態で、
+    /// 未表示の裏方 CGWindow（x=0, 346x240）や別サイズの無名画面外 CGWindow が除外され、
+    /// 一方で AX 捕捉済み・画面表示中・非空タイトル付きの実ウィンドウは保持されることを検証する
+    @Test("カレンダーの346x240裏方窓および無名画面外CGWindowを除外し実ウィンドウのみ保持する")
+    func calendarExcludesHiddenBackingAndUntitledOffscreenWindowsAndKeepsRealWindows() {
+        let calendarHiddenBacking346 = RawWindowCandidate(
+            id: "cg-7454",
+            cgWindowID: 7454,
+            pid: 43808,
+            bundleIdentifier: "com.apple.iCal",
+            applicationName: "カレンダー",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 810, width: 346, height: 240),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 53
+        )
+        let calendarOtherUntitledOffscreen = RawWindowCandidate(
+            id: "cg-7499",
+            cgWindowID: 7499,
+            pid: 43808,
+            bundleIdentifier: "com.apple.iCal",
+            applicationName: "カレンダー",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 240, y: 180, width: 420, height: 320),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 55
+        )
+
+        // 1. 既知の 346x240 裏方ウィンドウは isValid の段階で即座に除外される
+        #expect(!WindowFilter.isValid(calendarHiddenBacking346))
+
+        // 2. 実ウィンドウがない状態では裏方 346x240 も別サイズの無名画面外候補もすべて除外され 0 件になる
+        #expect(WindowFilter.filterAndMap([calendarHiddenBacking346, calendarOtherUntitledOffscreen]).isEmpty)
+
+        // 3. 実ウィンドウ（AX 捕捉済み現在／別スペース・非空タイトル付き別スペース窓）が開いている場合はそれらのみを保持する
+        let calendarMainAXOnScreen = RawWindowCandidate(
+            id: "ax-43808-main",
+            cgWindowID: 7450,
+            pid: 43808,
+            bundleIdentifier: "com.apple.iCal",
+            applicationName: "カレンダー",
+            title: "カレンダー",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 30, width: 1680, height: 1020),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: true,
+            zOrderIndex: 57
+        )
+        let calendarTitledOffspace = RawWindowCandidate(
+            id: "cg-7501",
+            cgWindowID: 7501,
+            pid: 43808,
+            bundleIdentifier: "com.apple.iCal",
+            applicationName: "カレンダー",
+            title: "空き時間状況パネル",
+            cgWindowName: "空き時間状況パネル",
+            layer: 0,
+            bounds: WindowBounds(x: 160, y: 120, width: 780, height: 540),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 58
+        )
+        let openResult = WindowFilter.filterAndMap(
+            [
+                calendarHiddenBacking346,
+                calendarOtherUntitledOffscreen,
+                calendarMainAXOnScreen,
+                calendarTitledOffspace
+            ],
+            screenBounds: [WindowBounds(x: 0, y: 0, width: 1680, height: 1050)]
+        )
+        #expect(openResult.map(\.id) == ["ax-43808-main", "cg-7501"])
+
+        // 4. カレンダーが別スペースにあり AX 捕捉済み（isOnScreen == false）の場合も本物のメインウィンドウは保持し裏方窓のみ除外する
+        let calendarMainAXOtherSpace = RawWindowCandidate(
+            id: "ax-43808-main",
+            cgWindowID: 7450,
+            pid: 43808,
+            bundleIdentifier: "com.apple.iCal",
+            applicationName: "カレンダー",
+            title: "カレンダー",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 30, width: 1680, height: 1020),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false,
+            zOrderIndex: 57
+        )
+        let otherSpaceResult = WindowFilter.filterAndMap(
+            [calendarHiddenBacking346, calendarOtherUntitledOffscreen, calendarMainAXOtherSpace],
+            screenBounds: [WindowBounds(x: 0, y: 0, width: 1680, height: 1050)]
+        )
+        #expect(otherSpaceResult.map(\.id) == ["ax-43808-main"])
+
+        // 5. 画面表示中の実ウィンドウ（AX 未捕捉時フォールバック救済対象）は誤除外されない
+        let calendarOnScreenUnmatched = RawWindowCandidate(
+            id: "cg-7450",
+            cgWindowID: 7450,
+            pid: 43808,
+            bundleIdentifier: "com.apple.iCal",
+            applicationName: "カレンダー",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 30, width: 1680, height: 1020),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true,
+            zOrderIndex: 57
+        )
+        let onScreenFallbackResult = WindowFilter.filterAndMap(
+            [calendarHiddenBacking346, calendarOnScreenUnmatched],
+            screenBounds: [WindowBounds(x: 0, y: 0, width: 1680, height: 1050)]
+        )
+        #expect(onScreenFallbackResult.map(\.id) == ["cg-7450"])
+    }
 }
