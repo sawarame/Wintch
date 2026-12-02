@@ -212,6 +212,14 @@ public final class SwitcherViewModel {
     /// 現在の表示セッションで自アプリの一時アクティブ化を行うべきかどうか
     public private(set) var shouldActivateAppForCurrentSession: Bool = false
 
+    /// 現在の表示セッションがファイルドラッグ中の Tab 起動（修飾キー非保持式）かどうか
+    public private(set) var isDragSessionForCurrentPresentation: Bool = false
+
+    /// 現在の表示セッションでパネルをキーウィンドウにすべきかどうか（ドラッグ中断防止のためドラッグ起動時は false）
+    public var shouldMakeKeyWindowForCurrentSession: Bool {
+        !isDragSessionForCurrentPresentation
+    }
+
     /// ウィンドウ取得・アクティブ化サービス
     private let windowService: any WindowServicing
     /// グローバルホットキー監視サービス
@@ -599,11 +607,21 @@ public final class SwitcherViewModel {
         switch event {
         case let .triggerPressed(isShiftPressed):
             handleTriggerPressed(isShiftPressed: isShiftPressed)
+        case let .dragTriggerPressed(isShiftPressed):
+            handleDragTriggerPressed(isShiftPressed: isShiftPressed)
+        case .confirmSelectionPressed:
+            if mode == .normal && isDragSessionForCurrentPresentation {
+                confirmSelection()
+            }
+        case .dragSessionEnded:
+            if mode == .normal && isDragSessionForCurrentPresentation {
+                cancel(reason: .cancelled)
+            }
         case .launcherTriggerPressed:
             handleLauncherTriggerPressed()
         case .modifierReleased:
-            // トグル式のランチャーモード中は修飾キー解放で確定しない
-            if mode == .normal {
+            // トグル式のランチャーモードおよび修飾キー非保持式のドラッグ起動セッション中は修飾キー解放で確定しない
+            if mode == .normal && !isDragSessionForCurrentPresentation {
                 confirmSelection()
             }
         case .escapePressed:
@@ -611,6 +629,8 @@ public final class SwitcherViewModel {
         case let .arrowPressed(direction):
             moveSelection(direction)
         case .closeSelectedWindowPressed:
+            // ファイルドラッグ起動セッション中は誤操作防止のためウィンドウ終了を実行しない
+            guard !isDragSessionForCurrentPresentation else { return }
             Task { @MainActor [weak self] in
                 await self?.closeSelectedWindow()
             }
@@ -1001,10 +1021,23 @@ public final class SwitcherViewModel {
     private func handleTriggerPressed(isShiftPressed: Bool) {
         switch mode {
         case .inactive:
-            present(targetMode: .normal)
+            present(targetMode: .normal, isDragSession: false)
         case .normal, .launcher:
             // 通常モードおよびランチャーモード表示中は、現在の表示候補の MRU 順に沿って前後へ移動する
             moveSelection(isShiftPressed ? .left : .right)
+        }
+    }
+
+    /// ファイルドラッグ中の Tab / Shift + Tab 押下（ドラッグ起動セッションの起動・候補移動）を処理する
+    /// - Parameter isShiftPressed: Shift キーが併用されているか
+    private func handleDragTriggerPressed(isShiftPressed: Bool) {
+        switch mode {
+        case .inactive:
+            present(targetMode: .normal, isDragSession: true)
+        case .normal:
+            moveSelection(isShiftPressed ? .left : .right)
+        case .launcher:
+            return
         }
     }
 
@@ -1018,13 +1051,15 @@ public final class SwitcherViewModel {
             // ランチャー再押下で切り替えを行わずトグル終了する
             cancel(reason: .cancelled)
         case .inactive:
-            present(targetMode: .launcher)
+            present(targetMode: .launcher, isDragSession: false)
         }
     }
 
     /// 権限確認とウィンドウ一覧取得を行い、指定されたモードでパネルを開く
-    /// - Parameter targetMode: 起動先モード（.normal または .launcher）
-    private func present(targetMode: SwitcherMode) {
+    /// - Parameters:
+    ///   - targetMode: 起動先モード（.normal または .launcher）
+    ///   - isDragSession: ファイルドラッグ中の Tab キー単独起動セッションとして開く場合は true
+    private func present(targetMode: SwitcherMode, isDragSession: Bool = false) {
         // 前回セッションの別スペース切替待機タスクおよび一時維持していたキャプチャタスクを確実にキャンセルする
         if pendingActivationTask != nil {
             cancelPendingActivation()
@@ -1071,9 +1106,14 @@ public final class SwitcherViewModel {
             ) ?? 0
         }
         presentationGeneration += 1
-        shouldActivateAppForCurrentSession = targetMode == .launcher || hotKeyMonitor.requiresAppActivationOnPresentation
+        let activeDragSession = isDragSession && targetMode == .normal
+        isDragSessionForCurrentPresentation = activeDragSession
+        shouldActivateAppForCurrentSession = targetMode == .launcher
+            || (!activeDragSession && hotKeyMonitor.requiresAppActivationOnPresentation)
         mode = targetMode
-        hotKeyMonitor.activeMode = targetMode == .launcher ? .launcher : .normal
+        hotKeyMonitor.activeMode = targetMode == .launcher
+            ? .launcher
+            : (activeDragSession ? .dragNormal : .normal)
 
         let shouldUseCapture = (targetMode == .normal && normalDisplayStyle == .capture)
             || (targetMode == .launcher && launcherDisplayStyle == .capture)
@@ -1157,6 +1197,7 @@ public final class SwitcherViewModel {
             cancelCaptureRefreshTask()
         }
         shouldActivateAppForCurrentSession = false
+        isDragSessionForCurrentPresentation = false
         mode = .inactive
         hotKeyMonitor.activeMode = .inactive
         allEntries = []

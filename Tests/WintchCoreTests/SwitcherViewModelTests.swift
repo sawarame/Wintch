@@ -4022,4 +4022,85 @@ struct SwitcherViewModelTests {
             viewModel.cancel()
         }
     }
+
+    /// ファイルドラッグ起動セッションの起動・移動・修飾解放抑止・Space/Return 確定・ドラッグ終了キャンセルを検証する
+    @Test("ファイルドラッグ起動セッションで非キー表示・候補移動・修飾解放抑止・確定・ドラッグ終了キャンセルが正しく動作する")
+    @MainActor
+    func dragSessionPresentationNavigationConfirmationAndCancellation() async {
+        let baseNow = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "w1", cgWindowID: 1, pid: 10, applicationName: "Finder", title: "Downloads", isOnScreen: true, lastActivatedAt: baseNow),
+            RawWindowCandidate(id: "w2", cgWindowID: 2, pid: 20, applicationName: "Slack", title: "General", isOnScreen: true, lastActivatedAt: baseNow.addingTimeInterval(-10)),
+            RawWindowCandidate(id: "w3", cgWindowID: 3, pid: 30, applicationName: "Safari", title: "Upload", isOnScreen: true, lastActivatedAt: baseNow.addingTimeInterval(-20)),
+        ]
+        let hotKeyMonitor = MockHotKeyMonitor()
+        hotKeyMonitor.requiresAppActivationOnPresentation = true
+        let permissionService = MockAccessibilityPermissionService()
+        permissionService.stubbedStatus = .granted
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: hotKeyMonitor,
+            permissionService: permissionService,
+            iconProvider: MockIconProvider(),
+            isNormalSwitcherGroupedByApp: false
+        )
+
+        // 1. ドラッグ起動すると .dragNormal になり、非アクティブ・非キーウィンドウ表示かつ 2 番目が初期選択される
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        #expect(viewModel.mode == .normal)
+        #expect(hotKeyMonitor.activeMode == .dragNormal)
+        #expect(viewModel.isDragSessionForCurrentPresentation == true)
+        #expect(viewModel.shouldActivateAppForCurrentSession == false)
+        #expect(viewModel.shouldMakeKeyWindowForCurrentSession == false)
+        #expect(viewModel.selectedIndex == 1)
+
+        // 2. Tab / Shift + Tab / 矢印キーで移動でき、Shift 解放（modifierReleased）や closeSelectedWindowPressed では確定・終了しない
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        #expect(viewModel.selectedIndex == 2)
+        viewModel.handleHotKeyEvent(.modifierReleased)
+        #expect(viewModel.isPresented == true)
+        #expect(windowService.activatedWindows.isEmpty)
+
+        viewModel.handleHotKeyEvent(.closeSelectedWindowPressed)
+        await Task.yield()
+        #expect(windowService.closedWindows.isEmpty)
+        #expect(windowService.terminatedPIDs.isEmpty)
+
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: true))
+        #expect(viewModel.selectedIndex == 1)
+        viewModel.handleHotKeyEvent(.arrowPressed(direction: .down))
+        #expect(viewModel.selectedIndex == 2)
+
+        // 3. confirmSelectionPressed（Space / Return）で選択ウィンドウを前面化して閉じ、セッション状態もリセットされる
+        viewModel.handleHotKeyEvent(.confirmSelectionPressed)
+        #expect(viewModel.mode == .inactive)
+        #expect(hotKeyMonitor.activeMode == .inactive)
+        #expect(viewModel.isDragSessionForCurrentPresentation == false)
+        #expect(viewModel.shouldMakeKeyWindowForCurrentSession == true)
+        #expect(windowService.activatedWindows.map(\.id) == ["w3"])
+
+        // 4. ドラッグ終了（dragSessionEnded）で切り替えずにキャンセル終了する
+        windowService.activatedWindows.removeAll()
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        #expect(viewModel.isPresented == true)
+        viewModel.handleHotKeyEvent(.dragSessionEnded)
+        #expect(viewModel.mode == .inactive)
+        #expect(hotKeyMonitor.activeMode == .inactive)
+        #expect(viewModel.isDragSessionForCurrentPresentation == false)
+        #expect(windowService.activatedWindows.isEmpty)
+
+        // 5. Esc でも切り替えずにキャンセル終了する
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        #expect(viewModel.isPresented == true)
+        viewModel.handleHotKeyEvent(.escapePressed)
+        #expect(viewModel.mode == .inactive)
+        #expect(windowService.activatedWindows.isEmpty)
+
+        // 6. ウィンドウ 0 件時はドラッグ起動しない
+        windowService.stubbedCandidates = []
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        #expect(viewModel.mode == .inactive)
+        #expect(hotKeyMonitor.activeMode == .inactive)
+    }
 }

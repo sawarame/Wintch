@@ -17,6 +17,9 @@ public final class PreferencesStore: PreferencesStoring {
     /// 通常スイッチャーのアプリグルーピング設定の永続化に使用する UserDefaults キー
     private static let groupNormalSwitcherByAppKey = "dev.wintch.groupNormalSwitcherByApp"
 
+    /// ファイルドラッグ中の Tab キー単独起動設定の永続化に使用する UserDefaults キー
+    private static let dragTabSwitcherEnabledKey = "dev.wintch.dragTabSwitcherEnabled"
+
     /// 検索ランチャーのアプリグルーピング設定の永続化に使用する UserDefaults キー
     private static let groupLauncherByAppKey = "dev.wintch.groupLauncherByApp"
 
@@ -124,6 +127,23 @@ public final class PreferencesStore: PreferencesStoring {
     /// - Parameter enabled: アプリごとにグルーピングする場合は true
     public func saveGroupNormalSwitcherByApp(_ enabled: Bool) {
         resolveDefaults().set(enabled, forKey: Self.groupNormalSwitcherByAppKey)
+    }
+
+    /// 保存されているファイルドラッグ中の Tab 起動設定を読み込む
+    /// - Returns: 保存された設定値（キー未保存時はデフォルトの true）
+    public func loadDragTabSwitcherEnabled() -> Bool {
+        let defaults = resolveDefaults()
+        // UserDefaults.bool(forKey:) は未保存時に false を返すため、キー存在確認でデフォルト true を保証する
+        guard defaults.object(forKey: Self.dragTabSwitcherEnabledKey) != nil else {
+            return true
+        }
+        return defaults.bool(forKey: Self.dragTabSwitcherEnabledKey)
+    }
+
+    /// ファイルドラッグ中の Tab 起動設定を保存する
+    /// - Parameter enabled: 有効にする場合は true
+    public func saveDragTabSwitcherEnabled(_ enabled: Bool) {
+        resolveDefaults().set(enabled, forKey: Self.dragTabSwitcherEnabledKey)
     }
 
     /// 保存されている検索ランチャーのアプリグルーピング設定を読み込む

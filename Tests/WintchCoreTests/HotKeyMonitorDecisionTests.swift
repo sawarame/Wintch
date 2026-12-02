@@ -505,4 +505,141 @@ struct HotKeyMonitorDecisionTests {
             ))
         }
     }
+
+    /// 非表示状態でのファイルドラッグ中 Tab / Shift + Tab 起動と通常ショートカット優先を検証する
+    @Test("非表示状態ではファイルドラッグ中の Tab と Shift+Tab のみをドラッグ起動として消費する")
+    func inactiveModeLaunchesDragSessionOnlyDuringFileDrag() {
+        let dragForward = HotKeyMonitorService.resolveKeyDown(
+            mode: .inactive,
+            keyCode: HotKeyMonitorService.tabKeyCode,
+            modifiers: [],
+            shortcut: .default,
+            launcherShortcut: .default,
+            isFileDragActive: true
+        )
+        #expect(dragForward == HotKeyKeyDownDecision(
+            event: .dragTriggerPressed(isShiftPressed: false),
+            shouldConsume: true
+        ))
+
+        let dragReverse = HotKeyMonitorService.resolveKeyDown(
+            mode: .inactive,
+            keyCode: HotKeyMonitorService.tabKeyCode,
+            modifiers: [.shift],
+            shortcut: .default,
+            launcherShortcut: .default,
+            isFileDragActive: true
+        )
+        #expect(dragReverse == HotKeyKeyDownDecision(
+            event: .dragTriggerPressed(isShiftPressed: true),
+            shouldConsume: true
+        ))
+
+        // ファイルドラッグ中でなければ Tab / Shift + Tab は通過する
+        for modifiers: ShortcutModifiers in [[], [.shift]] {
+            let nonDrag = HotKeyMonitorService.resolveKeyDown(
+                mode: .inactive,
+                keyCode: HotKeyMonitorService.tabKeyCode,
+                modifiers: modifiers,
+                shortcut: .default,
+                launcherShortcut: .default,
+                isFileDragActive: false
+            )
+            #expect(nonDrag == HotKeyKeyDownDecision(event: nil, shouldConsume: false))
+        }
+
+        // ファイルドラッグ中でも Option + Tab が押された場合は通常のスイッチャー起動が優先される
+        let normalShortcutDuringDrag = HotKeyMonitorService.resolveKeyDown(
+            mode: .inactive,
+            keyCode: HotKeyMonitorService.tabKeyCode,
+            modifiers: [.option],
+            shortcut: .default,
+            launcherShortcut: .default,
+            isFileDragActive: true
+        )
+        #expect(normalShortcutDuringDrag == HotKeyKeyDownDecision(
+            event: .triggerPressed(isShiftPressed: false),
+            shouldConsume: true
+        ))
+    }
+
+    /// ドラッグ起動セッション（.dragNormal）中の移動・確定・キャンセル・誤操作防止を検証する
+    @Test("ドラッグ起動セッション中は Tab・矢印・Space/Return・Esc を消費通知し修飾+Qは発火しない")
+    func dragNormalModeHandlesNavigationConfirmCancelAndIgnoresCloseWindow() {
+        // Tab / Shift + Tab 移動
+        #expect(HotKeyMonitorService.resolveKeyDown(
+            mode: .dragNormal,
+            keyCode: HotKeyMonitorService.tabKeyCode,
+            modifiers: [],
+            shortcut: .default,
+            launcherShortcut: .default
+        ) == HotKeyKeyDownDecision(event: .dragTriggerPressed(isShiftPressed: false), shouldConsume: true))
+
+        #expect(HotKeyMonitorService.resolveKeyDown(
+            mode: .dragNormal,
+            keyCode: HotKeyMonitorService.tabKeyCode,
+            modifiers: [.shift],
+            shortcut: .default,
+            launcherShortcut: .default
+        ) == HotKeyKeyDownDecision(event: .dragTriggerPressed(isShiftPressed: true), shouldConsume: true))
+
+        // 上下左右矢印キー
+        let arrowExpectations: [(UInt16, ArrowDirection)] = [
+            (126, .up),
+            (125, .down),
+            (123, .left),
+            (124, .right),
+        ]
+        for (keyCode, direction) in arrowExpectations {
+            #expect(HotKeyMonitorService.resolveKeyDown(
+                mode: .dragNormal,
+                keyCode: keyCode,
+                modifiers: [],
+                shortcut: .default,
+                launcherShortcut: .default
+            ) == HotKeyKeyDownDecision(event: .arrowPressed(direction: direction), shouldConsume: true))
+        }
+
+        // Space / Return / テンキー Enter で確定
+        for confirmKey in [
+            HotKeyMonitorService.spaceKeyCode,
+            HotKeyMonitorService.returnKeyCode,
+            HotKeyMonitorService.keypadEnterKeyCode,
+        ] {
+            #expect(HotKeyMonitorService.resolveKeyDown(
+                mode: .dragNormal,
+                keyCode: confirmKey,
+                modifiers: [],
+                shortcut: .default,
+                launcherShortcut: .default
+            ) == HotKeyKeyDownDecision(event: .confirmSelectionPressed, shouldConsume: true))
+        }
+
+        // Esc でキャンセル
+        #expect(HotKeyMonitorService.resolveKeyDown(
+            mode: .dragNormal,
+            keyCode: 53,
+            modifiers: [],
+            shortcut: .default,
+            launcherShortcut: .default
+        ) == HotKeyKeyDownDecision(event: .escapePressed, shouldConsume: true))
+
+        // ランチャーショートカットは無視して消費
+        #expect(HotKeyMonitorService.resolveKeyDown(
+            mode: .dragNormal,
+            keyCode: LauncherShortcutPreference.default.keyCode,
+            modifiers: LauncherShortcutPreference.default.modifiers,
+            shortcut: .default,
+            launcherShortcut: .default
+        ) == HotKeyKeyDownDecision(event: nil, shouldConsume: true))
+
+        // 修飾キー + Q はドラッグ中誤操作防止のため発火しない
+        #expect(HotKeyMonitorService.resolveKeyDown(
+            mode: .dragNormal,
+            keyCode: HotKeyMonitorService.closeWindowKeyCode,
+            modifiers: [.option],
+            shortcut: .default,
+            launcherShortcut: .default
+        ) == HotKeyKeyDownDecision(event: nil, shouldConsume: false))
+    }
 }

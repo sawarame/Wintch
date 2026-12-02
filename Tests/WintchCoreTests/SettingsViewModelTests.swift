@@ -547,4 +547,57 @@ struct SettingsViewModelTests {
         #expect(launcherHistory == [false])
         #expect(screenRecordingService.currentStatusCallCount == 0)
     }
+
+    /// PreferencesStore がファイルドラッグ中 Tab 起動設定を未保存時 true で返し、変更値を永続化することを検証する
+    @Test("PreferencesStore でファイルドラッグ中 Tab 起動設定が未保存時 true となり永続化される")
+    func preferencesStorePersistsDragTabSwitcherEnabledWithTrueDefault() {
+        let suiteName = "dev.wintch.tests.dragTabSwitcher.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)
+        defaults?.removePersistentDomain(forName: suiteName)
+        defer { defaults?.removePersistentDomain(forName: suiteName) }
+
+        let store = PreferencesStore(suiteName: suiteName)
+        #expect(store.loadDragTabSwitcherEnabled() == true)
+
+        store.saveDragTabSwitcherEnabled(false)
+        #expect(store.loadDragTabSwitcherEnabled() == false)
+
+        store.saveDragTabSwitcherEnabled(true)
+        #expect(store.loadDragTabSwitcherEnabled() == true)
+    }
+
+    /// SettingsViewModel でファイルドラッグ中 Tab 起動設定がデフォルト ON・永続化・監視サービスへ即時反映されることを検証する
+    @Test("SettingsViewModel でファイルドラッグ中 Tab 起動設定がデフォルト ON で永続化および監視サービスへ同期される")
+    @MainActor
+    func dragTabSwitcherTogglePersistsAndSyncsToHotKeyMonitor() {
+        let store = MockPreferencesStore()
+        let monitor = MockHotKeyMonitor()
+        let viewModel = SettingsViewModel(
+            preferencesStore: store,
+            hotKeyMonitor: monitor,
+            launchAtLoginService: MockLaunchAtLoginService(),
+            permissionService: MockAccessibilityPermissionService()
+        )
+
+        #expect(viewModel.isDragTabSwitcherEnabled == true)
+
+        // 同値更新時は不要な保存・同期を行わない
+        viewModel.updateDragTabSwitcherEnabled(true)
+        #expect(store.saveDragTabSwitcherEnabledCallCount == 0)
+        #expect(monitor.updatedDragTabSwitcherEnabledHistory.isEmpty)
+
+        // OFF へ変更すると永続化および HotKeyMonitor へ即時反映される
+        viewModel.updateDragTabSwitcherEnabled(false)
+        #expect(viewModel.isDragTabSwitcherEnabled == false)
+        #expect(store.storedDragTabSwitcherEnabled == false)
+        #expect(store.saveDragTabSwitcherEnabledCallCount == 1)
+        #expect(monitor.updatedDragTabSwitcherEnabledHistory == [false])
+
+        // 再度 ON へ戻せる
+        viewModel.updateDragTabSwitcherEnabled(true)
+        #expect(viewModel.isDragTabSwitcherEnabled == true)
+        #expect(store.storedDragTabSwitcherEnabled == true)
+        #expect(store.saveDragTabSwitcherEnabledCallCount == 2)
+        #expect(monitor.updatedDragTabSwitcherEnabledHistory == [false, true])
+    }
 }
