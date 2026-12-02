@@ -529,6 +529,14 @@ final class MockWindowCaptureService: WindowCaptureServicing {
     var stubbedAsyncThumbnails: [UInt32: NSImage] = [:]
     /// captureThumbnails の非同期挙動を差し込む任意フック
     var captureHandler: (([UInt32], @escaping @MainActor (UInt32, NSImage) -> Void) async -> Void)?
+    /// captureThumbnails（試行完了通知付き）の非同期挙動を差し込む任意フック（優先適用）
+    var captureWithAttemptHandler: (
+        (
+            [UInt32],
+            @escaping @MainActor (UInt32, NSImage) -> Void,
+            (@MainActor (UInt32) -> Void)?
+        ) async -> Void
+    )?
     /// captureThumbnails が呼ばれた際の引数履歴
     var capturedRequestWindowIDs: [[UInt32]] = []
     /// invalidateThumbnail が呼ばれたウィンドウ ID 履歴
@@ -565,12 +573,52 @@ final class MockWindowCaptureService: WindowCaptureServicing {
         maxPixelSize: CGSize,
         onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void
     ) async {
+        await captureThumbnails(
+            for: cgWindowIDs,
+            maxPixelSize: maxPixelSize,
+            onCaptured: onCaptured,
+            onAttemptFinished: nil
+        )
+    }
+
+    /// 非同期キャプチャ取得を実行し、成功時と各ウィンドウの試行完了時にコールバック通知およびキャッシュ更新を行う
+    /// - Parameters:
+    ///   - cgWindowIDs: 取得対象のウィンドウ ID 配列
+    ///   - maxPixelSize: 上限ピクセルサイズ
+    ///   - onCaptured: 取得成功コールバック
+    ///   - onAttemptFinished: 各ウィンドウの試行完了コールバック
+    func captureThumbnails(
+        for cgWindowIDs: [UInt32],
+        maxPixelSize: CGSize,
+        onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
+        onAttemptFinished: (@MainActor (UInt32) -> Void)?
+    ) async {
         capturedRequestWindowIDs.append(cgWindowIDs)
+        if let captureWithAttemptHandler {
+            await captureWithAttemptHandler(
+                cgWindowIDs,
+                { [weak self] windowID, image in
+                    guard let self else { return }
+                    self.cachedThumbnails[windowID] = image
+                    onCaptured(windowID, image)
+                },
+                onAttemptFinished
+            )
+            return
+        }
         if let captureHandler {
+            var notifiedWindowIDs: Set<UInt32> = []
             await captureHandler(cgWindowIDs) { [weak self] windowID, image in
                 guard let self else { return }
                 self.cachedThumbnails[windowID] = image
                 onCaptured(windowID, image)
+                if notifiedWindowIDs.insert(windowID).inserted {
+                    onAttemptFinished?(windowID)
+                }
+            }
+            guard !Task.isCancelled else { return }
+            for windowID in cgWindowIDs where notifiedWindowIDs.insert(windowID).inserted {
+                onAttemptFinished?(windowID)
             }
             return
         }
@@ -580,6 +628,7 @@ final class MockWindowCaptureService: WindowCaptureServicing {
                 cachedThumbnails[windowID] = image
                 onCaptured(windowID, image)
             }
+            onAttemptFinished?(windowID)
         }
     }
 

@@ -235,12 +235,26 @@ public final class SwitcherViewModel {
     private let closePollInterval: Duration
     /// スピナー上限到達後にパネル表示中の遅延完了を検知するための低頻度確認間隔（既定値は 500ms）
     private let postTimeoutPollInterval: Duration
+    /// 別スペースへの切り替え直前に切り替え元ウィンドウの最新キャプチャ完了を待機する上限時間（既定値は 250ms）
+    private let sourceCaptureWaitTimeout: Duration
     /// インストール済みアプリ一覧のバックグラウンド更新タスク
     private var installedAppsRefreshTask: Task<Void, Never>?
-    /// パネル表示中のウィンドウサムネイル非同期取得タスク（パネル閉鎖時に即キャンセル）
+    /// パネル表示中のウィンドウサムネイル非同期取得タスク（通常はパネル閉鎖時に即キャンセル）
     private var captureRefreshTask: Task<Void, Never>?
     /// パネル由来キャプチャタスクの世代カウンタ（旧タスク完了時の状態上書き防止用）
     private var captureRefreshGeneration: Int = 0
+    /// 現在の表示セッションにおける切り替え元ウィンドウ（画面表示中の最前面ウィンドウ）の CGWindow ID
+    private var sourceWindowIDForCurrentSession: UInt32?
+    /// 現在の表示セッション中に切り替え元ウィンドウの最新キャプチャ試行が完了したかどうか
+    private var isSourceWindowCaptureFinishedInSession: Bool = false
+    /// 別スペース切り替え直前に切り替え元ウィンドウの完了を待つ非同期待機タスク
+    private var pendingActivationTask: Task<Void, Never>?
+    /// 切り替え直前の待機タスクを識別する世代カウンタ（再起動・停止・設定変更時の古い切替誤実行防止用）
+    private var pendingActivationGeneration: Int = 0
+    /// 切り替え直前の待機タスクが発生した表示モード（対象モードの非キャプチャ変更時にキャンセルするため）
+    private var pendingActivationMode: SwitcherMode?
+    /// 切り替え元ウィンドウの最新化完了を待っている継続クロージャ
+    private var sourceCaptureWaitContinuation: CheckedContinuation<Void, Never>?
     /// 終了要求送出済みウィンドウ ID ごとの非同期完了監視タスク
     private var closeMonitorTasksByWindowID: [String: Task<Void, Never>] = [:]
 
@@ -262,6 +276,7 @@ public final class SwitcherViewModel {
     ///   - closeLoadingTimeout: 1 項目あたりのローディングスピナー表示上限時間（既定値は 5 秒）
     ///   - closePollInterval: スピナー表示中のフォールバック生存確認間隔（既定値は 80ms）
     ///   - postTimeoutPollInterval: スピナー上限到達後の低頻度フォールバック確認間隔（既定値は 500ms）
+    ///   - sourceCaptureWaitTimeout: 別スペース切り替え直前に切り替え元ウィンドウの最新キャプチャ完了を待機する上限時間（既定値は 250ms）
     public init(
         windowService: any WindowServicing,
         hotKeyMonitor: any HotKeyMonitoring,
@@ -278,7 +293,8 @@ public final class SwitcherViewModel {
         resolvedLanguage: ResolvedAppLanguage = .japanese,
         closeLoadingTimeout: Duration = .seconds(5),
         closePollInterval: Duration = .milliseconds(80),
-        postTimeoutPollInterval: Duration = .milliseconds(500)
+        postTimeoutPollInterval: Duration = .milliseconds(500),
+        sourceCaptureWaitTimeout: Duration = .milliseconds(250)
     ) {
         self.windowService = windowService
         self.hotKeyMonitor = hotKeyMonitor
@@ -296,6 +312,7 @@ public final class SwitcherViewModel {
         self.closeLoadingTimeout = closeLoadingTimeout
         self.closePollInterval = closePollInterval
         self.postTimeoutPollInterval = postTimeoutPollInterval
+        self.sourceCaptureWaitTimeout = sourceCaptureWaitTimeout
 
         // パネル表示中に OS 通知で検知したウィンドウ破棄・アプリ終了をリアルタイムに一覧へ反映する
         self.windowService.onWindowLifecycleEvent = { [weak self] event in
@@ -339,8 +356,9 @@ public final class SwitcherViewModel {
         scheduleInstalledAppsRefresh()
     }
 
-    /// 権限剥奪・監視停止・アプリ終了時に進行中のキャプチャタスクを即座にキャンセルしキャッシュを全破棄する
+    /// 権限剥奪・監視停止・アプリ終了時に進行中のキャプチャタスク・切り替え待機タスクを即座にキャンセルしキャッシュを全破棄する
     public func stopCaptureWork() {
+        cancelPendingActivation()
         clearCaptureState(clearServiceCache: true)
     }
 
@@ -349,9 +367,16 @@ public final class SwitcherViewModel {
     public func updateNormalDisplayStyle(_ style: SwitcherDisplayStyle) {
         normalDisplayStyle = style
         if !usesCaptureDisplayStyle {
+            cancelPendingActivation()
             clearCaptureState(clearServiceCache: true)
-        } else if style != .capture && mode == .normal {
-            clearCaptureState(clearServiceCache: false)
+        } else if style != .capture {
+            if mode == .normal {
+                clearCaptureState(clearServiceCache: false)
+            }
+            if pendingActivationMode == .normal {
+                cancelPendingActivation()
+                cancelCaptureRefreshTask()
+            }
         }
         if style.usesGridLayout && !displayedResults.isEmpty {
             recalculateGridColumnCount()
@@ -363,9 +388,16 @@ public final class SwitcherViewModel {
     public func updateLauncherDisplayStyle(_ style: LauncherDisplayStyle) {
         launcherDisplayStyle = style
         if !usesCaptureDisplayStyle {
+            cancelPendingActivation()
             clearCaptureState(clearServiceCache: true)
-        } else if style != .capture && mode == .launcher {
-            clearCaptureState(clearServiceCache: false)
+        } else if style != .capture {
+            if mode == .launcher {
+                clearCaptureState(clearServiceCache: false)
+            }
+            if pendingActivationMode == .launcher {
+                cancelPendingActivation()
+                cancelCaptureRefreshTask()
+            }
         }
     }
 
@@ -445,6 +477,33 @@ public final class SwitcherViewModel {
         captureRefreshGeneration += 1
         captureRefreshTask?.cancel()
         captureRefreshTask = nil
+        sourceWindowIDForCurrentSession = nil
+        isSourceWindowCaptureFinishedInSession = false
+        resumeSourceCaptureWaiterIfNeeded()
+    }
+
+    /// 別スペース切り替え直前の待機タスクをキャンセルし、古い切り替え要求の誤実行を防ぐ
+    private func cancelPendingActivation() {
+        pendingActivationGeneration += 1
+        pendingActivationMode = nil
+        pendingActivationTask?.cancel()
+        pendingActivationTask = nil
+        resumeSourceCaptureWaiterIfNeeded()
+    }
+
+    /// 切り替え元ウィンドウの最新化完了を待っている継続があれば一度だけ解放する
+    private func resumeSourceCaptureWaiterIfNeeded() {
+        guard let continuation = sourceCaptureWaitContinuation else { return }
+        sourceCaptureWaitContinuation = nil
+        continuation.resume()
+    }
+
+    /// 指定世代のキャプチャタスクに対して切り替え元ウィンドウの最新化試行完了を記録し、待機中の切り替えがあれば解放する
+    /// - Parameter refreshGeneration: 対象とするパネル由来キャプチャタスクの世代番号
+    private func markSourceWindowCaptureFinishedIfMatching(refreshGeneration: Int) {
+        guard captureRefreshGeneration == refreshGeneration else { return }
+        isSourceWindowCaptureFinishedInSession = true
+        resumeSourceCaptureWaiterIfNeeded()
     }
 
     /// 画面収録権限の実行時拒否・失効を検知した際、進行中のキャプチャを即座に停止しキャッシュを全破棄する
@@ -792,6 +851,11 @@ public final class SwitcherViewModel {
             closingWindowIDs.remove(entry.id)
             closeMonitorTasksByWindowID.removeValue(forKey: entry.id)?.cancel()
             if let windowID = entry.cgWindowID {
+                if sourceWindowIDForCurrentSession == windowID {
+                    sourceWindowIDForCurrentSession = nil
+                    isSourceWindowCaptureFinishedInSession = true
+                    resumeSourceCaptureWaiterIfNeeded()
+                }
                 capturedThumbnails.removeValue(forKey: windowID)
                 windowCaptureService?.invalidateThumbnail(for: windowID)
             }
@@ -894,6 +958,17 @@ public final class SwitcherViewModel {
 
         if displayedResults.indices.contains(selectedIndex) {
             let target = displayedResults[selectedIndex].entry
+            let currentMode = mode
+            if shouldWaitForSourceWindowCaptureBeforeActivating(target) {
+                let refreshGeneration = captureRefreshGeneration
+                dismiss(reason: .confirmed, keepInFlightCaptureForPendingActivation: true)
+                scheduleActivationAfterSourceWindowCapture(
+                    for: target,
+                    originMode: currentMode,
+                    refreshGeneration: refreshGeneration
+                )
+                return
+            }
             dismiss(reason: .confirmed)
             windowService.activateWindow(target)
             return
@@ -950,6 +1025,14 @@ public final class SwitcherViewModel {
     /// 権限確認とウィンドウ一覧取得を行い、指定されたモードでパネルを開く
     /// - Parameter targetMode: 起動先モード（.normal または .launcher）
     private func present(targetMode: SwitcherMode) {
+        // 前回セッションの別スペース切替待機タスクおよび一時維持していたキャプチャタスクを確実にキャンセルする
+        if pendingActivationTask != nil {
+            cancelPendingActivation()
+            cancelCaptureRefreshTask()
+        } else {
+            cancelPendingActivation()
+        }
+
         guard permissionService.currentStatus() == .granted else {
             onPermissionDenied?()
             return
@@ -1041,13 +1124,24 @@ public final class SwitcherViewModel {
         onModePresentationChanged?(targetMode, nil)
 
         if shouldUseCapture && isScreenRecordingGranted {
-            scheduleWindowCaptureRefresh(for: sorted)
+            let prioritySourceWindowID = Self.sourceWindowIDForCapture(from: sorted)
+            scheduleWindowCaptureRefresh(
+                for: sorted,
+                prioritySourceWindowID: prioritySourceWindowID
+            )
+        } else {
+            cancelCaptureRefreshTask()
         }
     }
 
     /// パネル表示状態をリセットして閉じる
-    /// - Parameter reason: パネル終了の理由
-    private func dismiss(reason: SwitcherDismissReason) {
+    /// - Parameters:
+    ///   - reason: パネル終了の理由
+    ///   - keepInFlightCaptureForPendingActivation: 別スペース切り替え直前の元ウィンドウ最新化完了待ちのため進行中キャプチャを一時維持する場合は true
+    private func dismiss(
+        reason: SwitcherDismissReason,
+        keepInFlightCaptureForPendingActivation: Bool = false
+    ) {
         presentationGeneration += 1
         closingWindowIDs.removeAll()
         activeCloseRequestCount = 0
@@ -1058,8 +1152,10 @@ public final class SwitcherViewModel {
         closeMonitorTasksByWindowID.removeAll()
         installedAppsRefreshTask?.cancel()
         installedAppsRefreshTask = nil
-        // パネル表示中のみキャプチャを実行するため、パネル閉鎖時に進行中のキャプチャタスクを即座にキャンセルする
-        cancelCaptureRefreshTask()
+        // 原則パネル閉鎖時に進行中キャプチャを即座にキャンセルする（別スペース切替直前の元ウィンドウ完了待ち時のみ一時維持）
+        if !keepInFlightCaptureForPendingActivation {
+            cancelCaptureRefreshTask()
+        }
         shouldActivateAppForCurrentSession = false
         mode = .inactive
         hotKeyMonitor.activeMode = .inactive
@@ -1076,16 +1172,33 @@ public final class SwitcherViewModel {
     }
 
     /// パネル表示中にウィンドウの最新サムネイルを非同期取得し、同一セッションかつ表示中項目にのみ順次反映する
-    /// - Parameter entries: キャプチャ対象のウィンドウ項目一覧
-    private func scheduleWindowCaptureRefresh(for entries: [WindowEntry]) {
+    /// - Parameters:
+    ///   - entries: キャプチャ対象のウィンドウ項目一覧
+    ///   - prioritySourceWindowID: 既キャッシュであっても最優先で最新化する切り替え元ウィンドウの CGWindow ID
+    private func scheduleWindowCaptureRefresh(
+        for entries: [WindowEntry],
+        prioritySourceWindowID: UInt32?
+    ) {
         cancelCaptureRefreshTask()
         guard let windowCaptureService else { return }
 
         let targetIDs = Self.prioritizedCaptureWindowIDs(
             from: entries,
-            cachedThumbnails: capturedThumbnails
+            cachedThumbnails: capturedThumbnails,
+            prioritySourceWindowID: prioritySourceWindowID
         )
-        guard !targetIDs.isEmpty else { return }
+        guard !targetIDs.isEmpty else {
+            isSourceWindowCaptureFinishedInSession = true
+            return
+        }
+
+        if let prioritySourceWindowID, targetIDs.contains(prioritySourceWindowID) {
+            sourceWindowIDForCurrentSession = prioritySourceWindowID
+            isSourceWindowCaptureFinishedInSession = false
+        } else {
+            sourceWindowIDForCurrentSession = nil
+            isSourceWindowCaptureFinishedInSession = true
+        }
 
         let capturedMode = mode
         let capturedGeneration = presentationGeneration
@@ -1096,27 +1209,51 @@ public final class SwitcherViewModel {
             defer {
                 if let self, self.captureRefreshGeneration == refreshGeneration {
                     self.captureRefreshTask = nil
+                    self.markSourceWindowCaptureFinishedIfMatching(
+                        refreshGeneration: refreshGeneration
+                    )
                 }
             }
 
             await windowCaptureService.captureThumbnails(
                 for: targetIDs,
-                maxPixelSize: maxPixelSize
-            ) { [weak self] windowID, image in
-                guard let self,
-                      !Task.isCancelled,
-                      self.mode == capturedMode,
-                      self.isCaptureActiveForCurrentMode,
-                      self.presentationGeneration == capturedGeneration,
-                      self.allEntries.contains(where: { $0.cgWindowID == windowID }) else {
-                    return
+                maxPixelSize: maxPixelSize,
+                onCaptured: { [weak self] windowID, image in
+                    guard let self,
+                          !Task.isCancelled,
+                          self.captureRefreshGeneration == refreshGeneration else {
+                        return
+                    }
+                    if windowID == self.sourceWindowIDForCurrentSession {
+                        self.markSourceWindowCaptureFinishedIfMatching(
+                            refreshGeneration: refreshGeneration
+                        )
+                    }
+                    guard self.mode == capturedMode,
+                          self.isCaptureActiveForCurrentMode,
+                          self.presentationGeneration == capturedGeneration,
+                          self.allEntries.contains(where: { $0.cgWindowID == windowID }) else {
+                        return
+                    }
+                    self.capturedThumbnails[windowID] = image
+                },
+                onAttemptFinished: { [weak self] windowID in
+                    guard let self,
+                          !Task.isCancelled,
+                          self.captureRefreshGeneration == refreshGeneration,
+                          windowID == self.sourceWindowIDForCurrentSession else {
+                        return
+                    }
+                    self.markSourceWindowCaptureFinishedIfMatching(
+                        refreshGeneration: refreshGeneration
+                    )
                 }
-                self.capturedThumbnails[windowID] = image
-            }
+            )
 
             // 非同期キャプチャ中に権限拒否・失効を検知した場合は、キャッシュを破棄し表示中のパネルを未許可バナーへ切り替える
             guard let self,
                   !Task.isCancelled,
+                  self.captureRefreshGeneration == refreshGeneration,
                   let screenRecordingPermissionService = self.screenRecordingPermissionService,
                   screenRecordingPermissionService.currentStatus() != .granted else {
                 return
@@ -1135,24 +1272,141 @@ public final class SwitcherViewModel {
         }
     }
 
-    /// 画面表示中かつ未キャッシュのウィンドウを最優先し、取得不要な別スペース/最小化キャッシュ済みを省いたキャプチャ対象 ID 順を返す
+    /// 対象ウィンドウへ切り替える直前に、切り替え元ウィンドウの進行中キャプチャ完了を短時間待つべきか判定する
+    /// - Parameter target: 切り替え先として選択されたウィンドウ項目
+    /// - Returns: 別スペース切り替え直前の短時間待機が必要な場合は true
+    private func shouldWaitForSourceWindowCaptureBeforeActivating(_ target: WindowEntry) -> Bool {
+        guard isCaptureActiveForCurrentMode,
+              isScreenRecordingGranted,
+              target.isOnScreen == false,
+              let sourceWindowID = sourceWindowIDForCurrentSession,
+              target.cgWindowID != sourceWindowID,
+              !isSourceWindowCaptureFinishedInSession,
+              captureRefreshTask != nil,
+              allEntries.contains(where: { $0.cgWindowID == sourceWindowID }) else {
+            return false
+        }
+        return true
+    }
+
+    /// 切り替え元ウィンドウの進行中キャプチャ完了または上限タイムアウトまで短時間待機したのち、
+    /// 残りのキャプチャタスクを確実にキャンセルして対象ウィンドウをアクティブ化する
+    /// - Parameters:
+    ///   - target: 切り替え先のウィンドウ項目
+    ///   - originMode: 確定操作が発生した表示モード
+    ///   - refreshGeneration: 待機対象とする進行中キャプチャタスクの世代番号
+    private func scheduleActivationAfterSourceWindowCapture(
+        for target: WindowEntry,
+        originMode: SwitcherMode,
+        refreshGeneration: Int
+    ) {
+        cancelPendingActivation()
+        let activationGeneration = pendingActivationGeneration
+        pendingActivationMode = originMode
+        let waitTimeout = sourceCaptureWaitTimeout
+
+        pendingActivationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.pendingActivationGeneration == activationGeneration {
+                    self.pendingActivationTask = nil
+                    self.pendingActivationMode = nil
+                }
+            }
+
+            if !self.isSourceWindowCaptureFinishedInSession,
+               self.captureRefreshGeneration == refreshGeneration,
+               self.captureRefreshTask != nil,
+               waitTimeout > .zero {
+                await self.waitForSourceWindowCaptureCompletion(timeout: waitTimeout)
+            }
+
+            guard !Task.isCancelled,
+                  self.pendingActivationGeneration == activationGeneration else {
+                return
+            }
+
+            // 切り替え直前に残りの進行中キャプチャタスク（他ウィンドウ分を含む）を確実に全キャンセルし、
+            // スペース遷移アニメーション中の継続取得やキャッシュ破損レースを防止する
+            if self.captureRefreshGeneration == refreshGeneration {
+                self.cancelCaptureRefreshTask()
+            }
+            if let screenRecordingPermissionService = self.screenRecordingPermissionService,
+               screenRecordingPermissionService.currentStatus() != .granted {
+                self.windowCaptureService?.clearCache()
+            }
+
+            self.windowService.activateWindow(target)
+        }
+    }
+
+    /// 切り替え元ウィンドウの最新化完了通知または指定タイムアウトまでメインアクター上で待機する
+    /// - Parameter timeout: 最大待機時間
+    private func waitForSourceWindowCaptureCompletion(timeout: Duration) async {
+        guard !isSourceWindowCaptureFinishedInSession, !Task.isCancelled else { return }
+
+        let timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            self?.resumeSourceCaptureWaiterIfNeeded()
+        }
+        defer { timeoutTask.cancel() }
+
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                if self.isSourceWindowCaptureFinishedInSession || Task.isCancelled {
+                    continuation.resume()
+                    return
+                }
+                self.sourceCaptureWaitContinuation = continuation
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.resumeSourceCaptureWaiterIfNeeded()
+            }
+        }
+    }
+
+    /// MRU 順のウィンドウ一覧から、切り替え元として最優先キャプチャすべき現在画面表示中の最前面ウィンドウ ID を返す
+    /// - Parameter entries: MRU 順に並んだ表示対象ウィンドウ項目一覧
+    /// - Returns: 先頭ウィンドウが現在画面表示中かつ最小化されておらず CGWindow ID を持つ場合はその ID、それ以外は nil
+    static func sourceWindowIDForCapture(from entries: [WindowEntry]) -> UInt32? {
+        guard let frontmost = entries.first,
+              let windowID = frontmost.cgWindowID,
+              frontmost.isOnScreen != false,
+              !frontmost.isMinimized else {
+            return nil
+        }
+        return windowID
+    }
+
+    /// 切り替え元ウィンドウおよび画面表示中かつ未キャッシュのウィンドウを最優先し、取得不要な別スペース/最小化キャッシュ済みを省いたキャプチャ対象 ID 順を返す
     /// - Parameters:
     ///   - entries: 表示対象ウィンドウ項目一覧（MRU 順）
     ///   - cachedThumbnails: 既にメモリ上に保持しているサムネイルマップ
+    ///   - prioritySourceWindowID: 既キャッシュであっても先頭（最優先）に配置する切り替え元ウィンドウの CGWindow ID（任意）
     /// - Returns: キャプチャ優先度順に並べた CGWindow ID 配列
     static func prioritizedCaptureWindowIDs(
         from entries: [WindowEntry],
-        cachedThumbnails: [UInt32: NSImage]
+        cachedThumbnails: [UInt32: NSImage],
+        prioritySourceWindowID: UInt32? = nil
     ) -> [UInt32] {
+        var prioritySource: [UInt32] = []
         var uncachedOnScreen: [UInt32] = []
         var cachedOnScreen: [UInt32] = []
         var uncachedOffScreen: [UInt32] = []
         var uncachedMinimized: [UInt32] = []
+        var seen: Set<UInt32> = []
 
         for entry in entries {
             guard let windowID = entry.cgWindowID else { continue }
+            guard seen.insert(windowID).inserted else { continue }
             let isCached = cachedThumbnails[windowID] != nil
             let isOnScreen = (entry.isOnScreen != false) && !entry.isMinimized
+
+            if isOnScreen && windowID == prioritySourceWindowID {
+                prioritySource.append(windowID)
+                continue
+            }
 
             if isOnScreen {
                 if isCached {
@@ -1170,7 +1424,7 @@ public final class SwitcherViewModel {
             }
         }
 
-        return uncachedOnScreen + cachedOnScreen + uncachedOffScreen + uncachedMinimized
+        return prioritySource + uncachedOnScreen + cachedOnScreen + uncachedOffScreen + uncachedMinimized
     }
 
     /// 検索クエリを用いてウィンドウ検索結果とアプリ起動候補（表示中ウィンドウと重複するアプリを除外）を更新する

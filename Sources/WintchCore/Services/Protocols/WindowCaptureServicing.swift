@@ -25,6 +25,19 @@ public protocol WindowCaptureServicing: AnyObject {
         onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void
     ) async
 
+    /// 指定ウィンドウ群の最新サムネイルを非同期取得し、成功時および各ウィンドウの試行完了時に順次通知する
+    /// - Parameters:
+    ///   - cgWindowIDs: 取得対象の CoreGraphics ウィンドウ ID 配列
+    ///   - maxPixelSize: 出力サムネイルの上限ピクセルサイズ
+    ///   - onCaptured: 1 件取得成功するたびに呼ばれるメインアクター上の通知クロージャ
+    ///   - onAttemptFinished: 各ウィンドウの取得試行が完了（成功・失敗・スキップ・不在）した際に呼ばれるメインアクター上の通知クロージャ
+    func captureThumbnails(
+        for cgWindowIDs: [UInt32],
+        maxPixelSize: CGSize,
+        onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
+        onAttemptFinished: (@MainActor (UInt32) -> Void)?
+    ) async
+
     /// 指定ウィンドウのキャッシュを削除する（ウィンドウクローズ時など）
     /// - Parameter cgWindowID: 削除対象の CoreGraphics ウィンドウ ID
     func invalidateThumbnail(for cgWindowID: UInt32)
@@ -43,5 +56,33 @@ public extension WindowCaptureServicing {
     /// - Returns: キャッシュに保持されていれば true
     func hasCachedThumbnail(for cgWindowID: UInt32) -> Bool {
         cachedThumbnail(for: cgWindowID) != nil
+    }
+
+    /// デフォルト実装として既存の 3 引数版へ委譲し、成功通知および全件終了時に各ウィンドウの試行完了を通知する
+    /// - Parameters:
+    ///   - cgWindowIDs: 取得対象の CoreGraphics ウィンドウ ID 配列
+    ///   - maxPixelSize: 出力サムネイルの上限ピクセルサイズ
+    ///   - onCaptured: 1 件取得成功するたびに呼ばれるメインアクター上の通知クロージャ
+    ///   - onAttemptFinished: 各ウィンドウの取得試行が完了した際に呼ばれるメインアクター上の通知クロージャ
+    func captureThumbnails(
+        for cgWindowIDs: [UInt32],
+        maxPixelSize: CGSize,
+        onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
+        onAttemptFinished: (@MainActor (UInt32) -> Void)?
+    ) async {
+        var notifiedWindowIDs: Set<UInt32> = []
+        await captureThumbnails(
+            for: cgWindowIDs,
+            maxPixelSize: maxPixelSize
+        ) { windowID, image in
+            onCaptured(windowID, image)
+            if notifiedWindowIDs.insert(windowID).inserted {
+                onAttemptFinished?(windowID)
+            }
+        }
+        guard !Task.isCancelled else { return }
+        for windowID in cgWindowIDs where notifiedWindowIDs.insert(windowID).inserted {
+            onAttemptFinished?(windowID)
+        }
     }
 }
