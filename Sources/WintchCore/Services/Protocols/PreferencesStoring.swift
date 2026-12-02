@@ -42,6 +42,14 @@ public protocol PreferencesStoring: Sendable {
     /// - Parameter enabled: アプリごとにグルーピングする場合は true
     func saveGroupNormalSwitcherByApp(_ enabled: Bool)
 
+    /// 保存されているファイルドラッグ中の Tab 起動設定を読み込む
+    /// - Returns: ファイルドラッグ中の Tab キー単独起動を有効にする場合は true（未保存時はデフォルト true）
+    func loadDragTabSwitcherEnabled() -> Bool
+
+    /// ファイルドラッグ中の Tab 起動設定を保存する
+    /// - Parameter enabled: 有効にする場合は true
+    func saveDragTabSwitcherEnabled(_ enabled: Bool)
+
     /// 保存されている検索ランチャーのアプリグルーピング設定を読み込む
     /// - Returns: アプリごとにグルーピングする場合は true（未保存時はデフォルト true）
     func loadGroupLauncherByApp() -> Bool

@@ -240,6 +240,7 @@ public final class AppCoordinator {
         // 保存されている通常およびランチャーのショートカット設定ならびに表示形式・グルーピング・タイトル省略位置・言語設定をロードして反映する
         let savedShortcut = preferencesStore.loadShortcut()
         let savedLauncherShortcut = preferencesStore.loadLauncherShortcut()
+        let savedDragTabSwitcherEnabled = preferencesStore.loadDragTabSwitcherEnabled()
         let savedDisplayStyle = preferencesStore.loadNormalDisplayStyle()
         let savedLauncherDisplayStyle = preferencesStore.loadLauncherDisplayStyle()
         let savedNormalGrouping = preferencesStore.loadGroupNormalSwitcherByApp()
@@ -248,6 +249,7 @@ public final class AppCoordinator {
         let savedAppLanguage = preferencesStore.loadAppLanguage()
         hotKeyMonitor.updateShortcut(savedShortcut)
         hotKeyMonitor.updateLauncherShortcut(savedLauncherShortcut)
+        hotKeyMonitor.updateDragTabSwitcherEnabled(savedDragTabSwitcherEnabled)
         switcherViewModel.updateNormalDisplayStyle(savedDisplayStyle)
         switcherViewModel.updateLauncherDisplayStyle(savedLauncherDisplayStyle)
         switcherViewModel.updateNormalSwitcherGrouping(savedNormalGrouping)
@@ -465,6 +467,7 @@ public final class AppCoordinator {
                 self.ensureSwitcherPanel().show(
                     mode: mode,
                     activateApp: self.switcherViewModel.shouldActivateAppForCurrentSession,
+                    makeKeyWindow: self.switcherViewModel.shouldMakeKeyWindowForCurrentSession,
                     verticalPlacement: self.switcherViewModel.panelVerticalPlacement
                 )
             case .inactive:

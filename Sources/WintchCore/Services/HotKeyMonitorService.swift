@@ -117,14 +117,24 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     private struct TapState: Sendable {
         var shortcut: ShortcutPreference = .default
         var launcherShortcut: LauncherShortcutPreference = .default
+        /// ファイルドラッグ中の Tab キー単独起動機能が有効かどうか
+        var isDragTabSwitcherEnabled: Bool = true
         var activeMode: HotKeyMonitorMode = .inactive
         var isSuspendedForRecording: Bool = false
         /// 非同期ディスパッチ待ちの通常モード起動トリガーが存在するかどうか
         var pendingNormalTrigger: Bool = false
+        /// 非同期ディスパッチ待ちのドラッグ起動モードトリガーが存在するかどうか
+        var pendingDragNormalTrigger: Bool = false
         /// 通常スイッチャー表示時に一時アプリアクティブ化が必要かどうか
         var requiresAppActivationOnPresentation: Bool = false
         /// 現在の通常スイッチャー表示セッションで既に修飾キー解放イベントを送出済みか
         var hasDispatchedNormalRelease: Bool = false
+        /// 現在のドラッグ起動セッションで既にドラッグ終了イベントを送出済みか
+        var hasDispatchedDragSessionEnd: Bool = false
+        /// 左マウスボタンが現在押下中かどうか
+        var isLeftMouseDown: Bool = false
+        /// 左マウスボタン押下開始時点のドラッグペーストボード変更カウンタ
+        var dragStartChangeCount: Int?
         /// CGEventTap と Carbon 代替経路間の二重発火防止トラッカー
         var triggerDeduplicator = HotKeyTriggerDeduplicator()
     }
@@ -224,13 +234,18 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
             let shouldEnableFallbackSession = sharedState.withLock { state -> Bool in
                 state.activeMode = newValue
                 state.pendingNormalTrigger = false
+                state.pendingDragNormalTrigger = false
                 state.hasDispatchedNormalRelease = false
+                state.hasDispatchedDragSessionEnd = false
                 switch newValue {
                 case .inactive:
                     state.requiresAppActivationOnPresentation = false
                     return false
                 case .normal:
                     return state.requiresAppActivationOnPresentation
+                case .dragNormal:
+                    state.requiresAppActivationOnPresentation = false
+                    return false
                 case .launcher:
                     return false
                 }
@@ -285,8 +300,27 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     /// タイムアウト無効化からの復帰回数・クールダウンを管理するロック付きトラッカー
     private nonisolated let recoveryTracker = OSAllocatedUnfairLock(initialState: TapTimeoutRecoveryTracker())
 
+    /// ドラッグペーストボードの最新スナップショットを取得するクロージャ（テスト時に差し替え可能）
+    private nonisolated let dragPasteboardSnapshotProvider: @Sendable () -> FileDragPasteboardSnapshot
+
+    /// システムのドラッグペーストボード（`NSPasteboard(name: .drag)`）から現在のスナップショットを取得する
+    /// - Returns: 変更カウンタと格納型識別子集合のスナップショット
+    public nonisolated static func currentDragPasteboardSnapshot() -> FileDragPasteboardSnapshot {
+        let pasteboard = NSPasteboard(name: .drag)
+        let typeIdentifiers = Set(pasteboard.types?.map(\.rawValue) ?? [])
+        return FileDragPasteboardSnapshot(
+            changeCount: pasteboard.changeCount,
+            typeIdentifiers: typeIdentifiers
+        )
+    }
+
     /// HotKeyMonitorService を初期化する
-    public init() {}
+    /// - Parameter dragPasteboardSnapshotProvider: ドラッグペーストボード参照クロージャ（既定値はシステム `.drag` ペーストボード）
+    public init(
+        dragPasteboardSnapshotProvider: @escaping @Sendable () -> FileDragPasteboardSnapshot = HotKeyMonitorService.currentDragPasteboardSnapshot
+    ) {
+        self.dragPasteboardSnapshotProvider = dragPasteboardSnapshotProvider
+    }
 
     /// インスタンス破棄時にバックグラウンドのイベントタップと監視スレッド、Carbon ホットキーを確実に停止する
     deinit {
@@ -316,6 +350,18 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         }
     }
 
+    /// ファイルドラッグ中の Tab キー単独起動機能の有効・無効を更新する
+    /// - Parameter enabled: 有効にする場合は true
+    public func updateDragTabSwitcherEnabled(_ enabled: Bool) {
+        sharedState.withLock { state in
+            state.isDragTabSwitcherEnabled = enabled
+            if !enabled {
+                state.isLeftMouseDown = false
+                state.dragStartChangeCount = nil
+            }
+        }
+    }
+
     /// グローバルイベント監視を専用バックグラウンドスレッドで開始する（アクセシビリティ権限が必要）
     /// - Returns: イベントタップの作成・有効化に成功した場合は true
     @discardableResult
@@ -332,6 +378,8 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
 
         let eventMask = (1 << CGEventType.keyDown.rawValue)
             | (1 << CGEventType.flagsChanged.rawValue)
+            | (1 << CGEventType.leftMouseDown.rawValue)
+            | (1 << CGEventType.leftMouseUp.rawValue)
 
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(
@@ -448,8 +496,12 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         sharedState.withLock { state in
             state.activeMode = .inactive
             state.pendingNormalTrigger = false
+            state.pendingDragNormalTrigger = false
             state.requiresAppActivationOnPresentation = false
             state.hasDispatchedNormalRelease = false
+            state.hasDispatchedDragSessionEnd = false
+            state.isLeftMouseDown = false
+            state.dragStartChangeCount = nil
             state.triggerDeduplicator.reset()
         }
     }
@@ -473,8 +525,18 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
             return Unmanaged.passUnretained(event)
         }
 
-        // 設定画面のショートカット記録待機中はすべてのキー入力を通過させる
+        // 設定画面のショートカット記録待機中はすべてのキー・マウス入力を通過させる
         if sharedState.withLock({ $0.isSuspendedForRecording }) {
+            return Unmanaged.passUnretained(event)
+        }
+
+        // 左マウスボタンの押下・解放はイベントを消費せず、ファイルドラッグ状態の追跡と終了通知のみ行う
+        if type == .leftMouseDown {
+            processLeftMouseDown()
+            return Unmanaged.passUnretained(event)
+        }
+        if type == .leftMouseUp {
+            processLeftMouseUp(dispatchSynchronouslyOnMain: false)
             return Unmanaged.passUnretained(event)
         }
 
@@ -708,6 +770,18 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     /// 選択中ウィンドウを閉じる操作に割り当てる Q キーの仮想キーコード (ANSI kVK_ANSI_Q)
     public nonisolated static let closeWindowKeyCode: UInt16 = 12
 
+    /// ファイルドラッグ中の単独起動および移動に使用する Tab キーの仮想キーコード (kVK_Tab)
+    public nonisolated static let tabKeyCode: UInt16 = 48
+
+    /// ドラッグ起動セッションの確定に使用する Space キーの仮想キーコード (kVK_Space)
+    public nonisolated static let spaceKeyCode: UInt16 = 49
+
+    /// ドラッグ起動セッションの確定に使用する Return キーの仮想キーコード (kVK_Return)
+    public nonisolated static let returnKeyCode: UInt16 = 36
+
+    /// ドラッグ起動セッションの確定に使用するテンキー Enter の仮想キーコード (kVK_ANSI_KeypadEnter)
+    public nonisolated static let keypadEnterKeyCode: UInt16 = 76
+
     /// 現在の監視モードとキー入力から通知イベントおよび消費有無を判定する純粋関数
     /// - Parameters:
     ///   - mode: 現在の監視モード
@@ -715,13 +789,15 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     ///   - modifiers: 現在押されている修飾キー集合
     ///   - shortcut: 通常スイッチャーのショートカット設定
     ///   - launcherShortcut: 検索ランチャーのショートカット設定
+    ///   - isFileDragActive: 現在ファイルドラッグ中と判定されているか（既定値は false）
     /// - Returns: 通知イベントと消費判定を含む HotKeyKeyDownDecision
     public nonisolated static func resolveKeyDown(
         mode: HotKeyMonitorMode,
         keyCode: UInt16,
         modifiers: ShortcutModifiers,
         shortcut: ShortcutPreference,
-        launcherShortcut: LauncherShortcutPreference
+        launcherShortcut: LauncherShortcutPreference,
+        isFileDragActive: Bool = false
     ) -> HotKeyKeyDownDecision {
         // 通常スイッチャーは Shift の併用を逆順移動として許容するため Shift 以外の修飾キー一致で判定する
         let isNormalMatch = keyCode == shortcut.keyCode
@@ -731,6 +807,12 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         // ウィンドウ終了操作（修飾キー + Q）は逆順移動直後の Shift 残存も許容して判定する
         let isCloseWindowMatch = keyCode == closeWindowKeyCode
             && modifiers.subtracting(.shift) == shortcut.modifiers
+        // ファイルドラッグ中トリガーは Tab または Shift + Tab（他の修飾キーなし）に限定する
+        let isDragTabMatch = keyCode == tabKeyCode
+            && modifiers.subtracting(.shift).isEmpty
+        // ドラッグ起動セッションの確定キー（Space / Return / テンキー Enter）は Shift 残存を許容しつつ他修飾キーなしに限定する
+        let isDragConfirmMatch = (keyCode == spaceKeyCode || keyCode == returnKeyCode || keyCode == keypadEnterKeyCode)
+            && modifiers.subtracting(.shift).isEmpty
         let isShiftPressed = modifiers.contains(.shift)
 
         switch mode {
@@ -744,6 +826,12 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
             if isLauncherMatch {
                 return HotKeyKeyDownDecision(
                     event: .launcherTriggerPressed,
+                    shouldConsume: true
+                )
+            }
+            if isFileDragActive && isDragTabMatch {
+                return HotKeyKeyDownDecision(
+                    event: .dragTriggerPressed(isShiftPressed: isShiftPressed),
                     shouldConsume: true
                 )
             }
@@ -783,6 +871,44 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
                     shouldConsume: true
                 )
             }
+            return HotKeyKeyDownDecision(event: nil, shouldConsume: false)
+
+        case .dragNormal:
+            // ドラッグ起動セッション中は Esc および上下左右矢印キーを横取り消費する
+            switch keyCode {
+            case 53: // Esc キー
+                return HotKeyKeyDownDecision(event: .escapePressed, shouldConsume: true)
+            case 126: // 上矢印キー
+                return HotKeyKeyDownDecision(event: .arrowPressed(direction: .up), shouldConsume: true)
+            case 125: // 下矢印キー
+                return HotKeyKeyDownDecision(event: .arrowPressed(direction: .down), shouldConsume: true)
+            case 123: // 左矢印キー
+                return HotKeyKeyDownDecision(event: .arrowPressed(direction: .left), shouldConsume: true)
+            case 124: // 右矢印キー
+                return HotKeyKeyDownDecision(event: .arrowPressed(direction: .right), shouldConsume: true)
+            default:
+                break
+            }
+
+            // Space / Return / テンキー Enter で選択ウィンドウを確定切り替えし消費する
+            if isDragConfirmMatch {
+                return HotKeyKeyDownDecision(
+                    event: .confirmSelectionPressed,
+                    shouldConsume: true
+                )
+            }
+            // Tab / Shift + Tab で候補移動し消費する
+            if isDragTabMatch {
+                return HotKeyKeyDownDecision(
+                    event: .dragTriggerPressed(isShiftPressed: isShiftPressed),
+                    shouldConsume: true
+                )
+            }
+            // ドラッグ起動セッション中のランチャーショートカットは無視し、裏アプリへ漏らさないよう消費する
+            if isLauncherMatch {
+                return HotKeyKeyDownDecision(event: nil, shouldConsume: true)
+            }
+            // 誤操作防止のため修飾キー + Q を含むその他キーは発火させない
             return HotKeyKeyDownDecision(event: nil, shouldConsume: false)
 
         case .launcher:
@@ -829,9 +955,60 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         if activeMode == .inactive {
             sharedState.withLock { state in
                 state.pendingNormalTrigger = false
+                state.pendingDragNormalTrigger = false
                 state.requiresAppActivationOnPresentation = false
                 state.hasDispatchedNormalRelease = false
+                state.hasDispatchedDragSessionEnd = false
             }
+        }
+    }
+
+    /// 左マウスボタン押下を処理し、機能有効時のみドラッグ開始基準のペーストボード変更カウンタを記録する
+    internal nonisolated func processLeftMouseDown() {
+        let shouldTrack = sharedState.withLock { state in
+            !state.isSuspendedForRecording && state.isDragTabSwitcherEnabled
+        }
+        guard shouldTrack else { return }
+
+        // スピンロック保持中の IPC を避けるためロック外でドラッグペーストボード変更カウンタを取得する
+        let startChangeCount = dragPasteboardSnapshotProvider().changeCount
+        sharedState.withLock { state in
+            guard state.isDragTabSwitcherEnabled, !state.isSuspendedForRecording else {
+                state.isLeftMouseDown = false
+                state.dragStartChangeCount = nil
+                return
+            }
+            state.isLeftMouseDown = true
+            state.dragStartChangeCount = startChangeCount
+        }
+    }
+
+    /// 左マウスボタン解放を処理し、ドラッグ追跡状態のリセットおよびドラッグ起動セッション中の終了通知を行う
+    /// - Parameter dispatchSynchronouslyOnMain: すでに MainActor 上で同期配送する場合は true
+    internal nonisolated func processLeftMouseUp(dispatchSynchronouslyOnMain: Bool) {
+        let shouldDispatchDragEnd = sharedState.withLock { state -> Bool in
+            state.isLeftMouseDown = false
+            state.dragStartChangeCount = nil
+            guard !state.hasDispatchedDragSessionEnd else { return false }
+            if state.activeMode == .dragNormal {
+                state.hasDispatchedDragSessionEnd = true
+                return true
+            }
+            if state.pendingDragNormalTrigger {
+                state.pendingDragNormalTrigger = false
+                state.hasDispatchedDragSessionEnd = true
+                return true
+            }
+            return false
+        }
+
+        guard shouldDispatchDragEnd else { return }
+        if dispatchSynchronouslyOnMain {
+            MainActor.assumeIsolated {
+                self.emitEventOnMainActor(.dragSessionEnded)
+            }
+        } else {
+            dispatchEvent(.dragSessionEnded)
         }
     }
 
@@ -842,12 +1019,40 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     ///   - source: 検知元の入力経路
     ///   - dispatchSynchronouslyOnMain: すでに MainActor 上で同期配送する場合は true
     /// - Returns: イベントを消費して伝播を止める場合は true
-    private nonisolated func processKeyDown(
+    internal nonisolated func processKeyDown(
         keyCode: UInt16,
         modifiers: ShortcutModifiers,
         source: HotKeyTriggerSource,
         dispatchSynchronouslyOnMain: Bool
     ) -> Bool {
+        // 非表示中の左ボタン押下状態かつ Tab / Shift + Tab のときだけロック外でドラッグペーストボードを参照する
+        let isFileDragActive: Bool
+        if keyCode == Self.tabKeyCode && modifiers.subtracting(.shift).isEmpty {
+            let dragCheckContext = sharedState.withLock { state -> (enabled: Bool, isLeftMouseDown: Bool, startChangeCount: Int?)? in
+                guard !state.isSuspendedForRecording,
+                      state.activeMode == .inactive,
+                      state.isDragTabSwitcherEnabled,
+                      state.isLeftMouseDown,
+                      let startChangeCount = state.dragStartChangeCount else {
+                    return nil
+                }
+                return (state.isDragTabSwitcherEnabled, state.isLeftMouseDown, startChangeCount)
+            }
+            if let context = dragCheckContext {
+                let snapshot = dragPasteboardSnapshotProvider()
+                isFileDragActive = FileDragDetection.isFileDragActive(
+                    isFeatureEnabled: context.enabled,
+                    isLeftMouseDown: context.isLeftMouseDown,
+                    dragStartChangeCount: context.startChangeCount,
+                    currentSnapshot: snapshot
+                )
+            } else {
+                isFileDragActive = false
+            }
+        } else {
+            isFileDragActive = false
+        }
+
         let now = ProcessInfo.processInfo.systemUptime
         let resolved: (eventToDispatch: HotKeyEvent?, shouldConsume: Bool) = sharedState.withLock { state in
             guard !state.isSuspendedForRecording else {
@@ -858,7 +1063,8 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
                 keyCode: keyCode,
                 modifiers: modifiers,
                 shortcut: state.shortcut,
-                launcherShortcut: state.launcherShortcut
+                launcherShortcut: state.launcherShortcut,
+                isFileDragActive: isFileDragActive
             )
             guard let hotKeyEvent = decision.event else {
                 return (nil, decision.shouldConsume)
@@ -873,6 +1079,10 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
                     state.hasDispatchedNormalRelease = false
                     state.requiresAppActivationOnPresentation = false
                 }
+            } else if case .dragTriggerPressed = hotKeyEvent, state.activeMode == .inactive {
+                state.pendingDragNormalTrigger = true
+                state.hasDispatchedDragSessionEnd = false
+                state.requiresAppActivationOnPresentation = false
             }
             return (hotKeyEvent, decision.shouldConsume)
         }
@@ -1088,7 +1298,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
                 return kind.hotKeyEvent
             case (.inactive, .launcher), (.launcher, .launcher):
                 return .launcherTriggerPressed
-            case (.normal, .launcher):
+            case (.normal, .launcher), (.dragNormal, _):
                 return nil
             }
         }

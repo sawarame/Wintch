@@ -579,4 +579,30 @@ struct AppCoordinatorTests {
         try? await Task.sleep(for: .milliseconds(40))
         #expect(captureService.capturedRequestWindowIDs.count == requestCountAfterOptOut)
     }
+
+    /// 起動時に保存済みのファイルドラッグ中 Tab 起動設定が HotKeyMonitor へ同期されることを検証する
+    @Test("AppCoordinator.start は保存済みのファイルドラッグ中 Tab 起動設定を HotKeyMonitor へ反映する")
+    @MainActor
+    func coordinatorSyncsDragTabSwitcherPreferenceOnStart() {
+        let store = MockPreferencesStore()
+        store.storedDragTabSwitcherEnabled = false
+        let hotKeyMonitor = MockHotKeyMonitor()
+        let permissionService = MockAccessibilityPermissionService()
+        permissionService.stubbedStatus = .granted
+
+        let coordinator = AppCoordinator(
+            windowService: MockWindowService(),
+            hotKeyMonitor: hotKeyMonitor,
+            permissionService: permissionService,
+            preferencesStore: store,
+            launchAtLoginService: MockLaunchAtLoginService(),
+            iconProvider: MockIconProvider(),
+            installedAppService: MockInstalledAppService()
+        )
+
+        coordinator.start()
+
+        #expect(coordinator.settingsViewModel.isDragTabSwitcherEnabled == false)
+        #expect(hotKeyMonitor.updatedDragTabSwitcherEnabledHistory == [false])
+    }
 }

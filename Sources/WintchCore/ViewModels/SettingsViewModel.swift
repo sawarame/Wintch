@@ -129,6 +129,9 @@ public final class SettingsViewModel {
     /// 通常スイッチャーでウィンドウをアプリごとにグルーピングするかどうか（初期値: true）
     public private(set) var isNormalSwitcherGroupedByApp: Bool
 
+    /// ファイルドラッグ中に Tab キーのみで通常スイッチャーを起動するかどうか（初期値: true）
+    public private(set) var isDragTabSwitcherEnabled: Bool
+
     /// 検索ランチャーでウィンドウをアプリごとにグルーピングするかどうか（初期値: true）
     public private(set) var isLauncherGroupedByApp: Bool
 
@@ -233,6 +236,7 @@ public final class SettingsViewModel {
         self.normalDisplayStyle = loadedStyle
         self.launcherDisplayStyle = loadedLauncherStyle
         self.isNormalSwitcherGroupedByApp = preferencesStore.loadGroupNormalSwitcherByApp()
+        self.isDragTabSwitcherEnabled = preferencesStore.loadDragTabSwitcherEnabled()
         self.isLauncherGroupedByApp = preferencesStore.loadGroupLauncherByApp()
         self.windowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
         self.isLaunchAtLoginEnabled = launchAtLoginService.isEnabled
@@ -464,6 +468,15 @@ public final class SettingsViewModel {
         isNormalSwitcherGroupedByApp = enabled
         preferencesStore.saveGroupNormalSwitcherByApp(enabled)
         onNormalSwitcherGroupingChanged?(enabled)
+    }
+
+    /// ファイルドラッグ中の Tab キー単独起動設定を変更して永続化し、監視サービスへ即時反映する
+    /// - Parameter enabled: 有効にする場合は true
+    public func updateDragTabSwitcherEnabled(_ enabled: Bool) {
+        guard isDragTabSwitcherEnabled != enabled else { return }
+        isDragTabSwitcherEnabled = enabled
+        preferencesStore.saveDragTabSwitcherEnabled(enabled)
+        hotKeyMonitor.updateDragTabSwitcherEnabled(enabled)
     }
 
     /// 検索ランチャーのアプリグルーピング設定を変更して永続化し、上位へ即時通知する

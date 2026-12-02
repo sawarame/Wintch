@@ -26,7 +26,13 @@ public enum HotKeyTriggerKind: Equatable, Sendable {
             return isShiftPressed ? .normalReverse : .normalForward
         case .launcherTriggerPressed:
             return .launcher
-        case .modifierReleased, .escapePressed, .arrowPressed, .closeSelectedWindowPressed:
+        case .modifierReleased,
+             .escapePressed,
+             .arrowPressed,
+             .closeSelectedWindowPressed,
+             .dragTriggerPressed,
+             .confirmSelectionPressed,
+             .dragSessionEnded:
             return nil
         }
     }

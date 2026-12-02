@@ -82,6 +82,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       │   ├── AppUpdateModels.swift            # リリースモデル・GitHub API 解析・URL検証・更新/差し替え可否判定
 │       │   ├── AppVersionInfo.swift             # バンドル情報からのバージョン・著作権抽出
 │       │   ├── AppWindowProfile.swift           # バックキングウィンドウ除外・アプリ別ウィンドウプロファイル
+│       │   ├── FileDragDetection.swift          # ファイルドラッグペーストボード状態からの純粋ファイルドラッグ判定ロジック
 │       │   ├── FuzzySearchMatcher.swift         # スペース区切り AND ファジー検索・ハイライト範囲算出
 │       │   ├── HotKeyFallbackSupport.swift      # Carbon 代替ホットキー計画・重複発火防止・解放ウォッチドッグ判定
 │       │   ├── LaunchableApp.swift              # 起動可能アプリケーションモデル（別名含む）

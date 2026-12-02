@@ -60,6 +60,10 @@ public enum AppStringKey: String, CaseIterable, Equatable, Sendable {
     case settingsLauncherShortcutHint
     /// 設定共通: 表示形式ラベル
     case settingsDisplayStyleLabel
+    /// 設定スイッチャー: ファイルドラッグ中の Tab 起動トグル
+    case settingsDragTabSwitcherToggle
+    /// 設定スイッチャー: ファイルドラッグ中の Tab 起動補足キャプション
+    case settingsDragTabSwitcherCaption
     /// 設定スイッチャー: キャプチャ表示説明
     case settingsNormalCaptureDescription
     /// 設定ランチャー: キャプチャ表示説明
@@ -453,6 +457,22 @@ public struct AppStrings: Equatable, Sendable {
                 zhHans: "显示方式",
                 zhHant: "顯示方式",
                 ko: "표시 형식"
+            )
+        case .settingsDragTabSwitcherToggle:
+            LocalizedEntry(
+                ja: "ファイルドラッグ中は Tab キーのみで起動",
+                en: "Launch with Tab Key Only While Dragging Files",
+                zhHans: "拖拽文件时仅按 Tab 键启动",
+                zhHant: "拖曳檔案時僅按 Tab 鍵啟動",
+                ko: "파일 드래그 중 Tab 키만으로 실행"
+            )
+        case .settingsDragTabSwitcherCaption:
+            LocalizedEntry(
+                ja: "ファイルのドラッグ中に Tab / Shift + Tab で候補を選び、Space または Return で切り替えます（Esc またはドロップでキャンセル）。",
+                en: "While dragging files, press Tab / Shift + Tab to select a window and Space or Return to switch (Esc or drop to cancel).",
+                zhHans: "拖拽文件时，按 Tab / Shift + Tab 选择窗口，按 Space 或 Return 切换（按 Esc 或释放鼠标取消）。",
+                zhHant: "拖曳檔案時，按 Tab / Shift + Tab 選擇視窗，按 Space 或 Return 切換（按 Esc 或放開滑鼠取消）。",
+                ko: "파일을 드래그하는 동안 Tab / Shift + Tab으로 창을 선택하고 Space 또는 Return으로 전환합니다(Esc 또는 드롭 시 취소)."
             )
         case .settingsNormalCaptureDescription:
             LocalizedEntry(
@@ -931,6 +951,10 @@ public struct AppStrings: Equatable, Sendable {
     public var settingsLauncherShortcutHint: String { text(for: .settingsLauncherShortcutHint) }
     /// 設定共通: 表示形式ラベル
     public var settingsDisplayStyleLabel: String { text(for: .settingsDisplayStyleLabel) }
+    /// 設定スイッチャー: ファイルドラッグ中の Tab 起動トグル
+    public var settingsDragTabSwitcherToggle: String { text(for: .settingsDragTabSwitcherToggle) }
+    /// 設定スイッチャー: ファイルドラッグ中の Tab 起動補足キャプション
+    public var settingsDragTabSwitcherCaption: String { text(for: .settingsDragTabSwitcherCaption) }
     /// 設定スイッチャー: キャプチャ表示説明
     public var settingsNormalCaptureDescription: String { text(for: .settingsNormalCaptureDescription) }
     /// 設定ランチャー: キャプチャ表示説明

@@ -23,6 +23,9 @@ public final class SwitcherPanel: NSPanel {
     /// 現在の表示セッションで自アプリの一時アクティブ化を実施したかどうか
     private var didActivateAppForCurrentSession: Bool = false
 
+    /// 現在の表示セッションでパネルをキーウィンドウにしたかどうか（ドラッグ起動時は false）
+    private var didMakeKeyForCurrentSession: Bool = false
+
     /// 連続リサイズ要求の整数丸め・往復振動検出・上限ガードを管理する安定化器
     private var resizeStabilizer = SwitcherPanelResizeStabilizer()
 
@@ -268,10 +271,12 @@ public final class SwitcherPanel: NSPanel {
     /// - Parameters:
     ///   - mode: 表示するスイッチャーモード（.normal または .launcher）
     ///   - activateApp: 表示時に自アプリを一時アクティブ化するか（nil 時は .launcher のみ true）
+    ///   - makeKeyWindow: 表示時にパネルをキーウィンドウにするか（ドラッグセッション維持のため非フォーカス表示にする場合は false）
     ///   - verticalPlacement: パネルの垂直配置スタイル（既定値はディスプレイ上部寄りの上端固定 `.upperAnchored`）
     public func show(
         mode: SwitcherMode,
         activateApp: Bool? = nil,
+        makeKeyWindow: Bool = true,
         verticalPlacement: SwitcherPanelVerticalPlacement = .upperAnchored
     ) {
         currentMode = mode
@@ -282,6 +287,7 @@ public final class SwitcherPanel: NSPanel {
         appliedResizeCountForTesting = 0
         let shouldActivate = activateApp ?? (mode == .launcher)
         didActivateAppForCurrentSession = shouldActivate
+        didMakeKeyForCurrentSession = makeKeyWindow
         if shouldActivate {
             // キャンセル時に元アプリへフォーカスを戻せるよう直前アプリを記録する
             let frontmost = NSWorkspace.shared.frontmostApplication
@@ -325,7 +331,9 @@ public final class SwitcherPanel: NSPanel {
         }
 
         orderFrontRegardless()
-        makeKey()
+        if makeKeyWindow {
+            makeKey()
+        }
 
         // macOS 15 等で非表示（orderOut）中の NSHostingView が表示復帰後に初めて ViewGraph を確定させる場合に備え、
         // 同一同期ターン内で実寸と配置を再検証し、差分があれば即座にフレーム補正と保留要求の破棄を行う
@@ -368,6 +376,7 @@ public final class SwitcherPanel: NSPanel {
         anchoredTopY = nil
         previousFrontmostApp = nil
         didActivateAppForCurrentSession = false
+        didMakeKeyForCurrentSession = false
         currentMode = .inactive
 
         orderOut(nil)
@@ -383,6 +392,8 @@ public final class SwitcherPanel: NSPanel {
             NSApplication.shared.activate()
         }
         orderFrontRegardless()
-        makeKey()
+        if didMakeKeyForCurrentSession {
+            makeKey()
+        }
     }
 }

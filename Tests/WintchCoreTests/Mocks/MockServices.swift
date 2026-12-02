@@ -211,6 +211,10 @@ final class MockHotKeyMonitor: HotKeyMonitoring {
     var updatedShortcuts: [ShortcutPreference] = []
     /// 更新されたランチャーショートカット設定履歴
     var updatedLauncherShortcuts: [LauncherShortcutPreference] = []
+    /// 更新されたファイルドラッグ中 Tab 起動設定履歴
+    var updatedDragTabSwitcherEnabledHistory: [Bool] = []
+    /// 現在のファイルドラッグ中 Tab 起動設定
+    var isDragTabSwitcherEnabled: Bool = true
     /// 監視開始の戻り値スタブ
     var startMonitoringResult = true
     /// 監視中フラグ
@@ -226,6 +230,13 @@ final class MockHotKeyMonitor: HotKeyMonitoring {
     /// - Parameter preference: 更新されたランチャー設定
     func updateLauncherShortcut(_ preference: LauncherShortcutPreference) {
         updatedLauncherShortcuts.append(preference)
+    }
+
+    /// ファイルドラッグ中の Tab キー単独起動設定更新を記録する
+    /// - Parameter enabled: 更新された設定値
+    func updateDragTabSwitcherEnabled(_ enabled: Bool) {
+        isDragTabSwitcherEnabled = enabled
+        updatedDragTabSwitcherEnabledHistory.append(enabled)
     }
 
     /// 監視開始を記録する
@@ -311,6 +322,8 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     var storedLauncherDisplayStyle: LauncherDisplayStyle = .default
     /// メモリ上に保持している通常スイッチャーのアプリグルーピング設定
     var storedGroupNormalSwitcherByApp: Bool = true
+    /// メモリ上に保持しているファイルドラッグ中 Tab 起動設定
+    var storedDragTabSwitcherEnabled: Bool = true
     /// メモリ上に保持している検索ランチャーのアプリグルーピング設定
     var storedGroupLauncherByApp: Bool = true
     /// メモリ上に保持しているアプリ表示言語設定
@@ -331,6 +344,8 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     var saveLauncherDisplayStyleCallCount = 0
     /// saveGroupNormalSwitcherByApp が呼ばれた回数
     var saveGroupNormalSwitcherByAppCallCount = 0
+    /// saveDragTabSwitcherEnabled が呼ばれた回数
+    var saveDragTabSwitcherEnabledCallCount = 0
     /// saveGroupLauncherByApp が呼ばれた回数
     var saveGroupLauncherByAppCallCount = 0
     /// saveAppLanguage が呼ばれた回数
@@ -405,6 +420,19 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     func saveGroupNormalSwitcherByApp(_ enabled: Bool) {
         storedGroupNormalSwitcherByApp = enabled
         saveGroupNormalSwitcherByAppCallCount += 1
+    }
+
+    /// メモリ上のファイルドラッグ中 Tab 起動設定を読み込む
+    /// - Returns: 保持している設定値
+    func loadDragTabSwitcherEnabled() -> Bool {
+        storedDragTabSwitcherEnabled
+    }
+
+    /// メモリ上のファイルドラッグ中 Tab 起動設定を保存する
+    /// - Parameter enabled: 保存する設定値
+    func saveDragTabSwitcherEnabled(_ enabled: Bool) {
+        storedDragTabSwitcherEnabled = enabled
+        saveDragTabSwitcherEnabledCallCount += 1
     }
 
     /// メモリ上の検索ランチャーのアプリグルーピング設定を読み込む

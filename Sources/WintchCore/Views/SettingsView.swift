@@ -84,6 +84,14 @@ public struct SettingsView: View {
         )
     }
 
+    /// ファイルドラッグ中の Tab キー単独起動用の双方向バインディング
+    private var dragTabSwitcherEnabledBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.isDragTabSwitcherEnabled },
+            set: { viewModel.updateDragTabSwitcherEnabled($0) }
+        )
+    }
+
     /// 検索ランチャーのアプリグルーピング用の双方向バインディング
     private var launcherGroupingBinding: Binding<Bool> {
         Binding(
@@ -259,6 +267,15 @@ public struct SettingsView: View {
             }
 
             Toggle(strings.groupByAppToggle, isOn: normalGroupingBinding)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(strings.settingsDragTabSwitcherToggle, isOn: dragTabSwitcherEnabledBinding)
+
+                Text(strings.settingsDragTabSwitcherCaption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if viewModel.normalDisplayStyle == .capture {
                 if viewModel.screenRecordingStatus == .denied {
