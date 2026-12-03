@@ -146,8 +146,9 @@ macOS 標準の `Command + Tab` がアプリケーション単位の切り替え
   - `com.apple.iCal`（カレンダー）: `requireAXOrMenuTitle` + 内部補助ウィンドウ `346×240pt`（`x=0`）シグネチャ除外（ウインドウメニューに `makeKeyAndOrderFront:` 一覧を持たない構造下で、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残し、未表示の「(タイトルなし)」ゴーストを防ぐ）。
   - `com.apple.dt.Xcode`（Xcode）: `requireAXOrMenuTitle` + 内部補助ウィンドウ `800×800pt` シグネチャ除外（Window メニューに `makeKeyAndOrderFront:` 一覧を持たない構造下で、未表示の `800×800pt` 補助ウィンドウ（`App Shortcuts Preview` 等）や無名画面外 `CGWindow` を除外し、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す）。
   - `com.google.Chrome`（Google Chrome）: `requireAXOrMenuTitle`（全タブ・全ウィンドウ閉鎖後も画面外に残る無名空き殻ウィンドウや予測変換ポップアップ等を除外しつつ、「新しいタブ」等の実ウィンドウタイトルは補完して維持する）。
-  - `com.figma.Desktop`（Figma）: `requireAXOrMenuTitle` + 内部補助パネル `400×600pt` シグネチャ除外（全ウィンドウ閉鎖後も画面外に残る未表示の `400×600pt` 補助ウィンドウや無名空き殻ウィンドウを除外しつつ、AX またはメニュー確定タイトルを持つ実ウィンドウを保持する）。
+  - `com.figma.Desktop`（Figma）: `requireAXOrMenuTitle` + 内部補助パネル `400×600pt` シグネチャ除外 + オフスクリーンキャッシュ生存再検証（全ウィンドウ閉鎖後も画面外に残る未表示の `400×600pt` 補助ウィンドウや非表示化済み CGWindow を除外しつつ、AX またはメニュー確定タイトルを持つ実ウィンドウを保持する）。
   - `com.google.GeminiMacOS`（Gemini）: `requireAXOrMenuTitle` + オフスクリーンキャッシュ生存再検証（ウィンドウ閉鎖後も `orderOut` 等で元サイズの無名 `CGWindow` を画面外に保持する挙動に対応し、AX 未捕捉の画面外無名 `CGWindow` および未確認オフスクリーンキャッシュを除外しつつ、開いている実ウィンドウや別スペースのメニュー確定ウィンドウを保持する）。
+  - **Electron 製アプリケーション全般（汎用プロファイル）**: バンドル内の `Contents/Frameworks/Electron Framework.framework` の存在により Notion（`notion.id`）・Notion Calendar・Notion Mail・Slack・VS Code 等を含む Electron アプリを初回判定・PID キャッシュで動的識別し、`requireAXOrMenuTitle` + オフスクリーンキャッシュ生存再検証を自動適用する（個別登録済み Electron アプリでは固有シグネチャを維持したまま統合適用）。同期 AX 再検証により画面外化した直後は古いメニューキャッシュを使わず最新メニューで検証し、別スペース上で動的タイトル変更が起きたキャッシュ破棄時は対応 `CGWindowID` を解放して直後の `cg-*` ＋メニュー補完で欠落なく最新タイトルへ追従する。
 - **ウィンドウ切り替えとタイトル照合**:
   - タイトル自体に省略記号（`…` / `...`）が含まれる場合や長文が中央・末尾省略される場合、さらに Google Chrome 等のように AX ウィンドウタイトル末尾へアプリ名やプロファイル名サフィックス（` - Google Chrome - <プロファイル名>` 等）が付与される一方でウィンドウメニューや `kCGWindowName` にはベースタイトルのみが入る場合でも、サフィックス除去・`cgWindowName` 優先照合・プレフィックス／サフィックス省略照合により既捕捉メニュー項目の重複割り当てや遷移後の誤不一致（不要なメニュー展開フォールバック）を防止する。
   - 別スペースウィンドウの切り替え時は最新のメニュー項目参照を再取得して実行し、直後のアプリ前面化によって個別ウィンドウ選択を上書きしない順序でフォーカス確定する。

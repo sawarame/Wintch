@@ -581,7 +581,8 @@ public enum WindowMenuCandidatePairing {
             hasAXInfo: candidate.hasAXInfo,
             isOnScreen: candidate.isOnScreen,
             lastActivatedAt: candidate.lastActivatedAt,
-            zOrderIndex: candidate.zOrderIndex
+            zOrderIndex: candidate.zOrderIndex,
+            isElectronApp: candidate.isElectronApp
         )
     }
 

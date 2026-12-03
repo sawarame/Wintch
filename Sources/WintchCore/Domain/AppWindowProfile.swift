@@ -107,6 +107,15 @@ public enum AppWindowProfileRegistry {
         rationale: "標準アプリ向け既定ポリシー（別スペースの正当な CGWindow 補完を許可）"
     )
 
+    /// Electron 製アプリケーション全般向けの既定プロファイル
+    public static let electronDefaultProfile = AppWindowProfile(
+        bundleIdentifier: nil,
+        offscreenCGPolicy: .requireAXOrMenuTitle,
+        hiddenBackingSignatures: [],
+        requiresLiveVerificationWhenOffscreen: true,
+        rationale: "Electron 製アプリ全般はウィンドウ閉鎖後も orderOut や BrowserWindow.hide 等により画面外へ元サイズ CGWindow を保持し得るため、AX またはウィンドウメニュー等でタイトルが確定した実ウィンドウのみを許可し、オフスクリーンキャッシュの生存再検証を行う"
+    )
+
     /// 特定アプリに依存せず AppKit / SwiftUI 全般で生成される共通の未表示バックキングウィンドウ条件
     public static let commonHiddenBackingSignatures: [HiddenBackingWindowSignature] = [
         // Cocoa / SwiftUI の未表示 NSWindow 既定枠（原点 (0, 0), 500x500）が CG 座標で x=0, 500x500 として現れる裏方ウィンドウ
@@ -182,7 +191,8 @@ public enum AppWindowProfileRegistry {
                     requiresZeroOriginX: false
                 )
             ],
-            rationale: "Figma は全ウィンドウ閉鎖後も画面外に未表示の 400x600 補助 CGWindow 等を保持するため、AX またはウィンドウメニュー等でタイトルが確定した実ウィンドウのみを許可する"
+            requiresLiveVerificationWhenOffscreen: true,
+            rationale: "Figma は Electron 製であり全ウィンドウ閉鎖後も画面外に未表示の 400x600 補助 CGWindow や非表示化済み CGWindow を保持するため、AX またはウィンドウメニュー等でタイトルが確定した実ウィンドウのみを許可し、オフスクリーンキャッシュの生存再検証を行う"
         ),
         "com.google.GeminiMacOS": AppWindowProfile(
             bundleIdentifier: "com.google.GeminiMacOS",
@@ -193,15 +203,40 @@ public enum AppWindowProfileRegistry {
         )
     ]
 
-    /// 指定された Bundle Identifier に対応するウィンドウプロファイルを返す
-    /// - Parameter bundleIdentifier: 対象アプリの Bundle Identifier（nil 可）
-    /// - Returns: 登録済みプロファイル（未登録時は `defaultProfile`）
-    public static func profile(for bundleIdentifier: String?) -> AppWindowProfile {
-        guard let bundleIdentifier,
-              let registered = profilesByBundleIdentifier[bundleIdentifier] else {
-            return defaultProfile
+    /// 指定された Bundle Identifier および Electron 判定に対応するウィンドウプロファイルを返す
+    /// - Parameters:
+    ///   - bundleIdentifier: 対象アプリの Bundle Identifier（nil 可）
+    ///   - isElectronApp: 対象アプリが Electron 製アプリケーションであるか（既定値 false）
+    /// - Returns: 登録済みまたは Electron 既定プロファイル（該当なし時は `defaultProfile`）
+    public static func profile(
+        for bundleIdentifier: String?,
+        isElectronApp: Bool = false
+    ) -> AppWindowProfile {
+        if let bundleIdentifier,
+           let registered = profilesByBundleIdentifier[bundleIdentifier] {
+            guard isElectronApp else {
+                return registered
+            }
+            // 個別登録済みの Electron アプリでは固有シグネチャ等を維持しつつ Electron 共通保護を統合適用する
+            let resolvedOffscreenPolicy: OffscreenCGFallbackPolicy =
+                registered.offscreenCGPolicy == .allow
+                ? electronDefaultProfile.offscreenCGPolicy
+                : registered.offscreenCGPolicy
+            let resolvedLiveVerification = registered.requiresLiveVerificationWhenOffscreen
+                || electronDefaultProfile.requiresLiveVerificationWhenOffscreen
+            if resolvedOffscreenPolicy == registered.offscreenCGPolicy
+                && resolvedLiveVerification == registered.requiresLiveVerificationWhenOffscreen {
+                return registered
+            }
+            return AppWindowProfile(
+                bundleIdentifier: registered.bundleIdentifier,
+                offscreenCGPolicy: resolvedOffscreenPolicy,
+                hiddenBackingSignatures: registered.hiddenBackingSignatures,
+                requiresLiveVerificationWhenOffscreen: resolvedLiveVerification,
+                rationale: registered.rationale
+            )
         }
-        return registered
+        return isElectronApp ? electronDefaultProfile : defaultProfile
     }
 
     /// 候補が共通ルールまたは対象アプリ固有の未表示バックキングウィンドウシグネチャに一致するか判定する
@@ -211,7 +246,10 @@ public enum AppWindowProfileRegistry {
         if commonHiddenBackingSignatures.contains(where: { $0.matches(candidate) }) {
             return true
         }
-        let appProfile = profile(for: candidate.bundleIdentifier)
+        let appProfile = profile(
+            for: candidate.bundleIdentifier,
+            isElectronApp: candidate.isElectronApp
+        )
         return appProfile.hiddenBackingSignatures.contains(where: { $0.matches(candidate) })
     }
 }

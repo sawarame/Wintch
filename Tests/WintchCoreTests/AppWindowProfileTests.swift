@@ -65,7 +65,7 @@ struct AppWindowProfileTests {
         let figmaProfile = AppWindowProfileRegistry.profile(for: "com.figma.Desktop")
         #expect(figmaProfile.bundleIdentifier == "com.figma.Desktop")
         #expect(figmaProfile.offscreenCGPolicy == .requireAXOrMenuTitle)
-        #expect(figmaProfile.requiresLiveVerificationWhenOffscreen == false)
+        #expect(figmaProfile.requiresLiveVerificationWhenOffscreen == true)
         #expect(
             figmaProfile.hiddenBackingSignatures.contains(
                 HiddenBackingWindowSignature(width: 400, height: 600, requiresZeroOriginX: false)
@@ -392,5 +392,45 @@ struct AppWindowProfileTests {
             isOnScreen: false
         )
         #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(xcodeTitled800))
+    }
+
+    /// Electron 製アプリケーション（Notion・Notion Calendar・Notion Mail・未知 Electron アプリ等）に対して
+    /// Electron 既定プロファイルが解決され、個別登録済みアプリとの統合および非 Electron アプリへの非干渉が保たれることを検証する
+    @Test("Electron製アプリに既定プロファイルを自動適用し個別プロファイルと整合させる")
+    func electronAppsResolveElectronDefaultProfileAndMergeWithRegisteredProfiles() {
+        // 1. 未登録の Electron アプリ（Notion・Notion Calendar・Notion Mail・Slack・Bundle ID nil）は Electron 既定プロファイルになる
+        for bundleID in ["notion.id", "com.cron.electron", "notion.mail.id", "com.tinyspeck.slackmacgap", nil] as [String?] {
+            let electronProfile = AppWindowProfileRegistry.profile(for: bundleID, isElectronApp: true)
+            #expect(electronProfile.offscreenCGPolicy == .requireAXOrMenuTitle)
+            #expect(electronProfile.hiddenBackingSignatures.isEmpty)
+            #expect(electronProfile.requiresLiveVerificationWhenOffscreen == true)
+
+            // 同じ未登録 Bundle ID でも非 Electron アプリなら標準プロファイル（.allow / 生存再検証なし）のまま
+            let nonElectronProfile = AppWindowProfileRegistry.profile(for: bundleID, isElectronApp: false)
+            #expect(nonElectronProfile.offscreenCGPolicy == .allow)
+            #expect(nonElectronProfile.requiresLiveVerificationWhenOffscreen == false)
+        }
+
+        // 2. 個別登録済み Electron アプリ（Figma）では固有の 400x600 シグネチャを維持しつつ Electron 保護が適用される
+        let figmaElectronProfile = AppWindowProfileRegistry.profile(for: "com.figma.Desktop", isElectronApp: true)
+        #expect(figmaElectronProfile.bundleIdentifier == "com.figma.Desktop")
+        #expect(figmaElectronProfile.offscreenCGPolicy == .requireAXOrMenuTitle)
+        #expect(figmaElectronProfile.requiresLiveVerificationWhenOffscreen == true)
+        #expect(
+            figmaElectronProfile.hiddenBackingSignatures.contains(
+                HiddenBackingWindowSignature(width: 400, height: 600, requiresZeroOriginX: false)
+            )
+        )
+
+        // 3. 個別登録済みアプリで requiresLiveVerificationWhenOffscreen == false の定義に Electron フラグが重なった場合も安全に統合される
+        let mergedNotesAsElectron = AppWindowProfileRegistry.profile(for: "com.apple.Notes", isElectronApp: true)
+        #expect(mergedNotesAsElectron.bundleIdentifier == "com.apple.Notes")
+        #expect(mergedNotesAsElectron.offscreenCGPolicy == .requireAXOrMenuTitle)
+        #expect(mergedNotesAsElectron.requiresLiveVerificationWhenOffscreen == true)
+        #expect(
+            mergedNotesAsElectron.hiddenBackingSignatures.contains(
+                HiddenBackingWindowSignature(width: 475, height: 600, requiresZeroOriginX: false)
+            )
+        )
     }
 }

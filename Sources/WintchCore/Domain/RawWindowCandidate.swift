@@ -84,6 +84,9 @@ public struct RawWindowCandidate: Equatable, Sendable {
     /// システム上の現在の重なり順（0 が最前面）
     public let zOrderIndex: Int
 
+    /// 所有アプリケーションが Electron 製アプリケーションであるか
+    public let isElectronApp: Bool
+
     /// 生のウィンドウ候補データを初期化する
     /// - Parameters:
     ///   - id: 一意識別子
@@ -105,6 +108,7 @@ public struct RawWindowCandidate: Equatable, Sendable {
     ///   - isOnScreen: 現在画面に表示中かどうか
     ///   - lastActivatedAt: 直近アクティブ日時
     ///   - zOrderIndex: システム上の重なり順
+    ///   - isElectronApp: Electron 製アプリケーションかどうか（既定値 false）
     public init(
         id: String,
         cgWindowID: UInt32? = nil,
@@ -124,7 +128,8 @@ public struct RawWindowCandidate: Equatable, Sendable {
         hasAXInfo: Bool? = nil,
         isOnScreen: Bool? = nil,
         lastActivatedAt: Date? = nil,
-        zOrderIndex: Int = 0
+        zOrderIndex: Int = 0,
+        isElectronApp: Bool = false
     ) {
         self.id = id
         self.cgWindowID = cgWindowID
@@ -145,5 +150,6 @@ public struct RawWindowCandidate: Equatable, Sendable {
         self.isOnScreen = isOnScreen
         self.lastActivatedAt = lastActivatedAt
         self.zOrderIndex = zOrderIndex
+        self.isElectronApp = isElectronApp
     }
 }

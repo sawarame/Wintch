@@ -1634,4 +1634,190 @@ struct WindowFilterTests {
         )
         #expect(WindowFilter.filterAndMap([otherApp800Offscreen]).map(\.id) == ["cg-9800"])
     }
+
+    /// Notion（notion.id）をはじめとする Electron 製アプリ全般において、
+    /// ウィンドウ閉鎖後に画面外へ残留する任意サイズの非表示 CGWindow（cgWindowName 有無を問わず）を除外し、
+    /// 一方で現在スペース・最小化・別スペース（メニュー確定タイトル付き）の実ウィンドウおよび非 Electron アプリを保持することを検証する
+    @Test("Electron製アプリの閉鎖済みオフスクリーンCGWindowを除外し開いている実ウィンドウと非Electronアプリを保持する")
+    func electronAppsExcludeClosedOrderOutOffscreenWindowsAndKeepOpenWindows() {
+        // 1. Notion の全ウィンドウ閉鎖後に残留する元サイズ CGWindow（画面収録ありの cgWindowName 付き／なし双方）と高さ 30pt 補助帯
+        let notionClosedWithCGName = RawWindowCandidate(
+            id: "cg-335",
+            cgWindowID: 335,
+            pid: 3713,
+            bundleIdentifier: "notion.id",
+            applicationName: "Notion",
+            title: nil,
+            cgWindowName: "Log in",
+            layer: 0,
+            bounds: WindowBounds(x: 300, y: 46, width: 1320, height: 860),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 4,
+            isElectronApp: true
+        )
+        let notionClosedWithoutCGName = RawWindowCandidate(
+            id: "cg-336",
+            cgWindowID: 336,
+            pid: 3713,
+            bundleIdentifier: "notion.id",
+            applicationName: "Notion",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 180, y: 80, width: 1200, height: 780),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 5,
+            isElectronApp: true
+        )
+        let notionTopStrip = RawWindowCandidate(
+            id: "cg-334",
+            cgWindowID: 334,
+            pid: 3713,
+            bundleIdentifier: "notion.id",
+            applicationName: "Notion",
+            title: nil,
+            cgWindowName: "",
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 0, width: 1920, height: 30),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 6,
+            isElectronApp: true
+        )
+        #expect(
+            WindowFilter.filterAndMap([
+                notionClosedWithCGName,
+                notionClosedWithoutCGName,
+                notionTopStrip
+            ]).isEmpty
+        )
+
+        // 2. 複数ウィンドウのうち一部を閉じた状態（現在スペース AX・最小化 AX・別スペースのメニュー確定窓・閉鎖済み窓）
+        let notionOpenAX = RawWindowCandidate(
+            id: "ax-3713-1",
+            cgWindowID: 340,
+            pid: 3713,
+            bundleIdentifier: "notion.id",
+            applicationName: "Notion",
+            title: "開発タスク",
+            cgWindowName: "開発タスク",
+            layer: 0,
+            bounds: WindowBounds(x: 100, y: 60, width: 1280, height: 800),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: true,
+            zOrderIndex: 1,
+            isElectronApp: true
+        )
+        let notionMinimizedAX = RawWindowCandidate(
+            id: "ax-3713-2",
+            cgWindowID: 341,
+            pid: 3713,
+            bundleIdentifier: "notion.id",
+            applicationName: "Notion",
+            title: "議事録",
+            cgWindowName: "議事録",
+            layer: 0,
+            bounds: WindowBounds(x: 160, y: 90, width: 1100, height: 740),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            isMinimized: true,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false,
+            zOrderIndex: 2,
+            isElectronApp: true
+        )
+        let notionOtherSpaceMenuTitled = RawWindowCandidate(
+            id: "cg-342",
+            cgWindowID: 342,
+            pid: 3713,
+            bundleIdentifier: "notion.id",
+            applicationName: "Notion",
+            title: "Wiki ホーム",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 240, y: 120, width: 1200, height: 760),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 3,
+            isElectronApp: true
+        )
+
+        let partialCloseResult = WindowFilter.filterAndMap([
+            notionOpenAX,
+            notionMinimizedAX,
+            notionOtherSpaceMenuTitled,
+            notionClosedWithCGName,
+            notionTopStrip
+        ])
+        #expect(partialCloseResult.map(\.id) == ["ax-3713-1", "ax-3713-2", "cg-342"])
+
+        // 3. Notion Calendar や未知 Electron アプリでも同様に閉鎖済みオフスクリーン窓が除外される一方、
+        //    非 Electron ネイティブアプリの別スペース未捕捉 CGWindow は従来どおり保持される
+        let notionCalendarClosed = RawWindowCandidate(
+            id: "cg-5100",
+            cgWindowID: 5100,
+            pid: 8100,
+            bundleIdentifier: "com.cron.electron",
+            applicationName: "Notion Calendar",
+            title: nil,
+            cgWindowName: "Notion Calendar",
+            layer: 0,
+            bounds: WindowBounds(x: 120, y: 80, width: 1180, height: 760),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 10,
+            isElectronApp: true
+        )
+        let nativeOffspaceWindow = RawWindowCandidate(
+            id: "cg-6200",
+            cgWindowID: 6200,
+            pid: 9200,
+            bundleIdentifier: "com.example.native-editor",
+            applicationName: "NativeEditor",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 140, y: 90, width: 1080, height: 720),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 11,
+            isElectronApp: false
+        )
+        let mixedResult = WindowFilter.filterAndMap([notionCalendarClosed, nativeOffspaceWindow])
+        #expect(mixedResult.map(\.id) == ["cg-6200"])
+    }
 }
