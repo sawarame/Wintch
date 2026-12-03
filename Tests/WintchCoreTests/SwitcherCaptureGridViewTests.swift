@@ -382,12 +382,12 @@ struct SwitcherCaptureGridViewTests {
         }
     }
 
-    /// 通常スイッチャーのキャプチャ表示型において、グルーピング ON 時は各行セグメントの先頭カードのみ小型アイコン・アプリ名を表示し、
-    /// 同一行内の 2 枚目以降はウィンドウタイトルのみ最大 2 行・同一カード寸法（216×164pt）で描画され、
-    /// 行またぎ・グルーピング OFF・先頭ウィンドウクローズ時も正しく追従することを検証する
-    @Test("キャプチャ表示型のグルーピング ON で同一行先頭カードのみアプリ識別表示し、行またぎ・先頭クローズ・カード寸法が正しく維持される")
+    /// 通常スイッチャーのキャプチャ表示型において、グルーピング ON/OFF 共通でアプリアイコン・アプリ名がキャプチャ上部見出しとして配置され、
+    /// 複数ウィンドウグループでは行セグメントごとに 1 つへ集約されること、カード本体は全カード共通の「プレビュー＋タイトル 1 行（216×140pt）」で統一されること、
+    /// および行またぎ・先頭クローズ時の動的追従とプレースホルダー維持が正しく動作することを検証する
+    @Test("キャプチャ表示型でアイコン・アプリ名が上部見出しとして統一配置され、グルーピング時は行セグメントごとに1つへ集約される")
     @MainActor
-    func captureGridConsolidatesAppIdentityPerRowSegmentAndPreservesCardDimensions() async {
+    func captureGridPlacesAppHeadersAboveCardsAndConsolidatesGroupedSegments() async {
         let windowService = MockWindowService()
         let now = Date()
         // 5 列グリッド配置（グルーピング ON）:
@@ -478,17 +478,21 @@ struct SwitcherCaptureGridViewTests {
         let gridView = SwitcherCaptureGridView(viewModel: viewModel)
         let groupedRows = gridView.gridRows
         #expect(groupedRows.count == 2)
-        // Row 0: SoloA(T), AppB-1(T), AppB-2(F), AppB-3(F), SplitC-1(T)
-        #expect(groupedRows[0].items.map(\.id) == ["solo-a", "appb-1", "appb-2", "appb-3", "splitc-1"])
-        #expect(groupedRows[0].items.map(\.showsCardAppIdentity) == [true, true, false, false, true])
-        // Row 1: SplitC-2(T: 継続セグメント先頭), SplitC-3(F)
-        #expect(groupedRows[1].items.map(\.id) == ["splitc-2", "splitc-3"])
-        #expect(groupedRows[1].items.map(\.showsCardAppIdentity) == [true, false])
+        // Row 0: SoloA(単体 1 列), AppB(グループ 3 列に集約), SplitC(グループ 1 列・次行へ継続)
+        #expect(groupedRows[0].headers.map(\.representativeEntry.id) == ["solo-a", "appb-1", "splitc-1"])
+        #expect(groupedRows[0].headers.map(\.span.columnSpan) == [1, 3, 1])
+        #expect(groupedRows[0].headers.map(\.span.isGrouped) == [false, true, true])
+        // Row 1: SplitC(継続グループ 2 列に集約)
+        #expect(groupedRows[1].headers.map(\.representativeEntry.id) == ["splitc-2"])
+        #expect(groupedRows[1].headers.map(\.span.columnSpan) == [2])
+        #expect(groupedRows[1].headers.map(\.span.isGrouped) == [true])
 
-        // グルーピング OFF 時は全カードで showsCardAppIdentity が true になること
+        // グルーピング OFF 時は全カードそれぞれに 1 列幅の上部見出し（isGrouped == false）が生成されること
         viewModel.updateNormalSwitcherGrouping(false)
         let ungroupedRows = gridView.gridRows
-        #expect(ungroupedRows.flatMap(\.items).allSatisfy { $0.showsCardAppIdentity })
+        #expect(ungroupedRows[0].headers.count == 5)
+        #expect(ungroupedRows[1].headers.count == 2)
+        #expect(ungroupedRows.flatMap(\.headers).allSatisfy { !$0.span.isGrouped && $0.span.columnSpan == 1 })
 
         // グルーピング ON へ戻し、AppB の先頭ウィンドウ（appb-1, 初期選択インデックス 1）を閉じる
         viewModel.updateNormalSwitcherGrouping(true)
@@ -496,37 +500,60 @@ struct SwitcherCaptureGridViewTests {
         #expect(viewModel.displayedResults[viewModel.selectedIndex].id == "appb-1")
         await viewModel.closeSelectedWindow()
 
-        // 繰り上がった appb-2 が新しい行セグメント先頭（true）、appb-3 が省略（false）になること
+        // 繰り上がった appb-2 が AppB グループ（2 列幅）の代表見出しになり、SplitC は Row 0 に 2 列＋Row 1 に 1 列となること
         let rowsAfterClosingHead = gridView.gridRows
-        #expect(rowsAfterClosingHead[0].items.map(\.id) == ["solo-a", "appb-2", "appb-3", "splitc-1", "splitc-2"])
-        #expect(rowsAfterClosingHead[0].items.map(\.showsCardAppIdentity) == [true, true, false, true, false])
-        #expect(rowsAfterClosingHead[1].items.map(\.id) == ["splitc-3"])
-        #expect(rowsAfterClosingHead[1].items.map(\.showsCardAppIdentity) == [true])
+        #expect(rowsAfterClosingHead[0].headers.map(\.representativeEntry.id) == ["solo-a", "appb-2", "splitc-1"])
+        #expect(rowsAfterClosingHead[0].headers.map(\.span.columnSpan) == [1, 2, 2])
+        #expect(rowsAfterClosingHead[1].headers.map(\.representativeEntry.id) == ["splitc-3"])
+        #expect(rowsAfterClosingHead[1].headers.map(\.span.columnSpan) == [1])
+        #expect(rowsAfterClosingHead[1].headers.map(\.span.isGrouped) == [true])
 
-        // さらに appb-2 も閉じると appb-3 が単体カード（1 枚のみ）となり showsCardAppIdentity == true を維持すること
+        // さらに appb-2 も閉じると appb-3 が単体（1 列・isGrouped == false）へ切り替わり、SplitC（3 枚）が 1 見出しへ統合されること
         #expect(viewModel.displayedResults[viewModel.selectedIndex].id == "appb-2")
         await viewModel.closeSelectedWindow()
         let rowsAfterAppBBecomesSolo = gridView.gridRows
-        #expect(rowsAfterAppBBecomesSolo[0].items.map(\.id) == ["solo-a", "appb-3", "splitc-1", "splitc-2", "splitc-3"])
-        #expect(rowsAfterAppBBecomesSolo[0].items.map(\.showsCardAppIdentity) == [true, true, true, false, false])
+        #expect(rowsAfterAppBBecomesSolo.count == 1)
+        #expect(rowsAfterAppBBecomesSolo[0].headers.map(\.representativeEntry.id) == ["solo-a", "appb-3", "splitc-1"])
+        #expect(rowsAfterAppBBecomesSolo[0].headers.map(\.span.columnSpan) == [1, 1, 3])
+        #expect(rowsAfterAppBBecomesSolo[0].headers.map(\.span.isGrouped) == [false, false, true])
 
-        // SwitcherCaptureCardView 単体検証: showsAppIdentity の有無・タイトル長・プレースホルダー有無に関わらず
-        // 常に 216 × 164pt のカード寸法が一致し、フッターのアプリ識別表示有無とプレースホルダー維持が正しく動作すること
+        // SwitcherCaptureAppHeaderView 単体検証: 小型アイコン Image とアプリ名を含み、所定の見出し高さ（20pt）でレイアウトされること
         let appIcon = NSImage(size: NSSize(width: 64, height: 64))
+        let sampleEntry = WindowEntry(
+            id: "card-sample",
+            pid: 20,
+            bundleIdentifier: "com.example.appb",
+            applicationName: "UniqueAppName",
+            windowTitle: "とても長い日本語のウィンドウタイトルが 1 行で省略表示されてもカード寸法が崩れないことの確認"
+        )
+        let headerView = SwitcherCaptureAppHeaderView(
+            entry: sampleEntry,
+            icon: appIcon,
+            language: .japanese
+        )
+        var headerTypes: [String] = []
+        var headerStrings: [String] = []
+        inspectSwiftUIValue(headerView.body, visitedTypeNames: &headerTypes, strings: &headerStrings)
+        #expect(headerTypes.contains("Image"))
+        #expect(headerStrings.contains { $0.contains("UniqueAppName") })
+
+        let headerHosting = NSHostingView(
+            rootView: headerView.frame(width: SwitcherGridLayout.cardWidth, height: SwitcherCaptureGridView.headerHeight)
+        )
+        headerHosting.layoutSubtreeIfNeeded()
+        #expect(headerHosting.fittingSize.width == SwitcherGridLayout.cardWidth)
+        #expect(headerHosting.fittingSize.height == SwitcherCaptureGridView.headerHeight)
+
+        // SwitcherCaptureCardView 単体検証: 全カード共通でアプリ名を含まずウィンドウタイトル 1 行のみ＋プレースホルダー Image を維持し、
+        // カード本体寸法 216 × 140pt（行高さ 164pt = 見出し部 24pt + 本体 140pt）で一致すること
         let testEntries: [WindowEntry] = [
+            sampleEntry,
             WindowEntry(
                 id: "card-short",
                 pid: 20,
                 bundleIdentifier: "com.example.appb",
                 applicationName: "UniqueAppName",
                 windowTitle: "短いタイトル"
-            ),
-            WindowEntry(
-                id: "card-long",
-                pid: 20,
-                bundleIdentifier: "com.example.appb",
-                applicationName: "UniqueAppName",
-                windowTitle: "とても長い日本語のウィンドウタイトルが 2 行にわたって表示されてもカード全体の高さが崩れないことの確認用タイトル"
             ),
             WindowEntry(
                 id: "card-empty",
@@ -537,32 +564,26 @@ struct SwitcherCaptureGridViewTests {
             )
         ]
 
+        #expect(SwitcherCaptureGridView.cardTopOffset + SwitcherCaptureCardView.cardBodyHeight == SwitcherGridLayout.cardHeight)
+
         for entry in testEntries {
-            for showsIdentity in [true, false] {
+            for isSelected in [false, true] {
                 let card = SwitcherCaptureCardView(
                     entry: entry,
                     thumbnail: nil,
                     icon: appIcon,
-                    isSelected: !showsIdentity,
+                    isSelected: isSelected,
                     isClosing: false,
-                    showsAppIdentity: showsIdentity,
                     titleTruncationMode: .middle,
                     language: .japanese
                 )
 
-                // フッター構成を検査（showsAppIdentity == true のみアプリ名と小型アイコン Image が含まれる）
-                var footerTypes: [String] = []
-                var footerStrings: [String] = []
-                inspectSwiftUIValue(card.cardFooterArea, visitedTypeNames: &footerTypes, strings: &footerStrings)
-                if showsIdentity {
-                    #expect(footerTypes.contains("Image"))
-                    #expect(footerStrings.contains { $0.contains("UniqueAppName") })
-                    #expect(footerStrings.contains { $0.contains(entry.displayTitle(in: .japanese)) })
-                } else {
-                    #expect(!footerTypes.contains("Image"))
-                    #expect(!footerStrings.contains { $0.contains("UniqueAppName") })
-                    #expect(footerStrings.contains { $0.contains(entry.displayTitle(in: .japanese)) })
-                }
+                var titleTypes: [String] = []
+                var titleStrings: [String] = []
+                inspectSwiftUIValue(card.cardTitleArea, visitedTypeNames: &titleTypes, strings: &titleStrings)
+                #expect(!titleTypes.contains("Image"))
+                #expect(!titleStrings.contains { $0.contains("UniqueAppName") })
+                #expect(titleStrings.contains { $0.contains(entry.displayTitle(in: .japanese)) })
 
                 // サムネイル未取得時のプレビュー領域にはプレースホルダー Image が残ること
                 var previewTypes: [String] = []
@@ -570,12 +591,12 @@ struct SwitcherCaptureGridViewTests {
                 inspectSwiftUIValue(card.previewArea, visitedTypeNames: &previewTypes, strings: &previewStrings)
                 #expect(previewTypes.contains("Image"))
 
-                // NSHostingView で実レイアウトしても常に 216 × 164pt で一致すること
+                // NSHostingView で実レイアウトしても常に 216 × 140pt で一致すること
                 let hostingView = NSHostingView(rootView: card)
                 hostingView.layoutSubtreeIfNeeded()
                 let size = hostingView.fittingSize
                 #expect(size.width == SwitcherGridLayout.cardWidth)
-                #expect(size.height == SwitcherGridLayout.cardHeight)
+                #expect(size.height == SwitcherCaptureCardView.cardBodyHeight)
             }
         }
     }

@@ -56,6 +56,55 @@ public struct SwitcherGridGroupSegment: Identifiable, Equatable, Sendable {
     }
 }
 
+/// キャプチャ表示型グリッドの 1 行上部に配置される、単体カードまたは複数ウィンドウグループ単位のアプリ見出し区間（スパン）
+public struct SwitcherGridHeaderSpan: Identifiable, Equatable, Sendable {
+    /// 対象行のインデックス（0 始まり）
+    public let rowIndex: Int
+
+    /// この行内での開始列インデックス（0 始まり、両端含む）
+    public let startColumn: Int
+
+    /// この行内での終了列インデックス（0 始まり、両端含む）
+    public let endColumn: Int
+
+    /// 全体表示配列における先頭アイテムのインデックス（代表アイコン・アプリ名の参照元）
+    public let firstItemIndex: Int
+
+    /// 複数ウィンドウグループの背面枠に属する共通見出しの場合は true、単体カード／グルーピング OFF の場合は false
+    public let isGrouped: Bool
+
+    /// 行内ヘッダースパンの一意識別子
+    public var id: String {
+        "header#row-\(rowIndex)#col-\(startColumn)-\(endColumn)#idx-\(firstItemIndex)"
+    }
+
+    /// この見出しがまたぐ列数（1 以上）
+    public var columnSpan: Int {
+        endColumn - startColumn + 1
+    }
+
+    /// 行内アプリ見出しスパンを初期化する
+    /// - Parameters:
+    ///   - rowIndex: 対象行インデックス（0 始まり）
+    ///   - startColumn: 行内の開始列インデックス（0 始まり）
+    ///   - endColumn: 行内の終了列インデックス（0 始まり）
+    ///   - firstItemIndex: 全体表示配列上の先頭アイテムインデックス
+    ///   - isGrouped: 複数ウィンドウグループの共通見出しなら true
+    public init(
+        rowIndex: Int,
+        startColumn: Int,
+        endColumn: Int,
+        firstItemIndex: Int,
+        isGrouped: Bool
+    ) {
+        self.rowIndex = rowIndex
+        self.startColumn = startColumn
+        self.endColumn = endColumn
+        self.firstItemIndex = firstItemIndex
+        self.isGrouped = isGrouped
+    }
+}
+
 /// アイコン型およびキャプチャ表示型グリッドの列数計算、グループ背面枠セグメント算出、および 4 方向カーソル移動を行う純粋ロジック
 public enum SwitcherGridLayout {
     /// キャプチャ表示型 1 枚のカードの固定横幅（ポイント）
@@ -326,20 +375,73 @@ public enum SwitcherGridLayout {
         return CGRect(x: minX, y: minY, width: width, height: height)
     }
 
-    /// 指定された行内列インデックスのカードにおいて、カード下部のアプリ識別情報（小型アプリアイコンおよびアプリ名）を表示すべきか判定する
-    /// 複数ウィンドウグループの行内セグメントにおいて 2 枚目以降（`startColumn < column <= endColumn`）のみ false を返し、
-    /// 行セグメント先頭カード（行またぎ継続セグメントの先頭を含む）・単体カード・グルーピング OFF 時（セグメント空）は true を返す
+    /// 1 行内のアイテム数・開始インデックス・行内グループセグメント配列から、各単体カードおよび各グループセグメントの上部見出しスパン配列を算出する
+    /// 複数ウィンドウグループの行内セグメントは 1 つの共通見出しスパン（`isGrouped == true`）に集約し、
+    /// セグメント外の単体カードおよびグルーピング OFF 時（`rowSegments` 空）は各列ごとに 1 列幅の見出しスパン（`isGrouped == false`）を生成する
     /// - Parameters:
-    ///   - column: 行内の列インデックス（0 始まり）
+    ///   - rowIndex: 対象行インデックス（0 始まり）
+    ///   - rowItemCount: この行に配置されるアイテム数
+    ///   - rowStartIndex: 全体表示配列におけるこの行の先頭アイテムインデックス
     ///   - rowSegments: 対象行に属する複数ウィンドウグループのセグメント配列
-    /// - Returns: 小型アプリアイコンおよびアプリ名を表示すべき場合は true、省略してウィンドウタイトルのみ表示する場合は false
-    public static func shouldShowCardAppIdentity(
-        atColumn column: Int,
-        in rowSegments: [SwitcherGridGroupSegment]
-    ) -> Bool {
-        for segment in rowSegments where column > segment.startColumn && column <= segment.endColumn {
-            return false
+    /// - Returns: 左から右の列順に並んだ行内アプリ見出しスパン配列
+    public static func headerSpans(
+        forRow rowIndex: Int,
+        rowItemCount: Int,
+        rowStartIndex: Int,
+        rowSegments: [SwitcherGridGroupSegment]
+    ) -> [SwitcherGridHeaderSpan] {
+        guard rowItemCount > 0 else { return [] }
+
+        var spans: [SwitcherGridHeaderSpan] = []
+        var column = 0
+        while column < rowItemCount {
+            if let segment = rowSegments.first(where: { column >= $0.startColumn && column <= $0.endColumn }) {
+                let clampedEnd = min(segment.endColumn, rowItemCount - 1)
+                spans.append(
+                    SwitcherGridHeaderSpan(
+                        rowIndex: rowIndex,
+                        startColumn: column,
+                        endColumn: clampedEnd,
+                        firstItemIndex: rowStartIndex + column,
+                        isGrouped: true
+                    )
+                )
+                column = clampedEnd + 1
+            } else {
+                spans.append(
+                    SwitcherGridHeaderSpan(
+                        rowIndex: rowIndex,
+                        startColumn: column,
+                        endColumn: column,
+                        firstItemIndex: rowStartIndex + column,
+                        isGrouped: false
+                    )
+                )
+                column += 1
+            }
         }
-        return true
+
+        return spans
+    }
+
+    /// 行内アプリ見出しスパンの配置矩形を行基準座標（行の左上を原点とする座標系）で算出する
+    /// - Parameters:
+    ///   - span: 対象の行内アプリ見出しスパン
+    ///   - itemWidth: 1 カードの固定横幅（ポイント）
+    ///   - headerHeight: 上部アプリ見出し領域の高さ（ポイント）
+    ///   - spacing: カード間の横間隔（ポイント）
+    ///   - topOffset: 行上端からの Y オフセット（ポイント）
+    /// - Returns: 行内座標系における上部アプリ見出しの `CGRect`
+    public static func headerFrameInRow(
+        for span: SwitcherGridHeaderSpan,
+        itemWidth: CGFloat,
+        headerHeight: CGFloat,
+        spacing: CGFloat = cardSpacing,
+        topOffset: CGFloat = 0
+    ) -> CGRect {
+        let minX = CGFloat(span.startColumn) * (itemWidth + spacing)
+        let spanCount = max(span.columnSpan, 1)
+        let width = CGFloat(spanCount) * itemWidth + CGFloat(spanCount - 1) * spacing
+        return CGRect(x: minX, y: topOffset, width: width, height: headerHeight)
     }
 }
