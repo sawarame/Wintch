@@ -325,4 +325,21 @@ public enum SwitcherGridLayout {
         let height = itemHeight + frameInset * 2
         return CGRect(x: minX, y: minY, width: width, height: height)
     }
+
+    /// 指定された行内列インデックスのカードにおいて、カード下部のアプリ識別情報（小型アプリアイコンおよびアプリ名）を表示すべきか判定する
+    /// 複数ウィンドウグループの行内セグメントにおいて 2 枚目以降（`startColumn < column <= endColumn`）のみ false を返し、
+    /// 行セグメント先頭カード（行またぎ継続セグメントの先頭を含む）・単体カード・グルーピング OFF 時（セグメント空）は true を返す
+    /// - Parameters:
+    ///   - column: 行内の列インデックス（0 始まり）
+    ///   - rowSegments: 対象行に属する複数ウィンドウグループのセグメント配列
+    /// - Returns: 小型アプリアイコンおよびアプリ名を表示すべき場合は true、省略してウィンドウタイトルのみ表示する場合は false
+    public static func shouldShowCardAppIdentity(
+        atColumn column: Int,
+        in rowSegments: [SwitcherGridGroupSegment]
+    ) -> Bool {
+        for segment in rowSegments where column > segment.startColumn && column <= segment.endColumn {
+            return false
+        }
+        return true
+    }
 }

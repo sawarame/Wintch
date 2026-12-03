@@ -334,4 +334,84 @@ struct SwitcherGridLayoutTests {
             }
         }
     }
+
+    /// 複数ウィンドウグループの行内セグメントから各カードのアプリ識別表示要否が正しく算出されることを検証する
+    @Test("行内グループセグメントの先頭・単体・グルーピングOFFのみアプリ識別表示が有効になり、同一行2枚目以降は省略される")
+    func shouldShowCardAppIdentityConsolidatesPerRowSegment() {
+        /// テスト用のダミーアプリグループを生成するローカルヘルパー
+        func makeGroup(id: String, count: Int, startIndex: Int) -> WindowAppGroup {
+            let results = (0..<count).map { offset in
+                WindowSearchResult(
+                    entry: WindowEntry(
+                        id: "\(id)-\(offset)",
+                        pid: Int32(startIndex + 10),
+                        bundleIdentifier: id,
+                        applicationName: id,
+                        windowTitle: "Window \(offset)"
+                    )
+                )
+            }
+            return WindowAppGroup(
+                id: "bundle:\(id)",
+                applicationName: id,
+                representativePID: Int32(startIndex + 10),
+                results: results,
+                startIndex: startIndex
+            )
+        }
+
+        // 5 列グリッド配置:
+        // Row 0: [SoloA(0)] [AppB(1)] [AppB(2)] [AppB(3)] [SplitC(4)]
+        // Row 1: [SplitC(5)] [SoloD(6)] [GiantE(7)] [GiantE(8)] [GiantE(9)]
+        // Row 2: [GiantE(10)] [GiantE(11)] [GiantE(12)] [GiantE(13)] [GiantE(14)]
+        // Row 3: [GiantE(15)] [GiantE(16)]
+        let groups: [WindowAppGroup] = [
+            makeGroup(id: "SoloA", count: 1, startIndex: 0),
+            makeGroup(id: "AppB", count: 3, startIndex: 1),
+            makeGroup(id: "SplitC", count: 2, startIndex: 4),
+            makeGroup(id: "SoloD", count: 1, startIndex: 6),
+            makeGroup(id: "GiantE", count: 10, startIndex: 7)
+        ]
+        let flatResults = WindowAppGrouping.flatten(groups)
+        let segmentsByRow = SwitcherGridLayout.groupSegmentsByRow(for: groups, columns: 5)
+
+        // 1. グルーピング OFF（空セグメント）時は全カードが true になること
+        let ungroupedRows = SwitcherGridRowModel.buildRows(
+            from: flatResults,
+            columns: 5,
+            segmentsByRow: [:]
+        )
+        #expect(ungroupedRows.flatMap(\.items).allSatisfy { $0.showsCardAppIdentity })
+        #expect(SwitcherGridLayout.shouldShowCardAppIdentity(atColumn: 2, in: []) == true)
+
+        // 2. グルーピング ON 時は単体および各行セグメント先頭のみ true、同一行 2 枚目以降は false になること
+        let groupedRows = SwitcherGridRowModel.buildRows(
+            from: flatResults,
+            columns: 5,
+            segmentsByRow: segmentsByRow
+        )
+        #expect(groupedRows.count == 4)
+
+        // Row 0: SoloA(T), AppB-0(T), AppB-1(F), AppB-2(F), SplitC-0(T)
+        #expect(groupedRows[0].items.map(\.showsCardAppIdentity) == [true, true, false, false, true])
+        // Row 1: SplitC-1(T: 次行継続セグメント先頭), SoloD(T), GiantE-0(T), GiantE-1(F), GiantE-2(F)
+        #expect(groupedRows[1].items.map(\.showsCardAppIdentity) == [true, true, true, false, false])
+        // Row 2: GiantE-3(T: 中間行継続セグメント先頭), GiantE-4..7(F)
+        #expect(groupedRows[2].items.map(\.showsCardAppIdentity) == [true, false, false, false, false])
+        // Row 3: GiantE-8(T: 最終行継続セグメント先頭), GiantE-9(F)
+        #expect(groupedRows[3].items.map(\.showsCardAppIdentity) == [true, false])
+
+        // 3. グループ先頭ウィンドウ（AppB-0）を削除した場合、繰り上がった AppB-1 が新先頭として true に切り替わること
+        let afterRemovingAppBHead = flatResults.filter { $0.id != "AppB-0" }
+        let updatedGroups = WindowAppGrouping.group(afterRemovingAppBHead)
+        let updatedSegmentsByRow = SwitcherGridLayout.groupSegmentsByRow(for: updatedGroups, columns: 5)
+        let updatedRows = SwitcherGridRowModel.buildRows(
+            from: WindowAppGrouping.flatten(updatedGroups),
+            columns: 5,
+            segmentsByRow: updatedSegmentsByRow
+        )
+        // Row 0: SoloA(T), AppB-1(T), AppB-2(F), SplitC-0(T), SplitC-1(F)
+        #expect(updatedRows[0].items.map(\.id) == ["SoloA-0", "AppB-1", "AppB-2", "SplitC-0", "SplitC-1"])
+        #expect(updatedRows[0].items.map(\.showsCardAppIdentity) == [true, true, false, true, false])
+    }
 }

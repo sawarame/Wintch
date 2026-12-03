@@ -68,7 +68,7 @@ public struct SwitcherCaptureGridView: View {
     }
 
     /// 現在の表示結果・列数・グルーピング状態から構築した安全な行スナップショット配列
-    private var gridRows: [SwitcherGridRowModel] {
+    internal var gridRows: [SwitcherGridRowModel] {
         let segmentsByRow: [Int: [SwitcherGridGroupSegment]]
         if viewModel.isGroupingActiveForCurrentMode {
             segmentsByRow = SwitcherGridLayout.groupSegmentsByRow(
@@ -208,6 +208,7 @@ public struct SwitcherCaptureGridView: View {
                         icon: viewModel.icon(for: item.result.entry.pid),
                         isSelected: item.index == viewModel.selectedIndex,
                         isClosing: viewModel.isClosingWindow(id: item.result.entry.id),
+                        showsAppIdentity: item.showsCardAppIdentity,
                         titleTruncationMode: viewModel.windowTitleTruncationMode.swiftUITruncationMode,
                         language: viewModel.resolvedLanguage
                     )
@@ -257,7 +258,12 @@ public struct SwitcherCaptureGridView: View {
 }
 
 /// グリッド内の 1 ウィンドウ分カード（サムネイル/プレースホルダー・アプリアイコン・アプリ名・タイトル）を表すビュー
-private struct SwitcherCaptureCardView: View {
+internal struct SwitcherCaptureCardView: View {
+    /// カード内プレビュー領域の固定高さ（ポイント）
+    static let previewHeight: CGFloat = 112
+    /// カード下部フッター領域の固定高さ（カード高さ 164pt - 上下余白 16pt - プレビュー高さ 112pt - 間隔 7pt）
+    static let footerHeight: CGFloat = 29
+
     /// 表示対象のウィンドウ項目
     let entry: WindowEntry
     /// メモリ上のキャプチャサムネイル（未取得・取得不能時は nil）
@@ -268,6 +274,8 @@ private struct SwitcherCaptureCardView: View {
     let isSelected: Bool
     /// 現在クローズ／終了処理を実行中かどうか
     let isClosing: Bool
+    /// カード下部に小型アプリアイコンとアプリ名を表示するかどうか（同一行セグメントの 2 枚目以降は false）
+    let showsAppIdentity: Bool
     /// ウィンドウタイトルに適用する省略位置モード
     let titleTruncationMode: Text.TruncationMode
     /// 補助表示テキストに使用する解決済み言語
@@ -277,7 +285,7 @@ private struct SwitcherCaptureCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             previewArea
-                .frame(height: 112)
+                .frame(height: Self.previewHeight)
                 .frame(maxWidth: .infinity)
                 .background(Color.black.opacity(0.16))
                 .overlay {
@@ -297,6 +305,27 @@ private struct SwitcherCaptureCardView: View {
                         .strokeBorder(.white.opacity(0.12), lineWidth: 1)
                 }
 
+            cardFooterArea
+                .frame(maxWidth: .infinity, minHeight: Self.footerHeight, maxHeight: Self.footerHeight, alignment: .leading)
+        }
+        .padding(8)
+        .frame(width: SwitcherGridLayout.cardWidth, height: SwitcherGridLayout.cardHeight, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isSelected ? Color.accentColor.opacity(0.90) : Color.primary.opacity(0.06))
+        )
+        .overlay {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(.white.opacity(0.55), lineWidth: 1.5)
+            }
+        }
+    }
+
+    /// カード下部のフッター領域（先頭／単体カードは小型アイコン＋アプリ名＋タイトル、2 枚目以降はタイトル最大 2 行）
+    @ViewBuilder
+    internal var cardFooterArea: some View {
+        if showsAppIdentity {
             HStack(spacing: 6) {
                 smallAppIcon
 
@@ -316,24 +345,21 @@ private struct SwitcherCaptureCardView: View {
 
                 Spacer(minLength: 0)
             }
-        }
-        .padding(8)
-        .frame(width: SwitcherGridLayout.cardWidth, height: SwitcherGridLayout.cardHeight)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.90) : Color.primary.opacity(0.06))
-        )
-        .overlay {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(.white.opacity(0.55), lineWidth: 1.5)
-            }
+        } else {
+            // 同一行セグメント内の 2 枚目以降は小型アイコン・アプリ名を省略し、ウィンドウタイトルを最大 2 行で表示する
+            Text(entry.displayTitle(in: language))
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isSelected ? .white : .primary)
+                .lineLimit(2)
+                .truncationMode(titleTruncationMode)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     /// サムネイル画像またはアプリアイコンプレースホルダーを表示するプレビュー領域
     @ViewBuilder
-    private var previewArea: some View {
+    internal var previewArea: some View {
         if let thumbnail {
             Image(nsImage: thumbnail)
                 .resizable()

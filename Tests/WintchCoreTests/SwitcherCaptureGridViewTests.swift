@@ -381,4 +381,202 @@ struct SwitcherCaptureGridViewTests {
             }
         }
     }
+
+    /// 通常スイッチャーのキャプチャ表示型において、グルーピング ON 時は各行セグメントの先頭カードのみ小型アイコン・アプリ名を表示し、
+    /// 同一行内の 2 枚目以降はウィンドウタイトルのみ最大 2 行・同一カード寸法（216×164pt）で描画され、
+    /// 行またぎ・グルーピング OFF・先頭ウィンドウクローズ時も正しく追従することを検証する
+    @Test("キャプチャ表示型のグルーピング ON で同一行先頭カードのみアプリ識別表示し、行またぎ・先頭クローズ・カード寸法が正しく維持される")
+    @MainActor
+    func captureGridConsolidatesAppIdentityPerRowSegmentAndPreservesCardDimensions() async {
+        let windowService = MockWindowService()
+        let now = Date()
+        // 5 列グリッド配置（グルーピング ON）:
+        // Row 0: [SoloA(0)] [AppB-1(1)] [AppB-2(2)] [AppB-3(3)] [SplitC-1(4)]
+        // Row 1: [SplitC-2(5)] [SplitC-3(6)]
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(
+                id: "solo-a",
+                cgWindowID: 401,
+                pid: 10,
+                bundleIdentifier: "com.example.soloa",
+                applicationName: "SoloA",
+                title: "Solo Window",
+                lastActivatedAt: now
+            ),
+            RawWindowCandidate(
+                id: "appb-1",
+                cgWindowID: 402,
+                pid: 20,
+                bundleIdentifier: "com.example.appb",
+                applicationName: "AppB",
+                title: "AppB First",
+                lastActivatedAt: now.addingTimeInterval(-10)
+            ),
+            RawWindowCandidate(
+                id: "appb-2",
+                cgWindowID: 403,
+                pid: 20,
+                bundleIdentifier: "com.example.appb",
+                applicationName: "AppB",
+                title: "AppB Second",
+                lastActivatedAt: now.addingTimeInterval(-20)
+            ),
+            RawWindowCandidate(
+                id: "appb-3",
+                cgWindowID: 404,
+                pid: 20,
+                bundleIdentifier: "com.example.appb",
+                applicationName: "AppB",
+                title: "AppB Third",
+                lastActivatedAt: now.addingTimeInterval(-30)
+            ),
+            RawWindowCandidate(
+                id: "splitc-1",
+                cgWindowID: 405,
+                pid: 30,
+                bundleIdentifier: "com.example.splitc",
+                applicationName: "SplitC",
+                title: "SplitC First",
+                lastActivatedAt: now.addingTimeInterval(-40)
+            ),
+            RawWindowCandidate(
+                id: "splitc-2",
+                cgWindowID: 406,
+                pid: 30,
+                bundleIdentifier: "com.example.splitc",
+                applicationName: "SplitC",
+                title: "SplitC Second",
+                lastActivatedAt: now.addingTimeInterval(-50)
+            ),
+            RawWindowCandidate(
+                id: "splitc-3",
+                cgWindowID: 407,
+                pid: 30,
+                bundleIdentifier: "com.example.splitc",
+                applicationName: "SplitC",
+                title: "SplitC Third",
+                lastActivatedAt: now.addingTimeInterval(-60)
+            )
+        ]
+
+        let screenRecordingService = MockScreenRecordingPermissionService()
+        screenRecordingService.stubbedStatus = .granted
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: screenRecordingService,
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .capture,
+            isNormalSwitcherGroupedByApp: true
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+
+        let gridView = SwitcherCaptureGridView(viewModel: viewModel)
+        let groupedRows = gridView.gridRows
+        #expect(groupedRows.count == 2)
+        // Row 0: SoloA(T), AppB-1(T), AppB-2(F), AppB-3(F), SplitC-1(T)
+        #expect(groupedRows[0].items.map(\.id) == ["solo-a", "appb-1", "appb-2", "appb-3", "splitc-1"])
+        #expect(groupedRows[0].items.map(\.showsCardAppIdentity) == [true, true, false, false, true])
+        // Row 1: SplitC-2(T: 継続セグメント先頭), SplitC-3(F)
+        #expect(groupedRows[1].items.map(\.id) == ["splitc-2", "splitc-3"])
+        #expect(groupedRows[1].items.map(\.showsCardAppIdentity) == [true, false])
+
+        // グルーピング OFF 時は全カードで showsCardAppIdentity が true になること
+        viewModel.updateNormalSwitcherGrouping(false)
+        let ungroupedRows = gridView.gridRows
+        #expect(ungroupedRows.flatMap(\.items).allSatisfy { $0.showsCardAppIdentity })
+
+        // グルーピング ON へ戻し、AppB の先頭ウィンドウ（appb-1, 初期選択インデックス 1）を閉じる
+        viewModel.updateNormalSwitcherGrouping(true)
+        #expect(viewModel.selectedIndex == 1)
+        #expect(viewModel.displayedResults[viewModel.selectedIndex].id == "appb-1")
+        await viewModel.closeSelectedWindow()
+
+        // 繰り上がった appb-2 が新しい行セグメント先頭（true）、appb-3 が省略（false）になること
+        let rowsAfterClosingHead = gridView.gridRows
+        #expect(rowsAfterClosingHead[0].items.map(\.id) == ["solo-a", "appb-2", "appb-3", "splitc-1", "splitc-2"])
+        #expect(rowsAfterClosingHead[0].items.map(\.showsCardAppIdentity) == [true, true, false, true, false])
+        #expect(rowsAfterClosingHead[1].items.map(\.id) == ["splitc-3"])
+        #expect(rowsAfterClosingHead[1].items.map(\.showsCardAppIdentity) == [true])
+
+        // さらに appb-2 も閉じると appb-3 が単体カード（1 枚のみ）となり showsCardAppIdentity == true を維持すること
+        #expect(viewModel.displayedResults[viewModel.selectedIndex].id == "appb-2")
+        await viewModel.closeSelectedWindow()
+        let rowsAfterAppBBecomesSolo = gridView.gridRows
+        #expect(rowsAfterAppBBecomesSolo[0].items.map(\.id) == ["solo-a", "appb-3", "splitc-1", "splitc-2", "splitc-3"])
+        #expect(rowsAfterAppBBecomesSolo[0].items.map(\.showsCardAppIdentity) == [true, true, true, false, false])
+
+        // SwitcherCaptureCardView 単体検証: showsAppIdentity の有無・タイトル長・プレースホルダー有無に関わらず
+        // 常に 216 × 164pt のカード寸法が一致し、フッターのアプリ識別表示有無とプレースホルダー維持が正しく動作すること
+        let appIcon = NSImage(size: NSSize(width: 64, height: 64))
+        let testEntries: [WindowEntry] = [
+            WindowEntry(
+                id: "card-short",
+                pid: 20,
+                bundleIdentifier: "com.example.appb",
+                applicationName: "UniqueAppName",
+                windowTitle: "短いタイトル"
+            ),
+            WindowEntry(
+                id: "card-long",
+                pid: 20,
+                bundleIdentifier: "com.example.appb",
+                applicationName: "UniqueAppName",
+                windowTitle: "とても長い日本語のウィンドウタイトルが 2 行にわたって表示されてもカード全体の高さが崩れないことの確認用タイトル"
+            ),
+            WindowEntry(
+                id: "card-empty",
+                pid: 20,
+                bundleIdentifier: "com.example.appb",
+                applicationName: "UniqueAppName",
+                windowTitle: ""
+            )
+        ]
+
+        for entry in testEntries {
+            for showsIdentity in [true, false] {
+                let card = SwitcherCaptureCardView(
+                    entry: entry,
+                    thumbnail: nil,
+                    icon: appIcon,
+                    isSelected: !showsIdentity,
+                    isClosing: false,
+                    showsAppIdentity: showsIdentity,
+                    titleTruncationMode: .middle,
+                    language: .japanese
+                )
+
+                // フッター構成を検査（showsAppIdentity == true のみアプリ名と小型アイコン Image が含まれる）
+                var footerTypes: [String] = []
+                var footerStrings: [String] = []
+                inspectSwiftUIValue(card.cardFooterArea, visitedTypeNames: &footerTypes, strings: &footerStrings)
+                if showsIdentity {
+                    #expect(footerTypes.contains("Image"))
+                    #expect(footerStrings.contains { $0.contains("UniqueAppName") })
+                    #expect(footerStrings.contains { $0.contains(entry.displayTitle(in: .japanese)) })
+                } else {
+                    #expect(!footerTypes.contains("Image"))
+                    #expect(!footerStrings.contains { $0.contains("UniqueAppName") })
+                    #expect(footerStrings.contains { $0.contains(entry.displayTitle(in: .japanese)) })
+                }
+
+                // サムネイル未取得時のプレビュー領域にはプレースホルダー Image が残ること
+                var previewTypes: [String] = []
+                var previewStrings: [String] = []
+                inspectSwiftUIValue(card.previewArea, visitedTypeNames: &previewTypes, strings: &previewStrings)
+                #expect(previewTypes.contains("Image"))
+
+                // NSHostingView で実レイアウトしても常に 216 × 164pt で一致すること
+                let hostingView = NSHostingView(rootView: card)
+                hostingView.layoutSubtreeIfNeeded()
+                let size = hostingView.fittingSize
+                #expect(size.width == SwitcherGridLayout.cardWidth)
+                #expect(size.height == SwitcherGridLayout.cardHeight)
+            }
+        }
+    }
 }

@@ -8,6 +8,10 @@ internal struct SwitcherGridRowItem: Identifiable {
     /// 表示対象のウィンドウ検索結果
     let result: WindowSearchResult
 
+    /// カード下部に小型アプリアイコンおよびアプリ名を表示するかどうか
+    /// キャプチャ表示型のグルーピング ON 時は、複数ウィンドウグループの行内セグメント 2 枚目以降のみ false となる
+    let showsCardAppIdentity: Bool
+
     /// ウィンドウ固有 ID（削除・並び替え時の SwiftUI 差分識別に使用）
     var id: String {
         result.id
@@ -50,14 +54,24 @@ internal struct SwitcherGridRowModel: Identifiable {
         for rowIndex in 0..<totalRows {
             let startIndex = rowIndex * safeColumns
             let endIndex = min(startIndex + safeColumns, results.count)
+            let rowSegments = segmentsByRow[rowIndex] ?? []
             let items = (startIndex..<endIndex).map { index in
-                SwitcherGridRowItem(index: index, result: results[index])
+                let column = index - startIndex
+                let showsCardAppIdentity = SwitcherGridLayout.shouldShowCardAppIdentity(
+                    atColumn: column,
+                    in: rowSegments
+                )
+                return SwitcherGridRowItem(
+                    index: index,
+                    result: results[index],
+                    showsCardAppIdentity: showsCardAppIdentity
+                )
             }
             rows.append(
                 SwitcherGridRowModel(
                     rowIndex: rowIndex,
                     items: items,
-                    segments: segmentsByRow[rowIndex] ?? []
+                    segments: rowSegments
                 )
             )
         }
