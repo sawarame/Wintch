@@ -111,6 +111,9 @@ public final class WindowService: WindowServicing {
     /// PID ごとのキャッシュされた「ウィンドウ」メニュー項目一覧
     private var cachedWindowMenuByPID: [Int32: CachedWindowMenuState] = [:]
 
+    /// PID ごとの Electron 製アプリケーション判定キャッシュ（初回のみバンドル構造を検査しホットパスのディスク I/O を回避）
+    private var isElectronAppByPID: [Int32: Bool] = [:]
+
     /// PID ごとの AXObserver インスタンス
     private var observersByPID: [Int32: AXObserver] = [:]
 
@@ -195,6 +198,9 @@ public final class WindowService: WindowServicing {
         Int(CGWindowLevelForKey(.normalWindow)),
         Int(CGWindowLevelForKey(.floatingWindow))
     ]
+
+    /// Electron 製アプリケーションを識別するためのバンドル内フレームワーク相対パス
+    private nonisolated static let electronFrameworkRelativePath = "Contents/Frameworks/Electron Framework.framework"
 
     /// WindowService を初期化する
     public init() {}
@@ -340,6 +346,7 @@ public final class WindowService: WindowServicing {
         }
         cachedWindowsByPID.removeAll()
         cachedWindowMenuByPID.removeAll()
+        isElectronAppByPID.removeAll()
         trackedCloseTargetsByEntryID.removeAll()
         lastObservedCGWindowIDs = nil
     }
@@ -415,9 +422,14 @@ public final class WindowService: WindowServicing {
             let isRegular = app.activationPolicy == .regular
             // アプリ名が取得できない場合は空文字とし、UI 描画時に現在の表示言語に応じた不明アプリ表記へフォールバックする
             let appName = app.localizedName ?? ""
-            let profile = AppWindowProfileRegistry.profile(for: app.bundleIdentifier)
+            let isElectronApp = isElectronApplication(app)
+            let profile = AppWindowProfileRegistry.profile(
+                for: app.bundleIdentifier,
+                isElectronApp: isElectronApp
+            )
             let pidCGEntries = cgEntriesByPID[pid] ?? []
             var updatedList = cachedList
+            var didPerformLiveOffscreenRefresh = false
 
             // 閉鎖時に orderOut 等で CGWindow を残すアプリでは、画面外化した非最小化キャッシュの最新 AX 在籍を確認する
             if !usesSyncFallback,
@@ -441,6 +453,7 @@ public final class WindowService: WindowServicing {
                }) {
                 refreshAXWindows(for: pid, markFrontmostAsActive: app.isActive)
                 updatedList = cachedWindowsByPID[pid] ?? []
+                didPerformLiveOffscreenRefresh = true
             }
 
             var matchedCGByIndex: [Int: (zOrder: Int, info: CGWindowMeta)] = [:]
@@ -487,8 +500,15 @@ public final class WindowService: WindowServicing {
             let verificationMenuSnapshots: [WindowMenuItemSnapshot]
             if needsOffscreenMenuVerification {
                 let now = Date()
-                if let existingMenu = cachedWindowMenuByPID[pid],
-                   Self.isMenuCacheFresh(fetchedAt: existingMenu.fetchedAt, now: now) {
+                let existingMenu = cachedWindowMenuByPID[pid]
+                let isMenuCacheFresh = existingMenu.map {
+                    Self.isMenuCacheFresh(fetchedAt: $0.fetchedAt, now: now)
+                } ?? false
+                if let existingMenu,
+                   Self.shouldUseCachedWindowMenuForOffscreenVerification(
+                       didPerformLiveOffscreenRefresh: didPerformLiveOffscreenRefresh,
+                       isMenuCacheFresh: isMenuCacheFresh
+                   ) {
                     verificationMenuSnapshots = existingMenu.items.map(\.snapshot)
                 } else {
                     let freshMenuItems = Self.fetchWindowMenuItems(for: pid)
@@ -545,6 +565,10 @@ public final class WindowService: WindowServicing {
                     applicationName: appName,
                     menuItems: verificationMenuSnapshots
                 ) else {
+                    // 別スペース上で動的タイトル変更が起きた実ウィンドウが直後の cg-* ＋メニュー補完で欠落しないよう解放する
+                    if let resolvedCGID {
+                        matchedCGWindowIDs.remove(resolvedCGID)
+                    }
                     continue
                 }
 
@@ -578,7 +602,8 @@ public final class WindowService: WindowServicing {
                         hasAXInfo: true,
                         isOnScreen: matchedCG?.info.isOnscreen ?? (resolvedCGID != nil ? resolvedCGIsOnscreen : nil),
                         lastActivatedAt: cached.lastActivatedAt,
-                        zOrderIndex: matchedCG?.zOrder ?? Int.max
+                        zOrderIndex: matchedCG?.zOrder ?? Int.max,
+                        isElectronApp: isElectronApp
                     )
                 )
             }
@@ -612,6 +637,7 @@ public final class WindowService: WindowServicing {
                 )
             }
 
+            let isElectronApp = isElectronApplication(app)
             candidates.append(
                 RawWindowCandidate(
                     id: "cg-\(cgInfo.windowID)",
@@ -637,7 +663,8 @@ public final class WindowService: WindowServicing {
                     hasAXInfo: false,
                     isOnScreen: cgInfo.isOnscreen,
                     lastActivatedAt: nil,
-                    zOrderIndex: index
+                    zOrderIndex: index,
+                    isElectronApp: isElectronApp
                 )
             )
         }
@@ -815,6 +842,7 @@ public final class WindowService: WindowServicing {
                 pid: entry.pid,
                 cgWindowID: resolvedCGWindowID,
                 bundleIdentifier: entry.bundleIdentifier,
+                isElectronApp: isElectronApplication(pid: entry.pid),
                 precomputedAXAlive: false
             )
             if isStillAlive {
@@ -861,7 +889,8 @@ public final class WindowService: WindowServicing {
                 axElement: target.axElement,
                 pid: entry.pid,
                 cgWindowID: resolvedCGWindowID,
-                bundleIdentifier: entry.bundleIdentifier
+                bundleIdentifier: entry.bundleIdentifier,
+                isElectronApp: isElectronApplication(pid: entry.pid)
             )
             if !isAliveAfterFailure {
                 removeCachedWindow(pid: entry.pid, windowID: entry.id, axElement: target.axElement)
@@ -940,12 +969,14 @@ public final class WindowService: WindowServicing {
             resolvedCGWindowID = entry.cgWindowID
         }
 
+        let isElectronApp = isElectronApplication(app)
         if let targetAXElement {
             let isAlive = await checkWindowAliveInBackground(
                 axElement: targetAXElement,
                 pid: entry.pid,
                 cgWindowID: resolvedCGWindowID,
-                bundleIdentifier: entry.bundleIdentifier
+                bundleIdentifier: entry.bundleIdentifier,
+                isElectronApp: isElectronApp
             )
             if !isAlive {
                 removeCachedWindow(pid: entry.pid, windowID: entry.id, axElement: targetAXElement)
@@ -958,7 +989,10 @@ public final class WindowService: WindowServicing {
         // キャッシュ・追跡対象に不在の場合は、対応 CGWindowID の生存有無で最終判定する
         if let cgWindowID = resolvedCGWindowID {
             let onscreenByWindowID = await fetchCGWindowOnscreenMapInBackground(for: entry.pid)
-            let profile = AppWindowProfileRegistry.profile(for: entry.bundleIdentifier)
+            let profile = AppWindowProfileRegistry.profile(
+                for: entry.bundleIdentifier,
+                isElectronApp: isElectronApp
+            )
             let isAlive = Self.evaluateWindowLiveness(
                 isAXAlive: false,
                 hasKnownCGWindowID: true,
@@ -1035,7 +1069,50 @@ public final class WindowService: WindowServicing {
         unregisterObserver(for: pid)
         cachedWindowsByPID.removeValue(forKey: pid)
         cachedWindowMenuByPID.removeValue(forKey: pid)
+        isElectronAppByPID.removeValue(forKey: pid)
         trackedCloseTargetsByEntryID = trackedCloseTargetsByEntryID.filter { $0.value.pid != pid }
+    }
+
+    /// 指定されたアプリケーションバンドル URL が Electron 製アプリケーションかどうかを判定する
+    /// - Parameters:
+    ///   - bundleURL: アプリケーションバンドルの URL（取得不可時は nil）
+    ///   - fileExists: 指定パスの存在を返すクロージャ（テスト差し替え用）
+    /// - Returns: `Contents/Frameworks/Electron Framework.framework` が存在する場合は true
+    nonisolated static func isElectronApplicationBundle(
+        at bundleURL: URL?,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> Bool {
+        guard let bundleURL else { return false }
+        let frameworkPath = bundleURL
+            .appendingPathComponent(electronFrameworkRelativePath)
+            .path
+        return fileExists(frameworkPath)
+    }
+
+    /// 指定された稼働中アプリケーションが Electron 製かどうかを PID キャッシュ付きで判定する
+    /// - Parameter app: 判定対象の実行中アプリケーション
+    /// - Returns: Electron 製アプリケーションであれば true
+    private func isElectronApplication(_ app: NSRunningApplication) -> Bool {
+        let pid = app.processIdentifier
+        if let cached = isElectronAppByPID[pid] {
+            return cached
+        }
+        let detected = Self.isElectronApplicationBundle(at: app.bundleURL)
+        isElectronAppByPID[pid] = detected
+        return detected
+    }
+
+    /// 指定された PID のアプリケーションが Electron 製かどうかをキャッシュ優先で判定する
+    /// - Parameter pid: 判定対象のプロセス ID
+    /// - Returns: Electron 製アプリケーションであれば true
+    private func isElectronApplication(pid: Int32) -> Bool {
+        if let cached = isElectronAppByPID[pid] {
+            return cached
+        }
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
+            return false
+        }
+        return isElectronApplication(app)
     }
 
     // MARK: - 内部ヘルパー
@@ -1518,6 +1595,7 @@ public final class WindowService: WindowServicing {
     private func purgeTerminatedPIDs(activeAppPIDs: Set<Int32>) {
         let stalePIDs = Set(cachedWindowsByPID.keys)
             .union(cachedWindowMenuByPID.keys)
+            .union(isElectronAppByPID.keys)
             .union(observersByPID.keys)
             .subtracting(activeAppPIDs)
         for pid in stalePIDs {
@@ -1710,6 +1788,21 @@ public final class WindowService: WindowServicing {
         resolvedCGWindowID: UInt32?
     ) -> Bool {
         isPresentInLatestAXScan || resolvedCGWindowID != nil
+    }
+
+    /// オフスクリーンキャッシュの生存再検証時に、既存の「ウィンドウ」メニューキャッシュを再利用できるか判定する
+    /// - Parameters:
+    ///   - didPerformLiveOffscreenRefresh: 今回の収集内で画面外化した AX キャッシュの同期再検証を実行したか
+    ///   - isMenuCacheFresh: 既存の「ウィンドウ」メニューキャッシュが有効期間内か
+    /// - Returns: 既存キャッシュを再利用してよい場合は true、最新メニューを強制取得すべき場合は false
+    nonisolated static func shouldUseCachedWindowMenuForOffscreenVerification(
+        didPerformLiveOffscreenRefresh: Bool,
+        isMenuCacheFresh: Bool
+    ) -> Bool {
+        guard !didPerformLiveOffscreenRefresh else {
+            return false
+        }
+        return isMenuCacheFresh
     }
 
     /// 閉鎖後に orderOut 等で CGWindow を残すアプリのオフスクリーンキャッシュを保持すべきか純粋ロジックで判定する
@@ -2382,6 +2475,7 @@ public final class WindowService: WindowServicing {
     ///   - pid: 所有プロセスの PID
     ///   - cgWindowID: 対応する CoreGraphics ウィンドウ ID（不明時は nil）
     ///   - bundleIdentifier: 所有アプリケーションの Bundle Identifier（プロファイル判定用）
+    ///   - isElectronApp: 所有アプリケーションが Electron 製かどうか（既定値 false）
     ///   - precomputedAXAlive: 呼び出し元で取得済みの AX 生存確認結果（未取得時は nil）
     /// - Returns: ウィンドウが生存中とみなすべき場合は true、閉鎖済みと確定できる場合は false
     private func checkWindowAliveInBackground(
@@ -2389,12 +2483,13 @@ public final class WindowService: WindowServicing {
         pid: Int32,
         cgWindowID: UInt32?,
         bundleIdentifier: String?,
+        isElectronApp: Bool = false,
         precomputedAXAlive: Bool? = nil
     ) async -> Bool {
         let wrapped = SendableAXElement(value: axElement)
         let queue = axWorkerQueue
         let requiresLiveVerificationWhenOffscreen = AppWindowProfileRegistry
-            .profile(for: bundleIdentifier)
+            .profile(for: bundleIdentifier, isElectronApp: isElectronApp)
             .requiresLiveVerificationWhenOffscreen
 
         return await withCheckedContinuation { continuation in

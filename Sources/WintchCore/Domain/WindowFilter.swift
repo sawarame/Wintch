@@ -129,7 +129,10 @@ public enum WindowFilter {
             }
 
             // アプリ別プロファイルに基づき、画面外・AX 未捕捉 CGWindow 補完の採用ポリシーを統一適用する
-            let profile = AppWindowProfileRegistry.profile(for: candidate.bundleIdentifier)
+            let profile = AppWindowProfileRegistry.profile(
+                for: candidate.bundleIdentifier,
+                isElectronApp: candidate.isElectronApp
+            )
             switch profile.offscreenCGPolicy {
             case .allow:
                 break
@@ -160,7 +163,10 @@ public enum WindowFilter {
         for (index, candidate) in prefiltered.enumerated() {
             // 単一ウィンドウ構成アプリの !hasAXInfo 候補は代表 1 件のみ許可する
             if !candidate.hasAXInfo,
-               AppWindowProfileRegistry.profile(for: candidate.bundleIdentifier).offscreenCGPolicy == .singleRepresentativeOnly,
+               AppWindowProfileRegistry.profile(
+                   for: candidate.bundleIdentifier,
+                   isElectronApp: candidate.isElectronApp
+               ).offscreenCGPolicy == .singleRepresentativeOnly,
                singleWindowBestCGIndexByPID[candidate.pid] != index {
                 continue
             }
@@ -264,7 +270,10 @@ public enum WindowFilter {
         var bestByPID: [Int32: Int] = [:]
         for (index, candidate) in candidates.enumerated() {
             guard !candidate.hasAXInfo,
-                  AppWindowProfileRegistry.profile(for: candidate.bundleIdentifier).offscreenCGPolicy == .singleRepresentativeOnly else {
+                  AppWindowProfileRegistry.profile(
+                      for: candidate.bundleIdentifier,
+                      isElectronApp: candidate.isElectronApp
+                  ).offscreenCGPolicy == .singleRepresentativeOnly else {
                 continue
             }
             guard let currentBestIdx = bestByPID[candidate.pid] else {

@@ -1442,4 +1442,112 @@ struct WindowCaptureAndMatchingTests {
         )
         #expect(onlyTransparent == nil)
     }
+
+    /// isElectronApplicationBundle がバンドル内の Electron Framework 存在有無から
+    /// Electron 製アプリケーションを安全に判定し、bundleURL 未取得時は false を返すことを検証する
+    @Test("WindowService.isElectronApplicationBundle は Electron Framework の存在で Electron アプリを判定する")
+    func isElectronApplicationBundleDetectsElectronFrameworkSafely() {
+        // 1. bundleURL が nil の場合は安全に false
+        #expect(WindowService.isElectronApplicationBundle(at: nil, fileExists: { _ in true }) == false)
+
+        // 2. Contents/Frameworks/Electron Framework.framework が存在するバンドルは true
+        let notionURL = URL(fileURLWithPath: "/Applications/Notion.app")
+        var checkedPaths: [String] = []
+        let isNotionElectron = WindowService.isElectronApplicationBundle(at: notionURL) { path in
+            checkedPaths.append(path)
+            return path == "/Applications/Notion.app/Contents/Frameworks/Electron Framework.framework"
+        }
+        #expect(isNotionElectron == true)
+        #expect(checkedPaths == ["/Applications/Notion.app/Contents/Frameworks/Electron Framework.framework"])
+
+        // 3. Electron Framework を持たないネイティブアプリは false
+        let safariURL = URL(fileURLWithPath: "/System/Applications/Safari.app")
+        let isSafariElectron = WindowService.isElectronApplicationBundle(at: safariURL) { _ in false }
+        #expect(isSafariElectron == false)
+    }
+
+    /// shouldUseCachedWindowMenuForOffscreenVerification が、画面外化した AX キャッシュの同期再検証直後は
+    /// TTL 内の古いメニューキャッシュを再利用せず最新メニューを強制取得し、定常時は新鮮なキャッシュを利用することを検証する
+    @Test("shouldUseCachedWindowMenuForOffscreenVerification は同期AX再検証直後の古いメニューキャッシュ再利用を抑止する")
+    func shouldUseCachedWindowMenuForOffscreenVerificationBypassesCacheAfterLiveRefresh() {
+        // 同期 AX 再検証直後は、TTL 内キャッシュであっても閉鎖直後の残留を防ぐため再利用しない
+        #expect(
+            WindowService.shouldUseCachedWindowMenuForOffscreenVerification(
+                didPerformLiveOffscreenRefresh: true,
+                isMenuCacheFresh: true
+            ) == false
+        )
+        #expect(
+            WindowService.shouldUseCachedWindowMenuForOffscreenVerification(
+                didPerformLiveOffscreenRefresh: true,
+                isMenuCacheFresh: false
+            ) == false
+        )
+
+        // 定常時（別スペース滞在中など）は新鮮なキャッシュのみ再利用する
+        #expect(
+            WindowService.shouldUseCachedWindowMenuForOffscreenVerification(
+                didPerformLiveOffscreenRefresh: false,
+                isMenuCacheFresh: true
+            ) == true
+        )
+        #expect(
+            WindowService.shouldUseCachedWindowMenuForOffscreenVerification(
+                didPerformLiveOffscreenRefresh: false,
+                isMenuCacheFresh: false
+            ) == false
+        )
+    }
+
+    /// Electron アプリの別スペースウィンドウでタイトル補完後も isElectronApp 属性が保持され、
+    /// メニュー項目が空になった閉鎖時は WindowFilter で確実に除外されることを検証する
+    @Test("Electronアプリのウィンドウメニュー補完時にisElectronApp属性を保持しタイトル変更追従と閉鎖除外を両立する")
+    func electronAppMenuEnrichmentPreservesFlagAcrossTitleUpdateAndClose() {
+        let offscreenElectronCG = RawWindowCandidate(
+            id: "cg-500",
+            cgWindowID: 500,
+            pid: 4200,
+            bundleIdentifier: "com.tinyspeck.slackmacgap",
+            applicationName: "Slack",
+            title: nil,
+            cgWindowName: "(1) Slack | general",
+            layer: 0,
+            bounds: WindowBounds(x: 120, y: 80, width: 1280, height: 820),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 3,
+            isElectronApp: true
+        )
+
+        // 1. 別スペースでタイトルが動的変化した実ウィンドウは最新メニューで補完され、isElectronApp も維持して表示される
+        let updatedMenu = [
+            WindowMenuItemSnapshot(
+                title: "(1) Slack | general",
+                identifier: "makeKeyAndOrderFront:",
+                mark: nil,
+                index: 15
+            )
+        ]
+        let enrichedOpen = WindowMenuCandidatePairing.applyMenuTitles(
+            to: [offscreenElectronCG],
+            menuItems: updatedMenu
+        )
+        #expect(enrichedOpen.count == 1)
+        #expect(enrichedOpen[0].isElectronApp == true)
+        #expect(enrichedOpen[0].title == "(1) Slack | general")
+        #expect(WindowFilter.filterAndMap(enrichedOpen).map(\.windowTitle) == ["(1) Slack | general"])
+
+        // 2. 全ウィンドウ閉鎖（メニュー 0 件）時はタイトル未確定のまま isElectronApp が維持され、WindowFilter で除外される
+        let enrichedClosed = WindowMenuCandidatePairing.applyMenuTitles(
+            to: [offscreenElectronCG],
+            menuItems: []
+        )
+        #expect(enrichedClosed.count == 1)
+        #expect(enrichedClosed[0].isElectronApp == true)
+        #expect(WindowFilter.filterAndMap(enrichedClosed).isEmpty)
+    }
 }
