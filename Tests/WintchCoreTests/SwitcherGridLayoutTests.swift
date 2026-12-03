@@ -334,4 +334,134 @@ struct SwitcherGridLayoutTests {
             }
         }
     }
+
+    /// 複数ウィンドウグループの行内セグメントから各行の上部アプリ見出しスパンおよび配置矩形が正しく算出されることを検証する
+    @Test("行内グループセグメントごとに上部アプリ見出しが1つに集約され、単体・グルーピングOFF時は各列ごとに生成される")
+    func headerSpansConsolidatePerRowSegmentAndComputeExactFrames() {
+        /// テスト用のダミーアプリグループを生成するローカルヘルパー
+        func makeGroup(id: String, count: Int, startIndex: Int) -> WindowAppGroup {
+            let results = (0..<count).map { offset in
+                WindowSearchResult(
+                    entry: WindowEntry(
+                        id: "\(id)-\(offset)",
+                        pid: Int32(startIndex + 10),
+                        bundleIdentifier: id,
+                        applicationName: id,
+                        windowTitle: "Window \(offset)"
+                    )
+                )
+            }
+            return WindowAppGroup(
+                id: "bundle:\(id)",
+                applicationName: id,
+                representativePID: Int32(startIndex + 10),
+                results: results,
+                startIndex: startIndex
+            )
+        }
+
+        // 5 列グリッド配置:
+        // Row 0: [SoloA(0)] [AppB(1)] [AppB(2)] [AppB(3)] [SplitC(4)]
+        // Row 1: [SplitC(5)] [SoloD(6)] [GiantE(7)] [GiantE(8)] [GiantE(9)]
+        // Row 2: [GiantE(10)] [GiantE(11)] [GiantE(12)] [GiantE(13)] [GiantE(14)]
+        // Row 3: [GiantE(15)] [GiantE(16)]
+        let groups: [WindowAppGroup] = [
+            makeGroup(id: "SoloA", count: 1, startIndex: 0),
+            makeGroup(id: "AppB", count: 3, startIndex: 1),
+            makeGroup(id: "SplitC", count: 2, startIndex: 4),
+            makeGroup(id: "SoloD", count: 1, startIndex: 6),
+            makeGroup(id: "GiantE", count: 10, startIndex: 7)
+        ]
+        let flatResults = WindowAppGrouping.flatten(groups)
+        let segmentsByRow = SwitcherGridLayout.groupSegmentsByRow(for: groups, columns: 5)
+
+        // 1. グルーピング OFF（空セグメント）時は全カードそれぞれに 1 列幅の単体見出しスパンが生成されること
+        let ungroupedRows = SwitcherGridRowModel.buildRows(
+            from: flatResults,
+            columns: 5,
+            segmentsByRow: [:]
+        )
+        #expect(ungroupedRows[0].headers.count == 5)
+        #expect(ungroupedRows.flatMap(\.headers).allSatisfy { !$0.span.isGrouped && $0.span.columnSpan == 1 })
+        #expect(
+            SwitcherGridLayout.headerSpans(forRow: 0, rowItemCount: 0, rowStartIndex: 0, rowSegments: []).isEmpty
+        )
+
+        // 2. グルーピング ON 時は各単体カードが 1 列幅、複数ウィンドウグループが行セグメントごとに 1 スパンへ集約されること
+        let groupedRows = SwitcherGridRowModel.buildRows(
+            from: flatResults,
+            columns: 5,
+            segmentsByRow: segmentsByRow
+        )
+        #expect(groupedRows.count == 4)
+
+        // Row 0: SoloA(0..0, false), AppB(1..3, true), SplitC(4..4, true)
+        #expect(
+            groupedRows[0].headers.map(\.span) == [
+                SwitcherGridHeaderSpan(rowIndex: 0, startColumn: 0, endColumn: 0, firstItemIndex: 0, isGrouped: false),
+                SwitcherGridHeaderSpan(rowIndex: 0, startColumn: 1, endColumn: 3, firstItemIndex: 1, isGrouped: true),
+                SwitcherGridHeaderSpan(rowIndex: 0, startColumn: 4, endColumn: 4, firstItemIndex: 4, isGrouped: true)
+            ]
+        )
+        #expect(groupedRows[0].headers.map(\.representativeEntry.applicationName) == ["SoloA", "AppB", "SplitC"])
+
+        // Row 1: SplitC(0..0, true), SoloD(1..1, false), GiantE(2..4, true)
+        #expect(
+            groupedRows[1].headers.map(\.span) == [
+                SwitcherGridHeaderSpan(rowIndex: 1, startColumn: 0, endColumn: 0, firstItemIndex: 5, isGrouped: true),
+                SwitcherGridHeaderSpan(rowIndex: 1, startColumn: 1, endColumn: 1, firstItemIndex: 6, isGrouped: false),
+                SwitcherGridHeaderSpan(rowIndex: 1, startColumn: 2, endColumn: 4, firstItemIndex: 7, isGrouped: true)
+            ]
+        )
+        // Row 2: GiantE(0..4, true) が 5 列全幅の 1 スパンに集約
+        #expect(
+            groupedRows[2].headers.map(\.span) == [
+                SwitcherGridHeaderSpan(rowIndex: 2, startColumn: 0, endColumn: 4, firstItemIndex: 10, isGrouped: true)
+            ]
+        )
+        // Row 3: GiantE(0..1, true) が 2 列幅の 1 スパンに集約
+        #expect(
+            groupedRows[3].headers.map(\.span) == [
+                SwitcherGridHeaderSpan(rowIndex: 3, startColumn: 0, endColumn: 1, firstItemIndex: 15, isGrouped: true)
+            ]
+        )
+
+        // 3. headerFrameInRow が 1 列単体および 3 列グループスパンの座標・幅を正確に算出すること
+        let soloHeaderRect = SwitcherGridLayout.headerFrameInRow(
+            for: groupedRows[0].headers[0].span,
+            itemWidth: SwitcherGridLayout.cardWidth,
+            headerHeight: 20,
+            topOffset: 1
+        )
+        #expect(soloHeaderRect == CGRect(x: 0, y: 1, width: 216, height: 20))
+
+        let appBHeaderRect = SwitcherGridLayout.headerFrameInRow(
+            for: groupedRows[0].headers[1].span,
+            itemWidth: SwitcherGridLayout.cardWidth,
+            headerHeight: 20,
+            topOffset: 1
+        )
+        let expectedAppBMinX = SwitcherGridLayout.cardWidth + SwitcherGridLayout.cardSpacing
+        let expectedAppBWidth = SwitcherGridLayout.cardWidth * 3 + SwitcherGridLayout.cardSpacing * 2
+        #expect(appBHeaderRect == CGRect(x: expectedAppBMinX, y: 1, width: expectedAppBWidth, height: 20))
+
+        // 4. グループ先頭ウィンドウ（AppB-0）を削除した場合、繰り上がった AppB-1 が新しい代表項目となり、
+        //    同一行へ繰り上がった SplitC（2 枚）が 1 スパンへ統合されること
+        let afterRemovingAppBHead = flatResults.filter { $0.id != "AppB-0" }
+        let updatedGroups = WindowAppGrouping.group(afterRemovingAppBHead)
+        let updatedSegmentsByRow = SwitcherGridLayout.groupSegmentsByRow(for: updatedGroups, columns: 5)
+        let updatedRows = SwitcherGridRowModel.buildRows(
+            from: WindowAppGrouping.flatten(updatedGroups),
+            columns: 5,
+            segmentsByRow: updatedSegmentsByRow
+        )
+        #expect(updatedRows[0].headers.map(\.representativeEntry.id) == ["SoloA-0", "AppB-1", "SplitC-0"])
+        #expect(
+            updatedRows[0].headers.map(\.span) == [
+                SwitcherGridHeaderSpan(rowIndex: 0, startColumn: 0, endColumn: 0, firstItemIndex: 0, isGrouped: false),
+                SwitcherGridHeaderSpan(rowIndex: 0, startColumn: 1, endColumn: 2, firstItemIndex: 1, isGrouped: true),
+                SwitcherGridHeaderSpan(rowIndex: 0, startColumn: 3, endColumn: 4, firstItemIndex: 3, isGrouped: true)
+            ]
+        )
+    }
 }

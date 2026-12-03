@@ -11,6 +11,18 @@ public struct SwitcherCaptureGridView: View {
     /// 権限未許可バナー表示時の最小パネル幅
     public static let minWidthWithBanner: CGFloat = 360
 
+    /// 行上端から上部アプリ見出しまでの垂直オフセット（背面枠上辺との視覚的バランス確保用）
+    internal static let headerTopOffset: CGFloat = 1
+
+    /// 各カード／グループ上部に配置するアプリ見出し（小型アイコン＋アプリ名）の固定高さ
+    internal static let headerHeight: CGFloat = 20
+
+    /// 上部アプリ見出しと選択カード本体の間の垂直間隔
+    internal static let headerToCardSpacing: CGFloat = 3
+
+    /// 行上端から選択カード本体上端までのオフセット（`1 + 20 + 3 = 24pt`）
+    internal static let cardTopOffset: CGFloat = headerTopOffset + headerHeight + headerToCardSpacing
+
     /// 画面収録権限が未許可のときに表示する案内メッセージ（互換用：日本語既定）
     public static var permissionBannerMessage: String {
         AppStrings.japanese.screenRecordingDeniedBanner
@@ -68,7 +80,7 @@ public struct SwitcherCaptureGridView: View {
     }
 
     /// 現在の表示結果・列数・グルーピング状態から構築した安全な行スナップショット配列
-    private var gridRows: [SwitcherGridRowModel] {
+    internal var gridRows: [SwitcherGridRowModel] {
         let segmentsByRow: [Int: [SwitcherGridGroupSegment]]
         if viewModel.isGroupingActiveForCurrentMode {
             segmentsByRow = SwitcherGridLayout.groupSegmentsByRow(
@@ -176,7 +188,7 @@ public struct SwitcherCaptureGridView: View {
         }
     }
 
-    /// グリッドの 1 行分（複数ウィンドウのグループ背面枠＋前面カード列）を構築する
+    /// グリッドの 1 行分（複数ウィンドウのグループ背面枠＋上部アプリ見出し列＋前面カード列）を構築する
     /// - Parameters:
     ///   - row: 描画対象の行スナップショットモデル
     ///   - highlightedGroupID: 現在選択中のカードが属する複数ウィンドウグループ ID（該当なし時は nil）
@@ -200,6 +212,22 @@ public struct SwitcherCaptureGridView: View {
                 .offset(x: frame.minX, y: frame.minY)
             }
 
+            ForEach(row.headers) { header in
+                let frame = SwitcherGridLayout.headerFrameInRow(
+                    for: header.span,
+                    itemWidth: SwitcherGridLayout.cardWidth,
+                    headerHeight: Self.headerHeight,
+                    topOffset: Self.headerTopOffset
+                )
+                SwitcherCaptureAppHeaderView(
+                    entry: header.representativeEntry,
+                    icon: viewModel.icon(for: header.representativeEntry.pid),
+                    language: viewModel.resolvedLanguage
+                )
+                .frame(width: frame.width, height: frame.height, alignment: .leading)
+                .offset(x: frame.minX, y: frame.minY)
+            }
+
             HStack(spacing: SwitcherGridLayout.cardSpacing) {
                 ForEach(row.items) { item in
                     SwitcherCaptureCardView(
@@ -218,6 +246,7 @@ public struct SwitcherCaptureGridView: View {
                     }
                 }
             }
+            .offset(y: Self.cardTopOffset)
         }
         .frame(width: cardsWidth, height: SwitcherGridLayout.cardHeight, alignment: .topLeading)
     }
@@ -256,13 +285,64 @@ public struct SwitcherCaptureGridView: View {
     }
 }
 
-/// グリッド内の 1 ウィンドウ分カード（サムネイル/プレースホルダー・アプリアイコン・アプリ名・タイトル）を表すビュー
-private struct SwitcherCaptureCardView: View {
+/// キャプチャグリッドの各単体カード／複数ウィンドウグループの上部に配置するアプリ見出し（小型アプリアイコン＋アプリ名）
+internal struct SwitcherCaptureAppHeaderView: View {
+    /// 見出し表示に使用する代表ウィンドウ項目
+    let entry: WindowEntry
+    /// 所有アプリアイコン
+    let icon: NSImage?
+    /// 補助表示テキストに使用する解決済み言語
+    let language: ResolvedAppLanguage
+
+    /// アプリ見出しビューの本体構築
+    var body: some View {
+        HStack(spacing: 5) {
+            smallAppIcon
+
+            Text(entry.displayApplicationName(in: language))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+        .allowsHitTesting(false)
+    }
+
+    /// 見出し左端に表示する小型アプリアイコン
+    @ViewBuilder
+    private var smallAppIcon: some View {
+        if let icon {
+            Image(nsImage: icon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 16, height: 16)
+        } else {
+            Image(systemName: "macwindow")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 14, height: 14)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// グリッド内の 1 ウィンドウ分カード本体（サムネイル/プレースホルダー＋ウィンドウタイトル 1 行）を表すビュー
+internal struct SwitcherCaptureCardView: View {
+    /// 選択カード本体の固定高さ（行高さ 164pt - 上部見出し領域・間隔 24pt = 140pt）
+    static let cardBodyHeight: CGFloat = SwitcherGridLayout.cardHeight - SwitcherCaptureGridView.cardTopOffset
+    /// カード内プレビュー領域の固定高さ（ポイント）
+    static let previewHeight: CGFloat = 108
+    /// カード下部ウィンドウタイトル行の固定高さ（本体 140pt - 上下余白 12pt - プレビュー 108pt - 間隔 5pt = 15pt）
+    static let titleHeight: CGFloat = 15
+
     /// 表示対象のウィンドウ項目
     let entry: WindowEntry
     /// メモリ上のキャプチャサムネイル（未取得・取得不能時は nil）
     let thumbnail: NSImage?
-    /// 所有アプリアイコン
+    /// 所有アプリアイコン（未取得時のプレビュー中央プレースホルダーに使用）
     let icon: NSImage?
     /// 現在選択状態として強調表示するか
     let isSelected: Bool
@@ -275,9 +355,9 @@ private struct SwitcherCaptureCardView: View {
 
     /// カードビューの本体構築
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 5) {
             previewArea
-                .frame(height: 112)
+                .frame(height: Self.previewHeight)
                 .frame(maxWidth: .infinity)
                 .background(Color.black.opacity(0.16))
                 .overlay {
@@ -297,28 +377,11 @@ private struct SwitcherCaptureCardView: View {
                         .strokeBorder(.white.opacity(0.12), lineWidth: 1)
                 }
 
-            HStack(spacing: 6) {
-                smallAppIcon
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.displayApplicationName(in: language))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(isSelected ? .white : .primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Text(entry.displayTitle(in: language))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(isSelected ? .white.opacity(0.88) : .secondary)
-                        .lineLimit(1)
-                        .truncationMode(titleTruncationMode)
-                }
-
-                Spacer(minLength: 0)
-            }
+            cardTitleArea
         }
-        .padding(8)
-        .frame(width: SwitcherGridLayout.cardWidth, height: SwitcherGridLayout.cardHeight)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(width: SwitcherGridLayout.cardWidth, height: Self.cardBodyHeight, alignment: .top)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isSelected ? Color.accentColor.opacity(0.90) : Color.primary.opacity(0.06))
@@ -331,9 +394,19 @@ private struct SwitcherCaptureCardView: View {
         }
     }
 
+    /// カード下部のウィンドウタイトル行（アイコン・アプリ名は上部見出しへ分離し、全幅 1 行で表示する）
+    internal var cardTitleArea: some View {
+        Text(entry.displayTitle(in: language))
+            .font(.system(size: 11, weight: isSelected ? .medium : .regular))
+            .foregroundStyle(isSelected ? .white : .primary)
+            .lineLimit(1)
+            .truncationMode(titleTruncationMode)
+            .frame(maxWidth: .infinity, minHeight: Self.titleHeight, maxHeight: Self.titleHeight, alignment: .leading)
+    }
+
     /// サムネイル画像またはアプリアイコンプレースホルダーを表示するプレビュー領域
     @ViewBuilder
-    private var previewArea: some View {
+    internal var previewArea: some View {
         if let thumbnail {
             Image(nsImage: thumbnail)
                 .resizable()
@@ -362,23 +435,6 @@ private struct SwitcherCaptureCardView: View {
                     .frame(width: 34, height: 34)
                     .foregroundStyle(.secondary)
             }
-        }
-    }
-
-    /// カード下部の小型アプリアイコン
-    @ViewBuilder
-    private var smallAppIcon: some View {
-        if let icon {
-            Image(nsImage: icon)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 18, height: 18)
-        } else {
-            Image(systemName: "macwindow")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 16, height: 16)
-                .foregroundStyle(.secondary)
         }
     }
 }

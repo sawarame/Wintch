@@ -14,7 +14,21 @@ internal struct SwitcherGridRowItem: Identifiable {
     }
 }
 
-/// 固定グリッドの 1 行分のスナップショットモデル（行内アイテム列＋複数ウィンドウグループ背面枠セグメント）
+/// キャプチャ表示型グリッドの 1 行上部に配置するアプリ見出しスナップショットモデル（単体カードまたは複数ウィンドウグループ単位）
+internal struct SwitcherGridRowHeader: Identifiable {
+    /// 見出しの列範囲とグループ所属状態を表すスパン情報
+    let span: SwitcherGridHeaderSpan
+
+    /// アプリアイコンおよびアプリ名の表示に使用する代表ウィンドウ項目
+    let representativeEntry: WindowEntry
+
+    /// 見出しの一意識別子
+    var id: String {
+        span.id
+    }
+}
+
+/// 固定グリッドの 1 行分のスナップショットモデル（行内アイテム列＋複数ウィンドウグループ背面枠セグメント＋上部アプリ見出し列）
 internal struct SwitcherGridRowModel: Identifiable {
     /// 行インデックス（0 始まり）
     let rowIndex: Int
@@ -24,6 +38,9 @@ internal struct SwitcherGridRowModel: Identifiable {
 
     /// この行に描画する複数ウィンドウグループの背面枠セグメント一覧
     let segments: [SwitcherGridGroupSegment]
+
+    /// この行の上部に配置するアプリ見出し一覧（単体カードは 1 列幅、複数ウィンドウグループはセグメント全幅で 1 つに集約）
+    let headers: [SwitcherGridRowHeader]
 
     /// 行の一意識別子
     var id: Int {
@@ -50,14 +67,30 @@ internal struct SwitcherGridRowModel: Identifiable {
         for rowIndex in 0..<totalRows {
             let startIndex = rowIndex * safeColumns
             let endIndex = min(startIndex + safeColumns, results.count)
+            let rowItemCount = endIndex - startIndex
+            let rowSegments = segmentsByRow[rowIndex] ?? []
             let items = (startIndex..<endIndex).map { index in
                 SwitcherGridRowItem(index: index, result: results[index])
+            }
+            let headerSpans = SwitcherGridLayout.headerSpans(
+                forRow: rowIndex,
+                rowItemCount: rowItemCount,
+                rowStartIndex: startIndex,
+                rowSegments: rowSegments
+            )
+            let headers = headerSpans.compactMap { span -> SwitcherGridRowHeader? in
+                guard results.indices.contains(span.firstItemIndex) else { return nil }
+                return SwitcherGridRowHeader(
+                    span: span,
+                    representativeEntry: results[span.firstItemIndex].entry
+                )
             }
             rows.append(
                 SwitcherGridRowModel(
                     rowIndex: rowIndex,
                     items: items,
-                    segments: segmentsByRow[rowIndex] ?? []
+                    segments: rowSegments,
+                    headers: headers
                 )
             )
         }
