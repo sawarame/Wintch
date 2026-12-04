@@ -177,9 +177,10 @@ struct SwitcherListRowTests {
         #expect(rows.count == 7)
         #expect(Set(rows.map(\.id)).count == rows.count)
 
-        if case let .appGroupHeader(groupID, appName, _, _, isFirstGroup) = rows[0] {
+        if case let .appGroupHeader(groupID, appName, _, bundleID, _, isFirstGroup) = rows[0] {
             #expect(groupID == "bundle:com.apple.Safari")
             #expect(appName == "Safari")
+            #expect(bundleID == "com.apple.Safari")
             #expect(isFirstGroup == true)
         } else {
             Issue.record("先頭行が appGroupHeader ではありません")
@@ -199,9 +200,10 @@ struct SwitcherListRowTests {
             Issue.record("3 行目が window(1) ではありません")
         }
 
-        if case let .appGroupHeader(groupID, appName, _, _, isFirstGroup) = rows[3] {
+        if case let .appGroupHeader(groupID, appName, _, bundleID, _, isFirstGroup) = rows[3] {
             #expect(groupID == "bundle:com.apple.finder")
             #expect(appName == "Finder")
+            #expect(bundleID == "com.apple.finder")
             #expect(isFirstGroup == false)
         } else {
             Issue.record("4 行目が 2 番目の appGroupHeader ではありません")

@@ -202,7 +202,7 @@ public enum SwitcherPanelLayout {
 
         for row in rows {
             switch row {
-            case let .appGroupHeader(_, _, _, _, isFirstGroup):
+            case let .appGroupHeader(_, _, _, _, _, isFirstGroup):
                 totalHeight += isFirstGroup ? 20 : 28
             case .window:
                 if usesTallWindowRow {

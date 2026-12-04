@@ -267,16 +267,21 @@ public struct SwitcherListView: View {
         // ForEach 要素の id と ScrollViewReader の scrollTo 対象 ID を一致させるため単一モデルで描画する
         ForEach(listRows) { row in
             switch row {
-            case let .appGroupHeader(_, applicationName, representativePID, matchedAppNameRanges, isFirstGroup):
+            case let .appGroupHeader(_, applicationName, representativePID, bundleIdentifier, matchedAppNameRanges, isFirstGroup):
                 appGroupHeaderView(
                     applicationName: applicationName,
                     icon: viewModel.icon(for: representativePID),
+                    badgeLabel: viewModel.badgeLabel(
+                        bundleIdentifier: bundleIdentifier,
+                        applicationName: applicationName
+                    ),
                     matchedRanges: matchedAppNameRanges,
                     isFirstGroup: isFirstGroup
                 )
 
             case let .window(index, result):
                 let isClosing = viewModel.isClosingWindow(id: result.entry.id)
+                let rowBadgeLabel = isGrouped ? nil : viewModel.badgeLabel(for: result.entry)
                 Group {
                     if usesCaptureRowStyle {
                         SwitcherCaptureRowView(
@@ -285,6 +290,7 @@ public struct SwitcherListView: View {
                                 ? viewModel.thumbnail(for: result.entry)
                                 : nil,
                             icon: viewModel.icon(for: result.entry.pid),
+                            badgeLabel: rowBadgeLabel,
                             isSelected: index == viewModel.selectedIndex,
                             isClosing: isClosing,
                             showsAppHeader: !isGrouped,
@@ -295,6 +301,7 @@ public struct SwitcherListView: View {
                         SwitcherRowView(
                             result: result,
                             icon: viewModel.icon(for: result.entry.pid),
+                            badgeLabel: rowBadgeLabel,
                             isSelected: index == viewModel.selectedIndex,
                             isClosing: isClosing,
                             showsAppInfo: !isGrouped,
@@ -318,6 +325,7 @@ public struct SwitcherListView: View {
                 AppLaunchRowView(
                     result: result,
                     icon: viewModel.icon(forAppURL: result.app.bundleURL),
+                    badgeLabel: viewModel.badgeLabel(for: result.app),
                     isSelected: unifiedIndex == viewModel.selectedIndex,
                     launchBadgeTitle: viewModel.strings.launcherLaunchBadge
                 )
@@ -333,11 +341,13 @@ public struct SwitcherListView: View {
     /// - Parameters:
     ///   - applicationName: グループ見出しのアプリケーション名
     ///   - icon: アプリケーションアイコン画像
+    ///   - badgeLabel: 通知バッジ文字列（バッジなし・設定 OFF 時は nil）
     ///   - matchedRanges: 検索一致時のアプリ名ハイライト範囲
     ///   - isFirstGroup: リスト先頭のグループかどうか
     private func appGroupHeaderView(
         applicationName: String,
         icon: NSImage?,
+        badgeLabel: String?,
         matchedRanges: [Range<String.Index>],
         isFirstGroup: Bool
     ) -> some View {
@@ -365,6 +375,10 @@ public struct SwitcherListView: View {
                 )
                 .lineLimit(1)
                 .truncationMode(.tail)
+
+                if let badgeLabel {
+                    NotificationBadgeView(label: badgeLabel, style: .inline)
+                }
 
                 Spacer(minLength: 0)
             }
@@ -527,6 +541,8 @@ private struct SwitcherRowView: View {
     let result: WindowSearchResult
     /// 所有アプリのアイコン画像
     let icon: NSImage?
+    /// 所有アプリの通知バッジ文字列（グルーピング ON 時やバッジなし時は nil）
+    let badgeLabel: String?
     /// 現在選択状態として強調表示するか
     let isSelected: Bool
     /// 現在クローズ／終了処理を実行中かどうか
@@ -555,6 +571,14 @@ private struct SwitcherRowView: View {
                         )
                     )
                     .fixedSize(horizontal: true, vertical: false)
+
+                    if let badgeLabel {
+                        NotificationBadgeView(
+                            label: badgeLabel,
+                            style: .inline,
+                            isOnSelectedBackground: isSelected
+                        )
+                    }
 
                     Text(
                         SwitcherRowStyling.highlightedText(
@@ -603,6 +627,8 @@ private struct SwitcherCaptureRowView: View {
     let thumbnail: NSImage?
     /// 所有アプリのアイコン画像
     let icon: NSImage?
+    /// 所有アプリの通知バッジ文字列（グルーピング ON 時やバッジなし時は nil）
+    let badgeLabel: String?
     /// 現在選択状態として強調表示するか
     let isSelected: Bool
     /// 現在クローズ／終了処理を実行中かどうか
@@ -645,6 +671,14 @@ private struct SwitcherCaptureRowView: View {
                         )
                         .lineLimit(1)
                         .truncationMode(.tail)
+
+                        if let badgeLabel {
+                            NotificationBadgeView(
+                                label: badgeLabel,
+                                style: .inline,
+                                isOnSelectedBackground: isSelected
+                            )
+                        }
                     }
                 }
 
@@ -727,6 +761,8 @@ private struct AppLaunchRowView: View {
     let result: AppSearchResult
     /// アプリケーションアイコン画像
     let icon: NSImage?
+    /// アプリケーションの通知バッジ文字列（Dock バッジなし・設定 OFF 時は nil）
+    let badgeLabel: String?
     /// 現在選択状態として強調表示するか
     let isSelected: Bool
     /// 右端に表示するローカライズ済み「起動」バッジ文言
@@ -761,6 +797,14 @@ private struct AppLaunchRowView: View {
                     )
                     .lineLimit(1)
                     .truncationMode(.tail)
+                }
+
+                if let badgeLabel {
+                    NotificationBadgeView(
+                        label: badgeLabel,
+                        style: .inline,
+                        isOnSelectedBackground: isSelected
+                    )
                 }
             }
 

@@ -138,6 +138,9 @@ public final class SettingsViewModel {
     /// スイッチャー・ランチャー共通のウィンドウタイトル省略位置設定（初期値: .middle）
     public private(set) var windowTitleTruncationMode: WindowTitleTruncationMode
 
+    /// スイッチャー・ランチャー共通の通知バッジ表示設定（初期値: true）
+    public private(set) var isShowNotificationBadgesEnabled: Bool
+
     /// 画面収録権限状態（通常スイッチャーまたは検索ランチャーのいずれかでキャプチャ表示型が選択されている場合のみ確認対象となる）
     public private(set) var screenRecordingStatus: ScreenRecordingPermissionStatus = .denied
 
@@ -160,6 +163,9 @@ public final class SettingsViewModel {
 
     /// ウィンドウタイトルの省略位置設定が変更された際に上位コーディネーターへ通知するコールバック
     public var onWindowTitleTruncationModeChanged: ((WindowTitleTruncationMode) -> Void)?
+
+    /// 通知バッジ表示設定が変更された際に上位コーディネーターへ通知するコールバック
+    public var onShowNotificationBadgesChanged: ((Bool) -> Void)?
 
     /// アプリ表示言語設定が変更された際に上位コーディネーターへ通知するコールバック
     public var onAppLanguageChanged: ((AppLanguage, ResolvedAppLanguage) -> Void)?
@@ -239,6 +245,7 @@ public final class SettingsViewModel {
         self.isDragTabSwitcherEnabled = preferencesStore.loadDragTabSwitcherEnabled()
         self.isLauncherGroupedByApp = preferencesStore.loadGroupLauncherByApp()
         self.windowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
+        self.isShowNotificationBadgesEnabled = preferencesStore.loadShowNotificationBadges()
         self.isLaunchAtLoginEnabled = launchAtLoginService.isEnabled
         self.isAutoCheckForUpdatesEnabled = preferencesStore.loadAutoCheckForUpdates()
         self.permissionStatus = permissionService.currentStatus()
@@ -495,6 +502,15 @@ public final class SettingsViewModel {
         windowTitleTruncationMode = mode
         preferencesStore.saveWindowTitleTruncationMode(mode)
         onWindowTitleTruncationModeChanged?(mode)
+    }
+
+    /// 通知バッジ表示設定を変更して永続化し、上位へ即時通知する
+    /// - Parameter enabled: 通知バッジを表示する場合は true
+    public func updateShowNotificationBadges(_ enabled: Bool) {
+        guard isShowNotificationBadgesEnabled != enabled else { return }
+        isShowNotificationBadgesEnabled = enabled
+        preferencesStore.saveShowNotificationBadges(enabled)
+        onShowNotificationBadgesChanged?(enabled)
     }
 
     /// いずれかのモードでキャプチャ表示型が選択されている場合のみ、OS の画面収録権限許可をリクエストする

@@ -74,6 +74,14 @@ public protocol PreferencesStoring: Sendable {
     /// - Parameter mode: 保存する省略位置設定
     func saveWindowTitleTruncationMode(_ mode: WindowTitleTruncationMode)
 
+    /// 保存されている通知バッジ表示設定を読み込む
+    /// - Returns: 通知バッジを表示する場合は true（未保存時はデフォルト true）
+    func loadShowNotificationBadges() -> Bool
+
+    /// 通知バッジ表示設定を保存する
+    /// - Parameter enabled: 通知バッジを表示する場合は true
+    func saveShowNotificationBadges(_ enabled: Bool)
+
     /// 保存されている起動時のバージョンアップ自動チェック設定を読み込む
     /// - Returns: 自動チェックを有効にする場合は true（未保存時はデフォルト false）
     func loadAutoCheckForUpdates() -> Bool

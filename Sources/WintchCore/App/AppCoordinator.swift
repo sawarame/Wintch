@@ -62,6 +62,11 @@ public final class AppCoordinator {
         settingsViewModel.windowTitleTruncationMode
     }
 
+    /// 現在の通知バッジ表示設定
+    public var isShowNotificationBadgesEnabled: Bool {
+        settingsViewModel.isShowNotificationBadgesEnabled
+    }
+
     /// 現在のアプリ表示言語設定
     public var appLanguage: AppLanguage {
         settingsViewModel.appLanguage
@@ -95,6 +100,8 @@ public final class AppCoordinator {
     private let screenRecordingPermissionService: any ScreenRecordingPermissionServicing
     /// ウィンドウサムネイルキャプチャサービス
     private let windowCaptureService: any WindowCaptureServicing
+    /// アプリ通知バッジ取得サービス
+    private let notificationBadgeProvider: any AppNotificationBadgeProviding
     /// 標準ウィンドウ最前面表示プレゼンター
     private let windowFrontPresenter: any WindowFrontPresenting
     /// アップデート確認・適用サービス
@@ -133,7 +140,8 @@ public final class AppCoordinator {
             screenRecordingPermissionService: screenRecordingPermissionService,
             windowCaptureService: WindowCaptureService(
                 screenRecordingPermissionService: screenRecordingPermissionService
-            )
+            ),
+            notificationBadgeProvider: AppNotificationBadgeService()
         )
     }
 
@@ -148,6 +156,7 @@ public final class AppCoordinator {
     ///   - installedAppService: インストール済みアプリ取得・起動サービス
     ///   - screenRecordingPermissionService: 画面収録権限サービス
     ///   - windowCaptureService: ウィンドウキャプチャサービス
+    ///   - notificationBadgeProvider: アプリ通知バッジ取得サービス
     ///   - windowFrontPresenter: 標準ウィンドウ最前面表示プレゼンター
     ///   - updateService: アップデート確認・適用サービス
     ///   - appIdentity: アプリ識別情報（既定値はメインバンドルから取得）
@@ -163,6 +172,7 @@ public final class AppCoordinator {
         installedAppService: any InstalledAppServicing = InstalledAppService(),
         screenRecordingPermissionService: any ScreenRecordingPermissionServicing = ScreenRecordingPermissionService(),
         windowCaptureService: any WindowCaptureServicing = WindowCaptureService(),
+        notificationBadgeProvider: any AppNotificationBadgeProviding = AppNotificationBadgeService(),
         windowFrontPresenter: any WindowFrontPresenting = WindowFrontPresenter(),
         updateService: any AppUpdateServicing = AppUpdateService(),
         appIdentity: AppIdentity = .current,
@@ -180,6 +190,7 @@ public final class AppCoordinator {
         self.installedAppService = installedAppService
         self.screenRecordingPermissionService = screenRecordingPermissionService
         self.windowCaptureService = windowCaptureService
+        self.notificationBadgeProvider = notificationBadgeProvider
         self.windowFrontPresenter = windowFrontPresenter
         self.updateService = updateService
         self.permissionStatus = permissionService.currentStatus()
@@ -189,6 +200,7 @@ public final class AppCoordinator {
         let initialNormalGrouping = preferencesStore.loadGroupNormalSwitcherByApp()
         let initialLauncherGrouping = preferencesStore.loadGroupLauncherByApp()
         let initialWindowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
+        let initialShowNotificationBadges = preferencesStore.loadShowNotificationBadges()
         let settingsViewModel = SettingsViewModel(
             preferencesStore: preferencesStore,
             hotKeyMonitor: hotKeyMonitor,
@@ -210,11 +222,13 @@ public final class AppCoordinator {
             installedAppService: installedAppService,
             screenRecordingPermissionService: screenRecordingPermissionService,
             windowCaptureService: windowCaptureService,
+            notificationBadgeProvider: notificationBadgeProvider,
             normalDisplayStyle: initialDisplayStyle,
             launcherDisplayStyle: initialLauncherDisplayStyle,
             isNormalSwitcherGroupedByApp: initialNormalGrouping,
             isLauncherGroupedByApp: initialLauncherGrouping,
             windowTitleTruncationMode: initialWindowTitleTruncationMode,
+            isShowNotificationBadgesEnabled: initialShowNotificationBadges,
             resolvedLanguage: initialResolvedLanguage
         )
         self.permissionGuideViewModel = PermissionGuideViewModel(
@@ -246,6 +260,7 @@ public final class AppCoordinator {
         let savedNormalGrouping = preferencesStore.loadGroupNormalSwitcherByApp()
         let savedLauncherGrouping = preferencesStore.loadGroupLauncherByApp()
         let savedWindowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
+        let savedShowNotificationBadges = preferencesStore.loadShowNotificationBadges()
         let savedAppLanguage = preferencesStore.loadAppLanguage()
         hotKeyMonitor.updateShortcut(savedShortcut)
         hotKeyMonitor.updateLauncherShortcut(savedLauncherShortcut)
@@ -255,6 +270,7 @@ public final class AppCoordinator {
         switcherViewModel.updateNormalSwitcherGrouping(savedNormalGrouping)
         switcherViewModel.updateLauncherGrouping(savedLauncherGrouping)
         switcherViewModel.updateWindowTitleTruncationMode(savedWindowTitleTruncationMode)
+        switcherViewModel.updateShowNotificationBadges(savedShowNotificationBadges)
         settingsViewModel.updateAppLanguage(savedAppLanguage)
         applyResolvedLanguage(settingsViewModel.resolvedLanguage)
 
@@ -398,6 +414,12 @@ public final class AppCoordinator {
         settingsViewModel.updateWindowTitleTruncationMode(mode)
     }
 
+    /// 通知バッジ表示設定を更新し、永続化・スイッチャー状態・設定画面を即時同期する
+    /// - Parameter enabled: 通知バッジを表示する場合は true
+    public func updateShowNotificationBadges(_ enabled: Bool) {
+        settingsViewModel.updateShowNotificationBadges(enabled)
+    }
+
     /// 権限状態の変化に応じて監視サービスの起動・停止および誘導画面の表示を切り替える
     /// - Parameter status: 最新の権限状態
     public func updatePermissionState(_ status: AccessibilityPermissionStatus) {
@@ -513,6 +535,10 @@ public final class AppCoordinator {
 
         settingsViewModel.onWindowTitleTruncationModeChanged = { [weak self] newMode in
             self?.switcherViewModel.updateWindowTitleTruncationMode(newMode)
+        }
+
+        settingsViewModel.onShowNotificationBadgesChanged = { [weak self] isEnabled in
+            self?.switcherViewModel.updateShowNotificationBadges(isEnabled)
         }
 
         settingsViewModel.onAppLanguageChanged = { [weak self] _, newResolvedLanguage in

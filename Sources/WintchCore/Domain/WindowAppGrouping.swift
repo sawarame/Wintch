@@ -11,6 +11,9 @@ public struct WindowAppGroup: Identifiable, Equatable, Sendable {
     /// グループ見出しのアイコン取得に使用する代表プロセス ID（先頭ウィンドウの PID）
     public let representativePID: Int32
 
+    /// グループ所属アプリケーションのバンドル識別子（取得可能な場合）
+    public let bundleIdentifier: String?
+
     /// 検索時にグループ見出しのアプリ名へ適用する一致文字ハイライト範囲
     public let matchedAppNameRanges: [Range<String.Index>]
 
@@ -25,6 +28,7 @@ public struct WindowAppGroup: Identifiable, Equatable, Sendable {
     ///   - id: グループ識別子
     ///   - applicationName: 表示するアプリケーション名
     ///   - representativePID: 代表プロセス ID
+    ///   - bundleIdentifier: 所有アプリケーションのバンドル識別子（省略時は nil）
     ///   - matchedAppNameRanges: 見出しアプリ名に対するハイライト範囲配列
     ///   - results: グループに属するウィンドウ検索結果一覧
     ///   - startIndex: 全体配列上の開始インデックス
@@ -32,6 +36,7 @@ public struct WindowAppGroup: Identifiable, Equatable, Sendable {
         id: String,
         applicationName: String,
         representativePID: Int32,
+        bundleIdentifier: String? = nil,
         matchedAppNameRanges: [Range<String.Index>] = [],
         results: [WindowSearchResult],
         startIndex: Int
@@ -39,6 +44,7 @@ public struct WindowAppGroup: Identifiable, Equatable, Sendable {
         self.id = id
         self.applicationName = applicationName
         self.representativePID = representativePID
+        self.bundleIdentifier = bundleIdentifier
         self.matchedAppNameRanges = matchedAppNameRanges
         self.results = results
         self.startIndex = startIndex
@@ -90,11 +96,15 @@ public enum WindowAppGrouping {
                 for: headerAppName,
                 from: items
             )
+            let bundleID = items.compactMap(\.entry.bundleIdentifier).first {
+                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
             groups.append(
                 WindowAppGroup(
                     id: key,
                     applicationName: headerAppName,
                     representativePID: first.entry.pid,
+                    bundleIdentifier: bundleID,
                     matchedAppNameRanges: mergedRanges,
                     results: items,
                     startIndex: currentStartIndex
