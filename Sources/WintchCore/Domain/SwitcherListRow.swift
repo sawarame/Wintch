@@ -8,6 +8,7 @@ public enum SwitcherListRow: Identifiable, Equatable, Sendable {
         groupID: String,
         applicationName: String,
         representativePID: Int32,
+        bundleIdentifier: String?,
         matchedAppNameRanges: [Range<String.Index>],
         isFirstGroup: Bool
     )
@@ -24,7 +25,7 @@ public enum SwitcherListRow: Identifiable, Equatable, Sendable {
     /// `ForEach` および `ScrollViewReader` で共通利用する一意識別子
     public var id: String {
         switch self {
-        case let .appGroupHeader(groupID, _, _, _, _):
+        case let .appGroupHeader(groupID, _, _, _, _, _):
             return Self.appGroupHeaderScrollID(for: groupID)
         case let .window(_, result):
             return Self.windowScrollID(for: result.id)
@@ -83,6 +84,7 @@ public enum SwitcherListRow: Identifiable, Equatable, Sendable {
                         groupID: group.id,
                         applicationName: group.applicationName,
                         representativePID: group.representativePID,
+                        bundleIdentifier: group.bundleIdentifier,
                         matchedAppNameRanges: group.matchedAppNameRanges,
                         isFirstGroup: groupIndex == 0
                     )

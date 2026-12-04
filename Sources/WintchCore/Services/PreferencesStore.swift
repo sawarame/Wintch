@@ -29,6 +29,9 @@ public final class PreferencesStore: PreferencesStoring {
     /// ウィンドウタイトルの省略位置設定の永続化に使用する UserDefaults キー
     private static let windowTitleTruncationModeKey = "dev.wintch.windowTitleTruncationMode"
 
+    /// 通知バッジ表示設定の永続化に使用する UserDefaults キー
+    private static let showNotificationBadgesKey = "dev.wintch.showNotificationBadges"
+
     /// 起動時のバージョンアップ自動チェック設定の永続化に使用する UserDefaults キー
     private static let autoCheckForUpdatesKey = "dev.wintch.autoCheckForUpdates"
 
@@ -193,6 +196,23 @@ public final class PreferencesStore: PreferencesStoring {
     /// - Parameter mode: 保存する省略位置設定
     public func saveWindowTitleTruncationMode(_ mode: WindowTitleTruncationMode) {
         resolveDefaults().set(mode.rawValue, forKey: Self.windowTitleTruncationModeKey)
+    }
+
+    /// 保存されている通知バッジ表示設定を読み込む
+    /// - Returns: 通知バッジを表示する場合は true（キー未保存時はデフォルトの true）
+    public func loadShowNotificationBadges() -> Bool {
+        let defaults = resolveDefaults()
+        // UserDefaults.bool(forKey:) は未保存時に false を返すため、キー存在確認でデフォルト true を保証する
+        guard defaults.object(forKey: Self.showNotificationBadgesKey) != nil else {
+            return true
+        }
+        return defaults.bool(forKey: Self.showNotificationBadgesKey)
+    }
+
+    /// 通知バッジ表示設定を保存する
+    /// - Parameter enabled: 通知バッジを表示する場合は true
+    public func saveShowNotificationBadges(_ enabled: Bool) {
+        resolveDefaults().set(enabled, forKey: Self.showNotificationBadgesKey)
     }
 
     /// 保存されている起動時のバージョンアップ自動チェック設定を読み込む

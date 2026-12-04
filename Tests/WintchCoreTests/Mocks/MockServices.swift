@@ -330,6 +330,8 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     var storedAppLanguage: AppLanguage = .default
     /// メモリ上に保持しているウィンドウタイトル省略位置設定
     var storedWindowTitleTruncationMode: WindowTitleTruncationMode = .default
+    /// メモリ上に保持している通知バッジ表示設定
+    var storedShowNotificationBadges: Bool = true
     /// メモリ上に保持しているバージョンアップ自動チェック設定
     var storedAutoCheckForUpdates: Bool = false
     /// メモリ上に保持しているスキップ対象バージョン
@@ -352,6 +354,8 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     var saveAppLanguageCallCount = 0
     /// saveWindowTitleTruncationMode が呼ばれた回数
     var saveWindowTitleTruncationModeCallCount = 0
+    /// saveShowNotificationBadges が呼ばれた回数
+    var saveShowNotificationBadgesCallCount = 0
     /// saveAutoCheckForUpdates が呼ばれた回数
     var saveAutoCheckForUpdatesCallCount = 0
     /// saveSkippedUpdateVersion が呼ばれた回数
@@ -474,6 +478,19 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
         saveWindowTitleTruncationModeCallCount += 1
     }
 
+    /// メモリ上の通知バッジ表示設定を読み込む
+    /// - Returns: 保持している設定値
+    func loadShowNotificationBadges() -> Bool {
+        storedShowNotificationBadges
+    }
+
+    /// メモリ上の通知バッジ表示設定を保存する
+    /// - Parameter enabled: 保存する設定値
+    func saveShowNotificationBadges(_ enabled: Bool) {
+        storedShowNotificationBadges = enabled
+        saveShowNotificationBadgesCallCount += 1
+    }
+
     /// メモリ上のバージョンアップ自動チェック設定を読み込む
     /// - Returns: 保持している設定値
     func loadAutoCheckForUpdates() -> Bool {
@@ -499,6 +516,26 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
         let trimmed = version?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         storedSkippedUpdateVersion = trimmed.isEmpty ? nil : trimmed
         saveSkippedUpdateVersionCallCount += 1
+    }
+}
+
+/// テスト用のアプリ通知バッジ取得サービスモック
+final class MockAppNotificationBadgeProvider: AppNotificationBadgeProviding, @unchecked Sendable {
+    /// 返却する通知バッジスナップショットスタブ
+    var stubbedSnapshot: AppNotificationBadgeSnapshot = .empty
+    /// fetchBadgeSnapshot のカスタム非同期ハンドラ（設定時は stubbedSnapshot より優先）
+    var fetchHandler: (() async -> AppNotificationBadgeSnapshot)?
+    /// fetchBadgeSnapshot が呼ばれた回数
+    private(set) var fetchCallCount = 0
+
+    /// スタブ設定またはハンドラに従って通知バッジスナップショットを返す
+    /// - Returns: 通知バッジスナップショット
+    func fetchBadgeSnapshot() async -> AppNotificationBadgeSnapshot {
+        fetchCallCount += 1
+        if let fetchHandler {
+            return await fetchHandler()
+        }
+        return stubbedSnapshot
     }
 }
 

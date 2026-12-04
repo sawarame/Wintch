@@ -62,6 +62,12 @@ public final class SwitcherViewModel {
     /// ウィンドウタイトルの省略位置設定（スイッチャー・ランチャー共通）
     public private(set) var windowTitleTruncationMode: WindowTitleTruncationMode
 
+    /// スイッチャー・ランチャー共通の通知バッジ表示設定（初期値: true）
+    public private(set) var isShowNotificationBadgesEnabled: Bool
+
+    /// 現在の表示セッションで Dock から非同期取得された通知バッジスナップショット
+    public private(set) var notificationBadges: AppNotificationBadgeSnapshot = .empty
+
     /// パネル表示に使用する解決済み言語
     public private(set) var resolvedLanguage: ResolvedAppLanguage
 
@@ -234,6 +240,8 @@ public final class SwitcherViewModel {
     private let screenRecordingPermissionService: (any ScreenRecordingPermissionServicing)?
     /// ウィンドウサムネイルキャプチャサービス（キャプチャ表示型選択時のみ使用）
     private let windowCaptureService: (any WindowCaptureServicing)?
+    /// アプリ通知バッジ取得サービス（設定 ON のパネル表示時のみ非同期使用）
+    private let notificationBadgeProvider: (any AppNotificationBadgeProviding)?
     /// サムネイルキャプチャ時の上限ピクセルサイズ
     private static let captureMaxPixelSize = CGSize(width: 432, height: 270)
 
@@ -251,6 +259,10 @@ public final class SwitcherViewModel {
     private var captureRefreshTask: Task<Void, Never>?
     /// パネル由来キャプチャタスクの世代カウンタ（旧タスク完了時の状態上書き防止用）
     private var captureRefreshGeneration: Int = 0
+    /// パネル表示中の通知バッジ非同期取得タスク（パネル閉鎖・再オープン・設定 OFF 時に即キャンセル）
+    private var badgeRefreshTask: Task<Void, Never>?
+    /// 通知バッジ取得タスクの世代カウンタ（旧セッション完了時の状態上書き防止用）
+    private var badgeRefreshGeneration: Int = 0
     /// 現在の表示セッションにおける切り替え元ウィンドウ（画面表示中の最前面ウィンドウ）の CGWindow ID
     private var sourceWindowIDForCurrentSession: UInt32?
     /// 現在の表示セッション中に切り替え元ウィンドウの最新キャプチャ試行が完了したかどうか
@@ -275,11 +287,13 @@ public final class SwitcherViewModel {
     ///   - installedAppService: インストール済みアプリ取得・起動サービス（省略時はアプリ起動候補なし）
     ///   - screenRecordingPermissionService: 画面収録権限サービス（省略時は未設定）
     ///   - windowCaptureService: ウィンドウキャプチャサービス（省略時は未設定）
+    ///   - notificationBadgeProvider: アプリ通知バッジ取得サービス（省略時は未設定）
     ///   - normalDisplayStyle: 通常スイッチャーの初期表示形式
     ///   - launcherDisplayStyle: 検索ランチャーの初期表示形式
     ///   - isNormalSwitcherGroupedByApp: 通常スイッチャーの初期アプリグルーピング設定（既定値は true）
     ///   - isLauncherGroupedByApp: 検索ランチャーの初期アプリグルーピング設定（既定値は true）
     ///   - windowTitleTruncationMode: ウィンドウタイトルの初期省略位置設定（既定値は .middle）
+    ///   - isShowNotificationBadgesEnabled: 通知バッジ表示の初期設定（既定値は true）
     ///   - resolvedLanguage: パネル表示に使用する解決済み言語（既定値は日本語）
     ///   - closeLoadingTimeout: 1 項目あたりのローディングスピナー表示上限時間（既定値は 5 秒）
     ///   - closePollInterval: スピナー表示中のフォールバック生存確認間隔（既定値は 80ms）
@@ -293,11 +307,13 @@ public final class SwitcherViewModel {
         installedAppService: (any InstalledAppServicing)? = nil,
         screenRecordingPermissionService: (any ScreenRecordingPermissionServicing)? = nil,
         windowCaptureService: (any WindowCaptureServicing)? = nil,
+        notificationBadgeProvider: (any AppNotificationBadgeProviding)? = nil,
         normalDisplayStyle: SwitcherDisplayStyle = .default,
         launcherDisplayStyle: LauncherDisplayStyle = .default,
         isNormalSwitcherGroupedByApp: Bool = true,
         isLauncherGroupedByApp: Bool = true,
         windowTitleTruncationMode: WindowTitleTruncationMode = .default,
+        isShowNotificationBadgesEnabled: Bool = true,
         resolvedLanguage: ResolvedAppLanguage = .japanese,
         closeLoadingTimeout: Duration = .seconds(5),
         closePollInterval: Duration = .milliseconds(80),
@@ -311,11 +327,13 @@ public final class SwitcherViewModel {
         self.installedAppService = installedAppService
         self.screenRecordingPermissionService = screenRecordingPermissionService
         self.windowCaptureService = windowCaptureService
+        self.notificationBadgeProvider = notificationBadgeProvider
         self.normalDisplayStyle = normalDisplayStyle
         self.launcherDisplayStyle = launcherDisplayStyle
         self.isNormalSwitcherGroupedByApp = isNormalSwitcherGroupedByApp
         self.isLauncherGroupedByApp = isLauncherGroupedByApp
         self.windowTitleTruncationMode = windowTitleTruncationMode
+        self.isShowNotificationBadgesEnabled = isShowNotificationBadgesEnabled
         self.resolvedLanguage = resolvedLanguage
         self.closeLoadingTimeout = closeLoadingTimeout
         self.closePollInterval = closePollInterval
@@ -343,6 +361,51 @@ public final class SwitcherViewModel {
     public func updateWindowTitleTruncationMode(_ mode: WindowTitleTruncationMode) {
         guard windowTitleTruncationMode != mode else { return }
         windowTitleTruncationMode = mode
+    }
+
+    /// 通知バッジ表示設定を即時更新する（OFF 時は進行中タスクをキャンセルし保持中バッジをクリア、表示中に ON へ戻した場合は再取得を開始する）
+    /// - Parameter enabled: 通知バッジを表示する場合は true
+    public func updateShowNotificationBadges(_ enabled: Bool) {
+        guard isShowNotificationBadgesEnabled != enabled else { return }
+        isShowNotificationBadgesEnabled = enabled
+        if enabled {
+            if mode != .inactive {
+                scheduleNotificationBadgesRefresh()
+            }
+        } else {
+            cancelNotificationBadgesRefreshTask()
+            notificationBadges = .empty
+        }
+    }
+
+    /// 指定ウィンドウに対応するアプリケーションの通知バッジ文字列を返す
+    /// - Parameter entry: 対象のウィンドウ項目
+    /// - Returns: 設定 ON かつ該当バッジが存在する場合はバッジ文字列、それ以外は nil
+    public func badgeLabel(for entry: WindowEntry) -> String? {
+        guard isShowNotificationBadgesEnabled else { return nil }
+        return notificationBadges.badgeLabel(for: entry)
+    }
+
+    /// 指定アプリ起動候補に対応するアプリケーションの通知バッジ文字列を返す
+    /// - Parameter app: 対象の起動可能アプリケーション
+    /// - Returns: 設定 ON かつ該当バッジが存在する場合はバッジ文字列、それ以外は nil
+    public func badgeLabel(for app: LaunchableApp) -> String? {
+        guard isShowNotificationBadgesEnabled else { return nil }
+        return notificationBadges.badgeLabel(for: app)
+    }
+
+    /// アプリグループ見出しに対応するアプリケーションの通知バッジ文字列を返す
+    /// - Parameters:
+    ///   - bundleIdentifier: グループ所属アプリのバンドル識別子
+    ///   - applicationName: グループ見出しに表示するアプリケーション名
+    /// - Returns: 設定 ON かつ該当バッジが存在する場合はバッジ文字列、それ以外は nil
+    public func badgeLabel(bundleIdentifier: String?, applicationName: String) -> String? {
+        guard isShowNotificationBadgesEnabled else { return nil }
+        return notificationBadges.badgeLabel(
+            bundleIdentifier: bundleIdentifier,
+            bundleURL: nil,
+            applicationName: applicationName
+        )
     }
 
     /// 指定されたプロセス ID のアプリアイコンを取得する
@@ -1160,8 +1223,17 @@ public final class SwitcherViewModel {
             scheduleInstalledAppsRefresh()
         }
 
+        // 前回セッションの古いバッジが残らないよう初期化してからパネルを即時表示する
+        notificationBadges = .empty
+
         onPresentationChanged?(true)
         onModePresentationChanged?(targetMode, nil)
+
+        if isShowNotificationBadgesEnabled {
+            scheduleNotificationBadgesRefresh()
+        } else {
+            cancelNotificationBadgesRefreshTask()
+        }
 
         if shouldUseCapture && isScreenRecordingGranted {
             let prioritySourceWindowID = Self.sourceWindowIDForCapture(from: sorted)
@@ -1192,6 +1264,8 @@ public final class SwitcherViewModel {
         closeMonitorTasksByWindowID.removeAll()
         installedAppsRefreshTask?.cancel()
         installedAppsRefreshTask = nil
+        cancelNotificationBadgesRefreshTask()
+        notificationBadges = .empty
         // 原則パネル閉鎖時に進行中キャプチャを即座にキャンセルする（別スペース切替直前の元ウィンドウ完了待ち時のみ一時維持）
         if !keepInFlightCaptureForPendingActivation {
             cancelCaptureRefreshTask()
@@ -1210,6 +1284,45 @@ public final class SwitcherViewModel {
         selectedIndex = 0
         onPresentationChanged?(false)
         onModePresentationChanged?(.inactive, reason)
+    }
+
+    /// パネル表示中に Dock からアプリケーション通知バッジを非同期取得し、同一セッションかつ表示中・設定 ON の場合のみ反映する
+    private func scheduleNotificationBadgesRefresh() {
+        cancelNotificationBadgesRefreshTask()
+        guard isShowNotificationBadgesEnabled, let notificationBadgeProvider else {
+            notificationBadges = .empty
+            return
+        }
+
+        let capturedMode = mode
+        let capturedGeneration = presentationGeneration
+        let refreshGeneration = badgeRefreshGeneration
+
+        badgeRefreshTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.badgeRefreshGeneration == refreshGeneration {
+                    self.badgeRefreshTask = nil
+                }
+            }
+
+            let snapshot = await notificationBadgeProvider.fetchBadgeSnapshot()
+            guard let self,
+                  !Task.isCancelled,
+                  self.badgeRefreshGeneration == refreshGeneration,
+                  self.presentationGeneration == capturedGeneration,
+                  self.mode == capturedMode,
+                  self.isShowNotificationBadgesEnabled else {
+                return
+            }
+            self.notificationBadges = snapshot
+        }
+    }
+
+    /// 進行中の通知バッジ非同期取得タスクをキャンセルし、世代を進めて旧結果の上書きを防止する
+    private func cancelNotificationBadgesRefreshTask() {
+        badgeRefreshGeneration += 1
+        badgeRefreshTask?.cancel()
+        badgeRefreshTask = nil
     }
 
     /// パネル表示中にウィンドウの最新サムネイルを非同期取得し、同一セッションかつ表示中項目にのみ順次反映する

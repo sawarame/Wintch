@@ -76,6 +76,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       │   ├── AccessibilityStatus.swift        # アクセシビリティ権限状態
 │       │   ├── AppIdentity.swift                # 配布版(Wintch) / 開発版(Wintch_dev) 識別情報解決
 │       │   ├── AppLanguage.swift                # 対応言語定義（5言語 + system）・システム優先言語解決ロジック
+│       │   ├── AppNotificationBadge.swift       # Dock 通知バッジ正規化・スナップショット・アプリ照合ロジック
 │       │   ├── AppSearchEngine.swift            # アプリ起動候補のファジー検索・スコア順ソート
 │       │   ├── AppSearchResult.swift            # アプリ検索結果・ハイライト範囲モデル
 │       │   ├── AppStrings.swift                 # 型安全な 5 言語 UI ローカライズテーブル
@@ -113,6 +114,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       ├── Services/
 │       │   ├── Protocols/                       # テスト用モック差し替えのためのプロトコル群
 │       │   ├── AccessibilityPermissionService.swift
+│       │   ├── AppNotificationBadgeService.swift # Dock AXUIElement 走査によるアプリ通知バッジ非同期取得サービス
 │       │   ├── AppUpdateService.swift           # GitHub Releases 確認・ZIP ダウンロード・署名検証・安全差し替え再起動
 │       │   ├── HotKeyMonitorService.swift
 │       │   ├── IconProviderService.swift
@@ -131,6 +133,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       └── Views/
 │           ├── LauncherSearchField.swift        # IME 優先 NSTextField ラッパー検索入力欄
 │           ├── MenuBarContentView.swift         # メニューバー常駐メニュー本体（通常スイッチャー／検索ランチャー独立入り口）
+│           ├── NotificationBadgeView.swift      # macOS 標準風の赤い丸／カプセル通知バッジ共通ビュー
 │           ├── PermissionGuideView.swift        # アクセシビリティ権限誘導画面
 │           ├── SettingsView.swift               # 左サイドバー付き設定画面（バージョン情報・手動更新統合）
 │           ├── ShortcutRecorderView.swift       # ショートカットキー入力キャプチャビュー

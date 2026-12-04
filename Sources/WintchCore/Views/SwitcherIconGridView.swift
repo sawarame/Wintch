@@ -181,6 +181,7 @@ public struct SwitcherIconGridView: View {
                     SwitcherIconTileView(
                         entry: item.result.entry,
                         icon: viewModel.icon(for: item.result.entry.pid),
+                        badgeLabel: viewModel.badgeLabel(for: item.result.entry),
                         isSelected: item.index == viewModel.selectedIndex,
                         isClosing: viewModel.isClosingWindow(id: item.result.entry.id),
                         titleTruncationMode: viewModel.windowTitleTruncationMode.swiftUITruncationMode,
@@ -237,6 +238,8 @@ private struct SwitcherIconTileView: View {
     let entry: WindowEntry
     /// 所有アプリアイコン
     let icon: NSImage?
+    /// 所有アプリの通知バッジ文字列（バッジなし・設定 OFF 時は nil）
+    let badgeLabel: String?
     /// 現在選択状態として強調表示するか
     let isSelected: Bool
     /// 現在クローズ／終了処理を実行中かどうか
@@ -250,8 +253,18 @@ private struct SwitcherIconTileView: View {
     var body: some View {
         VStack(spacing: 6) {
             appIconArea
-                .opacity(isClosing ? 0.35 : 1.0)
                 .frame(width: 60, height: 60)
+                .overlay(alignment: .topTrailing) {
+                    if let badgeLabel {
+                        NotificationBadgeView(
+                            label: badgeLabel,
+                            style: .iconOverlay,
+                            isOnSelectedBackground: isSelected
+                        )
+                        .offset(x: 4, y: -2)
+                    }
+                }
+                .opacity(isClosing ? 0.35 : 1.0)
                 .overlay {
                     if isClosing {
                         ZStack {

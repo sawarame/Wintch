@@ -12,6 +12,10 @@ public enum AppStringKey: String, CaseIterable, Equatable, Sendable {
     case windowTitleTruncationMiddle
     /// ウィンドウタイトル省略位置: 末尾を省略
     case windowTitleTruncationTail
+    /// 設定「一般」タブの通知バッジ表示トグル
+    case settingsShowNotificationBadges
+    /// 設定「一般」タブの通知バッジ表示補足キャプション
+    case settingsShowNotificationBadgesCaption
 
     /// メニューバー: アクセシビリティ権限不足案内
     case menuBarAccessibilityRequired
@@ -273,6 +277,22 @@ public struct AppStrings: Equatable, Sendable {
                 zhHans: "省略末尾",
                 zhHant: "省略結尾",
                 ko: "끝부분 생략"
+            )
+        case .settingsShowNotificationBadges:
+            LocalizedEntry(
+                ja: "通知バッジを表示",
+                en: "Show notification badges",
+                zhHans: "显示通知角标",
+                zhHant: "顯示通知標記",
+                ko: "알림 배지 표시"
+            )
+        case .settingsShowNotificationBadgesCaption:
+            LocalizedEntry(
+                ja: "Dock に表示されているアプリ単位の通知バッジをスイッチャーやランチャーに表示します。",
+                en: "Shows app-level notification badges from the Dock in the switcher and launcher.",
+                zhHans: "在切换器和启动器中显示程序坞中应用级别的通知角标。",
+                zhHant: "在切換器與啟動器中顯示 Dock 中應用程式層級的通知標記。",
+                ko: "Dock에 표시된 앱 단위의 알림 배지를 스위처와 런처에 표시합니다."
             )
 
         // MARK: - メニューバー
@@ -1017,6 +1037,10 @@ public struct AppStrings: Equatable, Sendable {
     public var settingsAutoCheckForUpdates: String { text(for: .settingsAutoCheckForUpdates) }
     /// 設定一般: バージョンアップを自動チェック補足
     public var settingsAutoCheckForUpdatesCaption: String { text(for: .settingsAutoCheckForUpdatesCaption) }
+    /// 設定一般: 通知バッジを表示
+    public var settingsShowNotificationBadges: String { text(for: .settingsShowNotificationBadges) }
+    /// 設定一般: 通知バッジを表示補足
+    public var settingsShowNotificationBadgesCaption: String { text(for: .settingsShowNotificationBadgesCaption) }
     /// 設定システム: アップデートを確認ボタン
     public var settingsCheckForUpdatesButton: String { text(for: .settingsCheckForUpdatesButton) }
     /// 設定システム: アップデート確認中

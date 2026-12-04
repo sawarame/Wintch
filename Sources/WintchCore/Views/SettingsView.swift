@@ -116,6 +116,14 @@ public struct SettingsView: View {
         )
     }
 
+    /// 通知バッジ表示設定用の双方向バインディング
+    private var showNotificationBadgesBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.isShowNotificationBadgesEnabled },
+            set: { viewModel.updateShowNotificationBadges($0) }
+        )
+    }
+
     /// 現在の解決済み言語に対応するローカライズ文言テーブル
     private var strings: AppStrings {
         viewModel.strings
@@ -204,6 +212,15 @@ public struct SettingsView: View {
                     Text(mode.displayName(in: viewModel.resolvedLanguage))
                         .tag(mode)
                 }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(strings.settingsShowNotificationBadges, isOn: showNotificationBadgesBinding)
+
+                Text(strings.settingsShowNotificationBadgesCaption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

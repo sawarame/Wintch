@@ -222,6 +222,7 @@ public struct SwitcherCaptureGridView: View {
                 SwitcherCaptureAppHeaderView(
                     entry: header.representativeEntry,
                     icon: viewModel.icon(for: header.representativeEntry.pid),
+                    badgeLabel: viewModel.badgeLabel(for: header.representativeEntry),
                     language: viewModel.resolvedLanguage
                 )
                 .frame(width: frame.width, height: frame.height, alignment: .leading)
@@ -285,14 +286,34 @@ public struct SwitcherCaptureGridView: View {
     }
 }
 
-/// キャプチャグリッドの各単体カード／複数ウィンドウグループの上部に配置するアプリ見出し（小型アプリアイコン＋アプリ名）
+/// キャプチャグリッドの各単体カード／複数ウィンドウグループの上部に配置するアプリ見出し（小型アプリアイコン＋アプリ名＋通知バッジ）
 internal struct SwitcherCaptureAppHeaderView: View {
     /// 見出し表示に使用する代表ウィンドウ項目
     let entry: WindowEntry
     /// 所有アプリアイコン
     let icon: NSImage?
+    /// 所有アプリの通知バッジ文字列（バッジなし・設定 OFF 時は nil）
+    let badgeLabel: String?
     /// 補助表示テキストに使用する解決済み言語
     let language: ResolvedAppLanguage
+
+    /// アプリ見出しビューを初期化する
+    /// - Parameters:
+    ///   - entry: 見出し表示に使用する代表ウィンドウ項目
+    ///   - icon: 所有アプリアイコン
+    ///   - badgeLabel: 所有アプリの通知バッジ文字列（省略時は nil）
+    ///   - language: 補助表示テキストに使用する解決済み言語
+    init(
+        entry: WindowEntry,
+        icon: NSImage?,
+        badgeLabel: String? = nil,
+        language: ResolvedAppLanguage
+    ) {
+        self.entry = entry
+        self.icon = icon
+        self.badgeLabel = badgeLabel
+        self.language = language
+    }
 
     /// アプリ見出しビューの本体構築
     var body: some View {
@@ -304,6 +325,10 @@ internal struct SwitcherCaptureAppHeaderView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+
+            if let badgeLabel {
+                NotificationBadgeView(label: badgeLabel, style: .compactInline)
+            }
 
             Spacer(minLength: 0)
         }
