@@ -442,6 +442,29 @@ struct AppNotificationBadgeTests {
 
     // MARK: - ビュー寸法・ローカライズ
 
+    /// 1 文字の通知バッジが横に引き伸ばされず正円形状を保ち、長文時のみ上限幅へクランプされること
+    @Test("通知バッジは 1 文字で正円形状を保ち、長文時のみ最大幅へクランプされる")
+    @MainActor
+    func notificationBadgeMaintainsCircleForSingleDigitAndClampsLongLabels() {
+        for style in [NotificationBadgeStyle.inline, .compactInline, .iconOverlay] {
+            let singleDigitHost = NSHostingView(
+                rootView: NotificationBadgeView(label: "1", style: style)
+            )
+            singleDigitHost.layoutSubtreeIfNeeded()
+            let singleSize = singleDigitHost.fittingSize
+            #expect(abs(singleSize.height - style.height) <= 0.5)
+            #expect(abs(singleSize.width - style.height) <= 0.5)
+
+            let longLabelHost = NSHostingView(
+                rootView: NotificationBadgeView(label: "999999999", style: style)
+            )
+            longLabelHost.layoutSubtreeIfNeeded()
+            let longSize = longLabelHost.fittingSize
+            #expect(abs(longSize.height - style.height) <= 0.5)
+            #expect(longSize.width <= style.maxWidth + 0.5)
+        }
+    }
+
     /// キャプチャ見出しへ通知バッジを添えても見出し高さ（20pt）内に収まり安全にレイアウトされること
     @Test("キャプチャ見出しに通知バッジを添えても見出し高さが維持される")
     @MainActor
