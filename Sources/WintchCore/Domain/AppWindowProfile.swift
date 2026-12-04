@@ -161,6 +161,19 @@ public enum AppWindowProfileRegistry {
             ],
             rationale: "カレンダーはウインドウメニューに makeKeyAndOrderFront: 一覧を持たず、未表示の 346x240 補助 CGWindow 等を保持するため、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す"
         ),
+        "com.apple.mail": AppWindowProfile(
+            bundleIdentifier: "com.apple.mail",
+            offscreenCGPolicy: .requireAXOrMenuTitle,
+            hiddenBackingSignatures: [
+                // メールアプリが画面中央付近に未表示で保持する 420x632 の内部補助ウィンドウ（iCloud メールクリーンアップ等）
+                HiddenBackingWindowSignature(
+                    width: 420.0,
+                    height: 632.0,
+                    requiresZeroOriginX: false
+                )
+            ],
+            rationale: "メールアプリは全ウィンドウ閉鎖後も画面外に未表示の 420x632 内部補助 CGWindow（iCloud メールクリーンアップ等）を保持するため、AX またはウィンドウメニュー等でタイトルが確定した実ウィンドウのみを許可する"
+        ),
         "com.apple.dt.Xcode": AppWindowProfile(
             bundleIdentifier: "com.apple.dt.Xcode",
             offscreenCGPolicy: .requireAXOrMenuTitle,

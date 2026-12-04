@@ -18,8 +18,8 @@ struct AppWindowProfileTests {
         #expect(unknownProfile.hiddenBackingSignatures.isEmpty)
     }
 
-    /// 登録済みアプリ（システム設定・メモ・カレンダー・Xcode・Google Chrome・Figma・Gemini）の個別プロファイルが正しく解決されることを検証する
-    @Test("システム設定・メモ・カレンダー・Xcode・Google Chrome・Figma・Geminiの個別プロファイルを正しく解決する")
+    /// 登録済みアプリ（システム設定・メモ・カレンダー・メール・Xcode・Google Chrome・Figma・Gemini）の個別プロファイルが正しく解決されることを検証する
+    @Test("システム設定・メモ・カレンダー・メール・Xcode・Google Chrome・Figma・Geminiの個別プロファイルを正しく解決する")
     func registeredProfilesResolveExpectedPolicies() {
         let settingsProfile = AppWindowProfileRegistry.profile(for: "com.apple.systempreferences")
         #expect(settingsProfile.bundleIdentifier == "com.apple.systempreferences")
@@ -43,6 +43,16 @@ struct AppWindowProfileTests {
         #expect(
             calendarProfile.hiddenBackingSignatures.contains(
                 HiddenBackingWindowSignature(width: 346, height: 240, requiresZeroOriginX: true)
+            )
+        )
+
+        let mailProfile = AppWindowProfileRegistry.profile(for: "com.apple.mail")
+        #expect(mailProfile.bundleIdentifier == "com.apple.mail")
+        #expect(mailProfile.offscreenCGPolicy == .requireAXOrMenuTitle)
+        #expect(mailProfile.requiresLiveVerificationWhenOffscreen == false)
+        #expect(
+            mailProfile.hiddenBackingSignatures.contains(
+                HiddenBackingWindowSignature(width: 420, height: 632, requiresZeroOriginX: false)
             )
         )
 
@@ -252,6 +262,35 @@ struct AppWindowProfileTests {
             isOnScreen: false
         )
         #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(otherApp800))
+
+        // メール固有：画面中央付近の 420x632 未表示内部補助ウィンドウ（iCloud メールクリーンアップ等）に一致し、他アプリには誤一致しない
+        let mailAux420 = RawWindowCandidate(
+            id: "cg-mail-420",
+            cgWindowID: 361,
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: nil,
+            cgWindowName: "iCloudメールクリーンアップ",
+            bounds: WindowBounds(x: 700, y: 198, width: 420, height: 632),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(AppWindowProfileRegistry.isHiddenBackingWindow(mailAux420))
+
+        let otherApp420 = RawWindowCandidate(
+            id: "cg-other-420",
+            pid: 892,
+            bundleIdentifier: "com.example.other",
+            applicationName: "Other",
+            title: nil,
+            bounds: WindowBounds(x: 700, y: 198, width: 420, height: 632),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(otherApp420))
     }
 
     /// ユーザーが実際に開いているウィンドウ（AX 捕捉済み・画面表示中・タイトル保持）は
@@ -392,6 +431,47 @@ struct AppWindowProfileTests {
             isOnScreen: false
         )
         #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(xcodeTitled800))
+
+        // メールの 420x632 でも AX 捕捉済み・画面表示中・タイトル保持のいずれかなら誤除外しない
+        let mailAX420 = RawWindowCandidate(
+            id: "ax-mail-420",
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: nil,
+            bounds: WindowBounds(x: 700, y: 198, width: 420, height: 632),
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(mailAX420))
+
+        let mailOnScreen420 = RawWindowCandidate(
+            id: "cg-mail-onscreen-420",
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: nil,
+            bounds: WindowBounds(x: 700, y: 198, width: 420, height: 632),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(mailOnScreen420))
+
+        let mailTitled420 = RawWindowCandidate(
+            id: "cg-mail-titled-420",
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: "iCloudメールクリーンアップ",
+            bounds: WindowBounds(x: 700, y: 198, width: 420, height: 632),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(mailTitled420))
     }
 
     /// Electron 製アプリケーション（Notion・Notion Calendar・Notion Mail・未知 Electron アプリ等）に対して

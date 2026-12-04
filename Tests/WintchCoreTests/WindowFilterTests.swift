@@ -1820,4 +1820,253 @@ struct WindowFilterTests {
         let mixedResult = WindowFilter.filterAndMap([notionCalendarClosed, nativeOffspaceWindow])
         #expect(mixedResult.map(\.id) == ["cg-6200"])
     }
+
+    /// macOS 標準「メール」アプリ（com.apple.mail）で全ウィンドウを閉じた後に残留する未表示の 420x632 内部補助ウィンドウや
+    /// 共通 500x500 バックキング・その他無名オフスクリーン CGWindow を除外し、
+    /// 一方で実ウィンドウ（AX 捕捉済み・画面表示中・メニュー確定タイトル付き別スペース窓）および他アプリを保持することを検証する
+    @Test("メールアプリの全ウィンドウ閉鎖後に残留する未表示補助ウィンドウを除外し実ウィンドウと他アプリを保持する")
+    func mailAppExcludesHiddenBackingAndUntitledOffscreenWindowsAndKeepsRealWindows() {
+        let mailHiddenBacking420WithCGName = RawWindowCandidate(
+            id: "cg-361",
+            cgWindowID: 361,
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: nil,
+            cgWindowName: "iCloudメールクリーンアップ",
+            layer: 0,
+            bounds: WindowBounds(x: 700, y: 198, width: 420, height: 632),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 10
+        )
+        let mailHiddenBacking420NoCGName = RawWindowCandidate(
+            id: "cg-362",
+            cgWindowID: 362,
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 700, y: 198, width: 420, height: 632),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 11
+        )
+        let mailCommonBacking500 = RawWindowCandidate(
+            id: "cg-360",
+            cgWindowID: 360,
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: nil,
+            cgWindowName: "",
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 580, width: 500, height: 500),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 12
+        )
+        let mailOtherUntitledOffscreen = RawWindowCandidate(
+            id: "cg-365",
+            cgWindowID: 365,
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 240, y: 120, width: 640, height: 480),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 13
+        )
+        let mailTopStrip = RawWindowCandidate(
+            id: "cg-539",
+            cgWindowID: 539,
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: nil,
+            cgWindowName: "",
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 0, width: 1920, height: 30),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 14
+        )
+        let mailLayer103Aux = RawWindowCandidate(
+            id: "cg-558",
+            cgWindowID: 558,
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: nil,
+            cgWindowName: "",
+            layer: 103,
+            bounds: WindowBounds(x: 1049, y: 943, width: 316, height: 20),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 15
+        )
+
+        // 1. 420x632 の未表示内部補助ウィンドウは isValid 段階で早期除外され、全ウィンドウ閉鎖時は 0 件になる
+        #expect(!WindowFilter.isValid(mailHiddenBacking420WithCGName))
+        #expect(!WindowFilter.isValid(mailHiddenBacking420NoCGName))
+        #expect(
+            WindowFilter.filterAndMap([
+                mailHiddenBacking420WithCGName,
+                mailHiddenBacking420NoCGName,
+                mailCommonBacking500,
+                mailOtherUntitledOffscreen,
+                mailTopStrip,
+                mailLayer103Aux
+            ]).isEmpty
+        )
+
+        // 2. 現在スペースの AX 実ウィンドウが存在する場合は実ウィンドウのみを残す
+        let mailOpenSameSpaceAX = RawWindowCandidate(
+            id: "ax-4268-main",
+            cgWindowID: 400,
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: "受信 – すべてのアカウント",
+            cgWindowName: "受信 – すべてのアカウント",
+            layer: 0,
+            bounds: WindowBounds(x: 180, y: 80, width: 1280, height: 840),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: true,
+            zOrderIndex: 1
+        )
+        let sameSpaceResult = WindowFilter.filterAndMap([
+            mailOpenSameSpaceAX,
+            mailHiddenBacking420WithCGName,
+            mailCommonBacking500,
+            mailOtherUntitledOffscreen
+        ])
+        #expect(sameSpaceResult.map(\.id) == ["ax-4268-main"])
+
+        // 3. 別スペースの AX 捕捉済みウィンドウおよびメニュー補完で非空タイトルが確定した cg-* 実ウィンドウは保持する
+        let mailOtherSpaceAX = RawWindowCandidate(
+            id: "ax-4268-other-space",
+            cgWindowID: 401,
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: "受信 – すべてのアカウント",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 180, y: 80, width: 1280, height: 840),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false,
+            zOrderIndex: 2
+        )
+        let mailOtherSpaceMenuTitledCG = RawWindowCandidate(
+            id: "cg-402",
+            cgWindowID: 402,
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: "新規メッセージ",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 320, y: 140, width: 760, height: 620),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 3
+        )
+        let otherSpaceResult = WindowFilter.filterAndMap([
+            mailOtherSpaceAX,
+            mailOtherSpaceMenuTitledCG,
+            mailHiddenBacking420WithCGName,
+            mailOtherUntitledOffscreen
+        ])
+        #expect(otherSpaceResult.map(\.id) == ["ax-4268-other-space", "cg-402"])
+
+        // 4. AX 未照合でも画面表示中（isOnScreen == true）の実ウィンドウは救済される
+        let mailOnScreenUnmatched = RawWindowCandidate(
+            id: "cg-403",
+            cgWindowID: 403,
+            pid: 4268,
+            bundleIdentifier: "com.apple.mail",
+            applicationName: "メール",
+            title: nil,
+            cgWindowName: "iCloudメールクリーンアップ",
+            layer: 0,
+            bounds: WindowBounds(x: 700, y: 198, width: 420, height: 632),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true,
+            zOrderIndex: 4
+        )
+        let onScreenFallbackResult = WindowFilter.filterAndMap([
+            mailHiddenBacking420NoCGName,
+            mailOnScreenUnmatched
+        ])
+        #expect(onScreenFallbackResult.map(\.id) == ["cg-403"])
+
+        // 5. 他アプリの 420x632 オフスクリーン CGWindow 候補はメール固有シグネチャに巻き込まれない
+        let otherApp420Offscreen = RawWindowCandidate(
+            id: "cg-9420",
+            cgWindowID: 9420,
+            pid: 55556,
+            bundleIdentifier: "com.example.other",
+            applicationName: "Other",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 700, y: 198, width: 420, height: 632),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 20
+        )
+        #expect(WindowFilter.filterAndMap([otherApp420Offscreen]).map(\.id) == ["cg-9420"])
+    }
 }
