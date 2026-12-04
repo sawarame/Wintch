@@ -14,15 +14,15 @@ public enum NotificationBadgeStyle: Equatable, Sendable {
     var height: CGFloat {
         switch self {
         case .inline:
-            return 16
-        case .compactInline:
-            return 15
-        case .iconOverlay:
             return 18
+        case .compactInline:
+            return 16
+        case .iconOverlay:
+            return 21
         }
     }
 
-    /// 1 文字表示時に正円に近い形状を保つ最小横幅（ポイント）
+    /// 1 文字表示時に正円形状を保つ最小横幅（ポイント）
     var minWidth: CGFloat {
         height
     }
@@ -31,23 +31,23 @@ public enum NotificationBadgeStyle: Equatable, Sendable {
     var maxWidth: CGFloat {
         switch self {
         case .inline:
-            return 44
-        case .compactInline:
-            return 40
-        case .iconOverlay:
             return 48
+        case .compactInline:
+            return 42
+        case .iconOverlay:
+            return 52
         }
     }
 
-    /// バッジ内ラベルのフォントサイズ（ポイント）
+    /// バッジ内ラベルのフォントサイズ（ポイント、Dock 風の上下余白を確保するため高さの約 55% に設定）
     var fontSize: CGFloat {
         switch self {
         case .inline:
             return 10
         case .compactInline:
-            return 9.5
+            return 9
         case .iconOverlay:
-            return 10.5
+            return 11.5
         }
     }
 
@@ -55,17 +55,71 @@ public enum NotificationBadgeStyle: Equatable, Sendable {
     var horizontalPadding: CGFloat {
         switch self {
         case .inline:
-            return 4.5
+            return 5.5
         case .compactInline:
-            return 4
+            return 4.5
         case .iconOverlay:
-            return 5
+            return 6
         }
     }
 
     /// オーバーレイ表示時に背景アイコンとの立体分離を助けるドロップシャドウを付与するか
     var usesShadow: Bool {
         self == .iconOverlay
+    }
+}
+
+/// 子ビューを自然幅のまま配置しつつ、指定した上限幅を超える場合のみ安全にクランプするレイアウト
+/// （`frame(maxWidth:)` が親幅いっぱいへ貪欲に引き伸ばされるのを防ぎ、1 文字時の正円形状を保つ）
+private struct MaxWidthClampingLayout: Layout {
+    /// 許容する最大横幅（ポイント）
+    let maxWidth: CGFloat
+
+    /// 子ビューの自然サイズを計測し、最大横幅以内に収めた必要サイズを返す
+    /// - Parameters:
+    ///   - proposal: 親から提案されたサイズ
+    ///   - subviews: 配置対象の子ビュー群
+    ///   - cache: レイアウトキャッシュ
+    /// - Returns: 上限幅でクランプされた確定サイズ
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let clampedProposalWidth: CGFloat
+        if let proposedWidth = proposal.width {
+            clampedProposalWidth = min(proposedWidth, maxWidth)
+        } else {
+            clampedProposalWidth = maxWidth
+        }
+        let measured = subview.sizeThatFits(
+            ProposedViewSize(width: clampedProposalWidth, height: proposal.height)
+        )
+        return CGSize(
+            width: min(measured.width, clampedProposalWidth),
+            height: measured.height
+        )
+    }
+
+    /// 確定した境界サイズで子ビューを中央配置する
+    /// - Parameters:
+    ///   - bounds: 配置先の矩形領域
+    ///   - proposal: 親から提案されたサイズ
+    ///   - subviews: 配置対象の子ビュー群
+    ///   - cache: レイアウトキャッシュ
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: CGPoint(x: bounds.midX, y: bounds.midY),
+            anchor: .center,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
     }
 }
 
@@ -97,34 +151,34 @@ public struct NotificationBadgeView: View {
 
     /// ビューの本体構築
     public var body: some View {
-        Text(label)
-            .font(.system(size: style.fontSize, weight: .bold))
-            .monospacedDigit()
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, style.horizontalPadding)
-            .frame(minWidth: style.minWidth, minHeight: style.height, maxHeight: style.height)
-            .frame(maxWidth: style.maxWidth)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color(nsColor: .systemRed))
-            )
-            .overlay {
-                // 選択中行のアクセントカラー背景やアイコン上でもバッジ輪郭を明瞭に識別できる縁取り
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        .white.opacity(isOnSelectedBackground ? 0.72 : (style == .iconOverlay ? 0.35 : 0.22)),
-                        lineWidth: isOnSelectedBackground ? 1 : 0.75
-                    )
-            }
-            .shadow(
-                color: style.usesShadow ? .black.opacity(0.28) : .clear,
-                radius: style.usesShadow ? 1.5 : 0,
-                x: 0,
-                y: style.usesShadow ? 1 : 0
-            )
-            .layoutPriority(1)
-            .accessibilityLabel(label)
+        MaxWidthClampingLayout(maxWidth: style.maxWidth) {
+            Text(label)
+                .font(.system(size: style.fontSize, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.horizontal, style.horizontalPadding)
+                .frame(minWidth: style.minWidth, minHeight: style.height, maxHeight: style.height)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color(nsColor: .systemRed))
+                )
+                .overlay {
+                    // 選択中行のアクセントカラー背景上でのみ輪郭が溶け込まないよう控えめな縁取りを添える
+                    if isOnSelectedBackground {
+                        Capsule(style: .continuous)
+                            .strokeBorder(.white.opacity(0.70), lineWidth: 1)
+                    }
+                }
+        }
+        .shadow(
+            color: style.usesShadow ? .black.opacity(0.30) : .clear,
+            radius: style.usesShadow ? 2 : 0,
+            x: 0,
+            y: style.usesShadow ? 1 : 0
+        )
+        .layoutPriority(1)
+        .accessibilityLabel(label)
     }
 }
