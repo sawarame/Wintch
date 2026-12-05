@@ -6,6 +6,8 @@ public enum LauncherDisplayStyle: String, Codable, CaseIterable, Equatable, Send
     case list
     /// 各ウィンドウ候補行にキャプチャサムネイルを付与した縦型リスト表示（オプトインで画面収録権限を使用）
     case capture
+    /// 画面左端のパネルに検索欄とウィンドウのキャプチャサムネイルを縦並び表示するステージマネージャ風表示（オプトインで画面収録権限を使用）
+    case stageManager
 
     /// 未設定時または不正値フォールバック時の既定表示形式
     public static let `default`: LauncherDisplayStyle = .list
@@ -25,6 +27,18 @@ public enum LauncherDisplayStyle: String, Codable, CaseIterable, Equatable, Send
             return strings.text(for: .displayStyleList)
         case .capture:
             return strings.text(for: .displayStyleCapture)
+        case .stageManager:
+            return strings.text(for: .displayStyleStageManager)
+        }
+    }
+
+    /// オプトインで画面収録権限およびウィンドウキャプチャを使用する表示形式かどうか
+    public var usesCapture: Bool {
+        switch self {
+        case .list:
+            false
+        case .capture, .stageManager:
+            true
         }
     }
 }

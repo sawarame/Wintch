@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// スイッチャーパネル内のルートコンテナビュー
-/// 通常モード時は選択中の表示形式（リスト型／アイコン型／キャプチャ表示型）に応じたビューを描画し、
-/// 検索ランチャー時は縦型リストビュー（リスト型またはキャプチャサムネイル付きリスト型）を描画する
+/// 通常モード時は選択中の表示形式（リスト型／アイコン型／キャプチャ表示型／ステージマネージャ型）に応じたビューを描画し、
+/// 検索ランチャー時はリスト型・キャプチャ表示型（サムネイル付き縦型リスト）・ステージマネージャ型に応じたビューを描画する
 public struct SwitcherContentView: View {
     /// スイッチャーの状態管理を行う ViewModel
     private let viewModel: SwitcherViewModel
@@ -22,11 +22,28 @@ public struct SwitcherContentView: View {
         self.onContentSizeChanged = onContentSizeChanged
     }
 
+    /// 現在の表示モードでステージマネージャ型を使用中かどうか
+    private var usesStageManagerStyle: Bool {
+        switch viewModel.mode {
+        case .normal:
+            viewModel.normalDisplayStyle == .stageManager
+        case .launcher:
+            viewModel.launcherDisplayStyle == .stageManager
+        case .inactive:
+            false
+        }
+    }
+
     /// 現在のモードと表示形式に応じて表示ビューを切り替える本体構築
     public var body: some View {
         Group {
-            // 通常スイッチャーのアイコン型・キャプチャ表示型はグルーピング ON/OFF ともに固定グリッドで表示する
-            if viewModel.usesGridLayoutForCurrentMode {
+            if usesStageManagerStyle {
+                SwitcherStageManagerView(
+                    viewModel: viewModel,
+                    onContentSizeChanged: onContentSizeChanged
+                )
+            } else if viewModel.usesGridLayoutForCurrentMode {
+                // 通常スイッチャーのアイコン型・キャプチャ表示型はグルーピング ON/OFF ともに固定グリッドで表示する
                 switch viewModel.normalDisplayStyle {
                 case .icon:
                     SwitcherIconGridView(
@@ -38,7 +55,7 @@ public struct SwitcherContentView: View {
                         viewModel: viewModel,
                         onContentSizeChanged: onContentSizeChanged
                     )
-                case .list:
+                case .list, .stageManager:
                     SwitcherListView(
                         viewModel: viewModel,
                         onContentSizeChanged: onContentSizeChanged

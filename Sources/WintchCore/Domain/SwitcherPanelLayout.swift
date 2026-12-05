@@ -1,11 +1,25 @@
 import CoreGraphics
 
-/// スイッチャー／検索ランチャーパネルのディスプレイに対する垂直配置スタイル
+/// スイッチャー／検索ランチャーパネルのディスプレイに対する配置スタイル
 public enum SwitcherPanelVerticalPlacement: Equatable, Sendable {
-    /// ディスプレイ上部寄りにパネル上端を配置し、下方向へ広く一覧を表示するモード
+    /// ディスプレイ上部寄りにパネル上端を配置し、下方向へ広く一覧を表示するモード（水平中央）
     case upperAnchored
     /// ディスプレイ有効領域の中央に配置するモード（通常スイッチャーのキャプチャ表示型）
     case centered
+    /// ディスプレイ有効領域の左端・縦中央に配置するモード（通常スイッチャーのステージマネージャ型）
+    case leftCentered
+    /// ディスプレイ有効領域の左端・上寄せ上端固定で配置するモード（検索ランチャーのステージマネージャ型）
+    case leftUpperAnchored
+
+    /// 水平方向を画面左端アンカーで配置・リサイズするスタイルかどうか
+    public var isLeftAnchored: Bool {
+        switch self {
+        case .leftCentered, .leftUpperAnchored:
+            true
+        case .upperAnchored, .centered:
+            false
+        }
+    }
 }
 
 /// スイッチャー／検索ランチャーパネルの垂直配置判定・座標計算・パネル横幅／一覧最大高さ算出を行う純粋ロジック群
@@ -52,22 +66,52 @@ public enum SwitcherPanelLayout {
     /// 従来の中央配置キャプチャ表示型グリッドにおける最大スクロール高さ上限（ポイント）
     public static let centeredCaptureGridMaxScrollHeight: CGFloat = 560
 
-    /// 現在の表示モード・通常スイッチャー表示形式・グルーピング設定からパネルの垂直配置スタイルを決定する
+    /// ステージマネージャ型サイドパネルの標準横幅（ポイント）
+    public static let stageManagerPanelWidth: CGFloat = 268
+
+    /// 極小ディスプレイ時でもステージマネージャ型パネルが破綻しない最小横幅（ポイント）
+    public static let absoluteMinStageManagerPanelWidth: CGFloat = 220
+
+    /// ステージマネージャ型サイドパネルのディスプレイ有効領域左端からの余白（ポイント）
+    public static let stageManagerLeftMargin: CGFloat = 16
+
+    /// ステージマネージャ型サイドパネルの上下安全余白の基準値（ポイント）
+    public static let stageManagerVerticalMargin: CGFloat = 24
+
+    /// 現在の表示モード・通常スイッチャー表示形式・検索ランチャー表示形式・グルーピング設定からパネルの配置スタイルを決定する
     /// - Parameters:
     ///   - mode: 現在のスイッチャー表示モード
     ///   - normalDisplayStyle: 通常スイッチャーの表示形式
+    ///   - launcherDisplayStyle: 検索ランチャーの表示形式（既定値は `.list`）
     ///   - isNormalSwitcherGroupedByApp: 通常スイッチャーでアプリごとのグルーピングが有効か（互換引数）
-    /// - Returns: 適用するパネルの垂直配置スタイル
+    /// - Returns: 適用するパネルの配置スタイル
     public static func verticalPlacement(
         mode: SwitcherMode,
         normalDisplayStyle: SwitcherDisplayStyle,
+        launcherDisplayStyle: LauncherDisplayStyle = .list,
         isNormalSwitcherGroupedByApp: Bool
     ) -> SwitcherPanelVerticalPlacement {
-        // 通常スイッチャーのキャプチャ表示型はグルーピング ON/OFF ともにディスプレイ中央に配置する
-        if mode == .normal && normalDisplayStyle == .capture {
-            return .centered
+        switch mode {
+        case .normal:
+            switch normalDisplayStyle {
+            case .capture:
+                // 通常スイッチャーのキャプチャ表示型はグルーピング ON/OFF ともにディスプレイ中央に配置する
+                return .centered
+            case .stageManager:
+                // 通常スイッチャーのステージマネージャ型はディスプレイ左端・縦中央に配置する
+                return .leftCentered
+            case .list, .icon:
+                return .upperAnchored
+            }
+        case .launcher:
+            if launcherDisplayStyle == .stageManager {
+                // 検索ランチャーのステージマネージャ型は検索入力欄が上下に動かないよう左端・上端固定で配置する
+                return .leftUpperAnchored
+            }
+            return .upperAnchored
+        case .inactive:
+            return .upperAnchored
         }
-        return .upperAnchored
     }
 
     /// リスト表示パネル（通常スイッチャー縦型リストおよび検索ランチャー）の横幅をディスプレイ有効幅に応じて算出する
@@ -148,11 +192,58 @@ public enum SwitcherPanelLayout {
         )
     }
 
-    /// パネルサイズ・配置先ディスプレイ有効領域・垂直配置スタイルからパネルの左下原点座標を算出する
+    /// ステージマネージャ型左サイドパネルの横幅をディスプレイ有効幅に応じて算出する
+    /// - Parameter availableScreenWidth: アクティブディスプレイの有効横幅（ポイント）
+    /// - Returns: 狭いディスプレイでも画面外へはみ出さないようクランプされたパネル横幅（整数ポイント）
+    public static func stageManagerPanelWidth(availableScreenWidth: CGFloat) -> CGFloat {
+        guard availableScreenWidth > 0 else { return stageManagerPanelWidth }
+        let screenCap = availableScreenWidth * maxListScreenWidthRatio
+        let safeFloor = min(absoluteMinStageManagerPanelWidth, availableScreenWidth)
+        return max(min(stageManagerPanelWidth, screenCap), safeFloor).rounded()
+    }
+
+    /// ステージマネージャ型サイドパネルの上下安全余白を算出する
+    /// - Parameter availableScreenHeight: アクティブディスプレイの有効高さ（ポイント）
+    /// - Returns: パネル上下それぞれに確保する余白（ポイント）
+    public static func stageManagerVerticalMargin(for availableScreenHeight: CGFloat) -> CGFloat {
+        guard availableScreenHeight > 0 else { return 0 }
+        // 極小ディスプレイでも上下余白が画面高さの 20% を圧迫しないよう上限をクランプする
+        return min(stageManagerVerticalMargin, availableScreenHeight * 0.10)
+    }
+
+    /// ステージマネージャ型サイドパネル全体として使用可能な最大高さを算出する
+    /// - Parameter availableScreenHeight: アクティブディスプレイの有効高さ（ポイント）
+    /// - Returns: 上下余白を除いたパネル最大高さ（ポイント）
+    public static func maxStageManagerPanelHeight(availableScreenHeight: CGFloat) -> CGFloat {
+        let margin = stageManagerVerticalMargin(for: availableScreenHeight)
+        let usableHeight = availableScreenHeight - margin * 2
+        let floorHeight = min(minScrollHeight, max(availableScreenHeight, 48))
+        return max(usableHeight, floorHeight)
+    }
+
+    /// ステージマネージャ型サイドパネルのスクロール領域最大高さを算出する
+    /// - Parameters:
+    ///   - availableScreenHeight: アクティブディスプレイの有効高さ（ポイント）
+    ///   - hasSearchHeader: 検索入力ヘッダを表示中かどうか
+    ///   - hasPermissionBanner: 画面収録権限未許可バナーを表示中かどうか
+    /// - Returns: ステージマネージャ一覧の ScrollView に適用する最大高さ（ポイント）
+    public static func maxStageManagerScrollHeight(
+        availableScreenHeight: CGFloat,
+        hasSearchHeader: Bool,
+        hasPermissionBanner: Bool
+    ) -> CGFloat {
+        let maxPanelHeight = maxStageManagerPanelHeight(availableScreenHeight: availableScreenHeight)
+        let reservedHeaderHeight = (hasSearchHeader ? searchHeaderReservedHeight : 0)
+            + (hasPermissionBanner ? permissionBannerReservedHeight : 0)
+        let floorHeight = min(minScrollHeight, max(availableScreenHeight - reservedHeaderHeight, 48))
+        return max(maxPanelHeight - reservedHeaderHeight, floorHeight)
+    }
+
+    /// パネルサイズ・配置先ディスプレイ有効領域・配置スタイルからパネルの左下原点座標を算出する
     /// - Parameters:
     ///   - panelSize: 配置対象パネルの幅・高さ
     ///   - visibleFrame: 配置先ディスプレイの有効表示領域（AppKit グローバル座標系）
-    ///   - placement: 適用する垂直配置スタイル
+    ///   - placement: 適用するパネル配置スタイル
     /// - Returns: 画面外へのはみ出しを防いでクランプされた左下原点座標
     public static func panelOrigin(
         panelSize: CGSize,
@@ -178,7 +269,39 @@ public enum SwitcherPanelLayout {
             }
 
             return CGPoint(x: centered.x, y: clampedY)
+        case .leftCentered:
+            let clampedX = clampedLeftOriginX(panelWidth: panelSize.width, in: visibleFrame)
+            return CGPoint(x: clampedX, y: centered.y)
+        case .leftUpperAnchored:
+            let clampedX = clampedLeftOriginX(panelWidth: panelSize.width, in: visibleFrame)
+            let topMargin = stageManagerVerticalMargin(for: visibleFrame.height)
+            let idealTopY = visibleFrame.maxY - topMargin
+            let idealOriginY = idealTopY - panelSize.height
+
+            let clampedY: CGFloat
+            if panelSize.height >= visibleFrame.height {
+                clampedY = visibleFrame.maxY - panelSize.height
+            } else {
+                let maxY = visibleFrame.maxY - panelSize.height
+                clampedY = min(max(idealOriginY, visibleFrame.minY), maxY)
+            }
+
+            return CGPoint(x: clampedX, y: clampedY)
         }
+    }
+
+    /// 画面左端余白を考慮しつつ有効領域内へ収まる左端原点 X 座標を算出する
+    /// - Parameters:
+    ///   - panelWidth: パネルの横幅（ポイント）
+    ///   - visibleFrame: 配置先ディスプレイの有効表示領域
+    /// - Returns: クランプ済みの X 座標
+    private static func clampedLeftOriginX(panelWidth: CGFloat, in visibleFrame: CGRect) -> CGFloat {
+        if panelWidth >= visibleFrame.width {
+            return visibleFrame.minX
+        }
+        let idealX = visibleFrame.minX + stageManagerLeftMargin
+        let maxX = visibleFrame.maxX - panelWidth
+        return min(max(idealX, visibleFrame.minX), maxX)
     }
 
     /// リスト行配列の描画に必要な保守的な最小コンテンツ高さを算出する

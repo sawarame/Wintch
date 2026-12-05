@@ -94,28 +94,29 @@ public final class SwitcherViewModel {
         mode == .normal && normalDisplayStyle.usesGridLayout
     }
 
-    /// 現在の表示モード・表示形式・グルーピング設定に応じたパネルの垂直配置スタイル
-    /// 通常スイッチャーのキャプチャ表示型はグルーピング ON/OFF ともに画面中央に配置し、それ以外は上寄せ配置とする
+    /// 現在の表示モード・表示形式・グルーピング設定に応じたパネルの配置スタイル
+    /// 通常スイッチャーのキャプチャ表示型は画面中央、ステージマネージャ型は通常スイッチャーが左端中央・検索ランチャーが左端上寄せ、それ以外は上寄せ中央配置とする
     public var panelVerticalPlacement: SwitcherPanelVerticalPlacement {
         SwitcherPanelLayout.verticalPlacement(
             mode: mode,
             normalDisplayStyle: normalDisplayStyle,
+            launcherDisplayStyle: launcherDisplayStyle,
             isNormalSwitcherGroupedByApp: isNormalSwitcherGroupedByApp
         )
     }
 
-    /// 通常スイッチャーまたは検索ランチャーのいずれかでキャプチャ表示型が選択されているか
+    /// 通常スイッチャーまたは検索ランチャーのいずれかでキャプチャを使用する表示形式（キャプチャ表示型／ステージマネージャ型）が選択されているか
     public var usesCaptureDisplayStyle: Bool {
-        normalDisplayStyle == .capture || launcherDisplayStyle == .capture
+        normalDisplayStyle.usesCapture || launcherDisplayStyle.usesCapture
     }
 
     /// 現在の表示モードでキャプチャ表示が有効かどうか
     public var isCaptureActiveForCurrentMode: Bool {
         switch mode {
         case .normal:
-            normalDisplayStyle == .capture
+            normalDisplayStyle.usesCapture
         case .launcher:
-            launcherDisplayStyle == .capture
+            launcherDisplayStyle.usesCapture
         case .inactive:
             false
         }
@@ -452,7 +453,7 @@ public final class SwitcherViewModel {
         if !usesCaptureDisplayStyle {
             cancelPendingActivation()
             clearCaptureState(clearServiceCache: true)
-        } else if style != .capture {
+        } else if !style.usesCapture {
             if mode == .normal {
                 clearCaptureState(clearServiceCache: false)
             }
@@ -473,7 +474,7 @@ public final class SwitcherViewModel {
         if !usesCaptureDisplayStyle {
             cancelPendingActivation()
             clearCaptureState(clearServiceCache: true)
-        } else if style != .capture {
+        } else if !style.usesCapture {
             if mode == .launcher {
                 clearCaptureState(clearServiceCache: false)
             }
@@ -1287,8 +1288,8 @@ public final class SwitcherViewModel {
             ? .launcher
             : (activeDragSession ? .dragNormal : .normal)
 
-        let shouldUseCapture = (targetMode == .normal && normalDisplayStyle == .capture)
-            || (targetMode == .launcher && launcherDisplayStyle == .capture)
+        let shouldUseCapture = (targetMode == .normal && normalDisplayStyle.usesCapture)
+            || (targetMode == .launcher && launcherDisplayStyle.usesCapture)
         if targetMode == .normal && normalDisplayStyle.usesGridLayout {
             recalculateGridColumnCount()
         }

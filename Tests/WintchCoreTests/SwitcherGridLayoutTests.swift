@@ -32,18 +32,25 @@ struct SwitcherGridLayoutTests {
     /// アイコン型の拡大後タイル幅（128pt）と最大列数上限（10 列）に基づく列数算出および SwitcherDisplayStyle の定義を検証する
     @Test("アイコン型の列数計算および SwitcherDisplayStyle の定義順・プロパティを検証する")
     func iconStyleColumnsCountAndDisplayStyleProperties() {
-        // SwitcherDisplayStyle の列挙順・rawValue・displayName・default・usesGridLayout
-        #expect(SwitcherDisplayStyle.allCases == [.list, .icon, .capture])
+        // SwitcherDisplayStyle の列挙順・rawValue・displayName・default・usesCapture・usesGridLayout
+        #expect(SwitcherDisplayStyle.allCases == [.list, .icon, .capture, .stageManager])
         #expect(SwitcherDisplayStyle.default == .list)
         #expect(SwitcherDisplayStyle.list.rawValue == "list")
         #expect(SwitcherDisplayStyle.icon.rawValue == "icon")
         #expect(SwitcherDisplayStyle.capture.rawValue == "capture")
+        #expect(SwitcherDisplayStyle.stageManager.rawValue == "stageManager")
         #expect(SwitcherDisplayStyle.list.displayName == "リスト型")
         #expect(SwitcherDisplayStyle.icon.displayName == "アイコン型")
         #expect(SwitcherDisplayStyle.capture.displayName == "キャプチャ表示型")
+        #expect(SwitcherDisplayStyle.stageManager.displayName == "ステージマネージャ型")
+        #expect(SwitcherDisplayStyle.list.usesCapture == false)
+        #expect(SwitcherDisplayStyle.icon.usesCapture == false)
+        #expect(SwitcherDisplayStyle.capture.usesCapture == true)
+        #expect(SwitcherDisplayStyle.stageManager.usesCapture == true)
         #expect(SwitcherDisplayStyle.list.usesGridLayout == false)
         #expect(SwitcherDisplayStyle.icon.usesGridLayout == true)
         #expect(SwitcherDisplayStyle.capture.usesGridLayout == true)
+        #expect(SwitcherDisplayStyle.stageManager.usesGridLayout == false)
         #expect(SwitcherGridLayout.iconTileWidth == 128)
         #expect(SwitcherGridLayout.iconMaxColumnsLimit == 10)
 

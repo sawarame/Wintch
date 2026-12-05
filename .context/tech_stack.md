@@ -9,7 +9,7 @@ Wintch プロジェクトで使用されている技術スタック、アーキ�
 - **言語 / パッケージ管理**: Swift 6.0（Strict Concurrency 対応） / Swift Package Manager（`Package.swift`）
 - **対象 OS**: macOS 14.0 (Sonoma) 以降
 - **UI フレームワーク**:
-  - **SwiftUI**: 設定画面（左サイドバー付き 4 メニュー構成）、権限誘導画面、スイッチャーリスト、アイコングリッド、キャプチャグリッド、メニューバー常駐メニュー（`MenuBarExtra`）の構築
+  - **SwiftUI**: 設定画面（左サイドバー付き 4 メニュー構成）、権限誘導画面、スイッチャーリスト、アイコングリッド、キャプチャグリッド、ステージマネージャ型サイドパネル、メニューバー常駐メニュー（`MenuBarExtra`）の構築
   - **AppKit**: 最前面フローティングパネル制御（`NSPanel`）、IME 対応検索入力欄（`NSTextField`）、ショートカット記録フィールド（`NSView`）、ウィンドウ最前面化およびアプリ起動（`NSWorkspace`, `NSRunningApplication`）
 - **状態管理**: Swift 標準 Observation フレームワーク（`@Observable` + `@MainActor`）
 - **OS 低レイヤー・システム API**:
@@ -87,7 +87,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       │   ├── FuzzySearchMatcher.swift         # スペース区切り AND ファジー検索・ハイライト範囲算出
 │       │   ├── HotKeyFallbackSupport.swift      # Carbon 代替ホットキー計画・重複発火防止・解放ウォッチドッグ判定
 │       │   ├── LaunchableApp.swift              # 起動可能アプリケーションモデル（別名含む）
-│       │   ├── LauncherDisplayStyle.swift       # 検索ランチャー表示形式（リスト型 / キャプチャ表示型）
+│       │   ├── LauncherDisplayStyle.swift       # 検索ランチャー表示形式（リスト型 / キャプチャ表示型 / ステージマネージャ型）
 │       │   ├── LauncherEmptyState.swift         # ランチャー 0 件時の空状態種別と文言判定
 │       │   ├── LauncherShortcutPreference.swift # 検索ランチャーショートカット設定・キーラベル解決
 │       │   ├── RawWindowCandidate.swift         # フィルタリング前の生ウィンドウ候補モデル
@@ -96,11 +96,12 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       │   ├── SettingsTab.swift                # 設定画面左サイドバーの4メニュー定義
 │       │   ├── ShortcutConflictValidator.swift  # 通常スイッチャー・ランチャー間の双方向競合検証
 │       │   ├── ShortcutPreference.swift         # 通常スイッチャーショートカット設定（旧形式マイグレーション含む）
-│       │   ├── SwitcherDisplayStyle.swift       # 表示形式（リスト型 / アイコン型 / キャプチャ表示型）
+│       │   ├── SwitcherDisplayStyle.swift       # 表示形式（リスト型 / アイコン型 / キャプチャ表示型 / ステージマネージャ型）
 │       │   ├── SwitcherGridLayout.swift         # アイコン型・キャプチャグリッド列数算出・グループ背面枠セグメント・4 方向循環カーソル計算
 │       │   ├── SwitcherListRow.swift            # リスト表示用の統合行識別・構築ロジック
-│       │   ├── SwitcherPanelLayout.swift        # パネル垂直配置スタイル判定・座標計算・一覧最大高さ算出
+│       │   ├── SwitcherPanelLayout.swift        # パネル配置スタイル判定・座標計算・一覧最大高さ算出
 │       │   ├── SwitcherSelection.swift          # スイッチャー／ランチャーの選択インデックス・循環計算
+│       │   ├── SwitcherStageManagerLayout.swift # ステージマネージャ型の縦セクション構築・3D 傾き状態・スクロール先・高さ推定ロジック
 │       │   ├── WindowAppGrouping.swift          # アプリ単位の安定グルーピング・MRU 2 番目初期選択解決
 │       │   ├── WindowCaptureCachePolicy.swift   # キャプチャキャッシュ整理時の OS 生存ウィンドウ ID 保持集合算出
 │       │   ├── WindowEntry.swift                # 表示対象ウィンドウドメインモデル
@@ -144,6 +145,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │           ├── SwitcherIconGridView.swift       # アイコン型グリッドビュー
 │           ├── SwitcherListView.swift           # リスト型スイッチャー＆検索ランチャー統合ビュー
 │           ├── SwitcherPanel.swift              # 非アクティブ表示対応フローティング NSPanel ラッパー
+│           ├── SwitcherStageManagerView.swift   # ステージマネージャ型左サイドパネルビュー（スイッチャー＆ランチャー統合）
 │           └── UpdatePromptView.swift           # 新バージョン更新確認・進捗・フォールバックダイアログ
 └── Tests/
     └── WintchCoreTests/                         # Swift Testing ユニットテストおよび Mocks/

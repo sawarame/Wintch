@@ -148,7 +148,7 @@ public enum SwitcherGridLayout {
                 itemWidth: iconTileWidth,
                 maxColumns: iconMaxColumnsLimit
             )
-        case .capture, .list:
+        case .capture, .list, .stageManager:
             return columnsCount(
                 itemCount: itemCount,
                 availableScreenWidth: availableScreenWidth,

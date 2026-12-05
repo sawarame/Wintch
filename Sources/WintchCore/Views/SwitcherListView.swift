@@ -468,8 +468,8 @@ public struct SwitcherListView: View {
     }
 }
 
-/// リスト行内で使用するアイコン・ハイライト装飾・文字スタイル生成の共通部品
-private enum SwitcherRowStyling {
+/// リスト行およびステージマネージャ表示で共通利用するアイコン・ハイライト装飾・文字スタイル生成部品
+internal enum SwitcherRowStyling {
     /// 検索一致範囲に太字とハイライトカラーを適用した AttributedString を構築する
     /// - Parameters:
     ///   - text: 元の表示テキスト
