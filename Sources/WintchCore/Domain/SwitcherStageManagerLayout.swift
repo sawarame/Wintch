@@ -277,6 +277,45 @@ public enum SwitcherStageManagerLayout {
     /// 3D 回転時の透視投影の強さ（perspective）
     public static let cardPerspective: CGFloat = 0.65
 
+    /// パネル横幅およびグループ所属有無から、カード内サムネイルが使用可能な最大横幅を算出する
+    /// - Parameters:
+    ///   - panelWidth: ステージマネージャ型左サイドパネルの横幅（ポイント）
+    ///   - isMultiWindowGroup: 複数ウィンドウグループ背面枠内のカードかどうか
+    /// - Returns: サムネイル描画に利用可能な最大横幅（ポイント）
+    public static func maxPreviewWidth(
+        panelWidth: CGFloat,
+        isMultiWindowGroup: Bool
+    ) -> CGFloat {
+        let contentWidth = max(panelWidth - scrollLeadingPadding - scrollTrailingPadding, 80)
+        if isMultiWindowGroup {
+            return max(contentWidth - groupInnerPadding * 2, 64)
+        }
+        return max(contentWidth - standaloneThumbnailLeadingPadding, 64)
+    }
+
+    /// 元画像のアスペクト比を維持したまま指定最大枠（幅・高さ）へぴったり収まる描画寸法を算出する
+    /// - Parameters:
+    ///   - imageSize: 元画像のサイズ（ポイントまたはピクセル）
+    ///   - maxWidth: 許容される最大横幅（ポイント）
+    ///   - maxHeight: 許容される最大高さ（ポイント）
+    /// - Returns: 画像比率と一致し角丸枠とズレが生じない整数ポイント描画サイズ
+    public static func fittedThumbnailSize(
+        imageSize: CGSize,
+        maxWidth: CGFloat,
+        maxHeight: CGFloat
+    ) -> CGSize {
+        let safeMaxWidth = max(maxWidth, 1)
+        let safeMaxHeight = max(maxHeight, 1)
+        guard imageSize.width > 0, imageSize.height > 0 else {
+            return CGSize(width: safeMaxWidth.rounded(), height: safeMaxHeight.rounded())
+        }
+        let scale = min(safeMaxWidth / imageSize.width, safeMaxHeight / imageSize.height)
+        return CGSize(
+            width: max((imageSize.width * scale).rounded(), 1),
+            height: max((imageSize.height * scale).rounded(), 1)
+        )
+    }
+
     /// ウィンドウ検索結果 ID からステージマネージャ用スクロール識別子を生成する
     /// - Parameter windowID: ウィンドウ検索結果の一意識別子
     /// - Returns: 名前空間を分離したスクロール識別子

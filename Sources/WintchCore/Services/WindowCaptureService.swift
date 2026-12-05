@@ -372,11 +372,17 @@ public final class WindowCaptureService: WindowCaptureServicing {
             return .failed(windowID: windowID, isOnScreen: isOnScreen, reason: "cancelled")
         }
 
-        let targetSize = scaledPixelSize(for: target.value.frame.size, maxPixelSize: maxPixelSize)
-
         let captureResult = await runWithTimeout(seconds: captureTimeoutSeconds) {
             let filter = SCContentFilter(desktopIndependentWindow: target.value)
             let config = SCStreamConfiguration()
+            // 単一ウィンドウキャプチャから OS ドロップシャドウ領域と画面端クリップを除外し、
+            // ウィンドウ本体の正確な矩形とアスペクト比で取得する
+            config.ignoreShadowsSingleWindow = true
+            config.ignoreGlobalClipSingleWindow = true
+            let sourceSize = (filter.contentRect.width > 1 && filter.contentRect.height > 1)
+                ? filter.contentRect.size
+                : target.value.frame.size
+            let targetSize = scaledPixelSize(for: sourceSize, maxPixelSize: maxPixelSize)
             config.width = targetSize.width
             config.height = targetSize.height
             config.scalesToFit = true
@@ -490,27 +496,59 @@ public final class WindowCaptureService: WindowCaptureServicing {
 
         let bytesPerRow = context.bytesPerRow
         let buffer = rawData.bindMemory(to: UInt8.self, capacity: bytesPerRow * height)
-        var hasVisiblePixel = false
+        var minX = width
+        var maxX = -1
+        var minY = height
+        var maxY = -1
 
-        // 各ピクセルのアルファバイト（オフセット +3）を走査し、可視ピクセルを 1 件検知した時点で早期終了する
-        outerLoop: for y in 0..<height {
+        // 全ピクセルのアルファバイト（オフセット +3）を走査し、可視ピクセルの有無と外周の透明帯を除いた最小矩形を算出する
+        for y in 0..<height {
             let rowStart = y * bytesPerRow
+            var rowMinX = width
+            var rowMaxX = -1
             var offset = rowStart + 3
-            for _ in 0..<width {
+            for x in 0..<width {
                 if buffer[offset] >= minimumVisibleAlphaThreshold {
-                    hasVisiblePixel = true
-                    break outerLoop
+                    if rowMinX == width {
+                        rowMinX = x
+                    }
+                    rowMaxX = x
                 }
                 offset += 4
             }
+            if rowMaxX >= 0 {
+                if minY == height {
+                    minY = y
+                }
+                maxY = y
+                if rowMinX < minX {
+                    minX = rowMinX
+                }
+                if rowMaxX > maxX {
+                    maxX = rowMaxX
+                }
+            }
         }
 
-        guard hasVisiblePixel else {
+        guard maxX >= minX, maxY >= minY else {
             return .invalid(reason: transparentImageFailureReason)
         }
 
         guard let detachedImage = context.makeImage() else {
             return .invalid(reason: "bitmapCreationFailed")
+        }
+
+        // 外周に完全透明な帯（レターボックスや影余白）が含まれる場合は可視領域へ正確にトリミングする
+        if minX > 0 || minY > 0 || maxX < width - 1 || maxY < height - 1 {
+            let cropRect = CGRect(
+                x: minX,
+                y: minY,
+                width: maxX - minX + 1,
+                height: maxY - minY + 1
+            )
+            if let croppedImage = detachedImage.cropping(to: cropRect) {
+                return .valid(croppedImage)
+            }
         }
         return .valid(detachedImage)
     }

@@ -63,10 +63,18 @@ public struct StageManagerPreviewView: View {
                     ? viewModel.thumbnail(for: result.entry)
                     : nil
                 let resolvedAspect = Self.aspectRatio(for: thumbnail)
+                let fittedSize = Self.fittedSurfaceSize(
+                    for: thumbnail,
+                    within: panelState.imageBoxSize
+                )
 
                 VStack(spacing: StageManagerSidePreviewLayout.imageFooterSpacing) {
-                    previewSurface(for: result, thumbnail: thumbnail)
-                    infoFooter(for: result, badge: viewModel.stageManagerSidePreviewBadge)
+                    previewSurface(for: result, thumbnail: thumbnail, fittedSize: fittedSize)
+                    infoFooter(
+                        for: result,
+                        badge: viewModel.stageManagerSidePreviewBadge,
+                        preferredWidth: fittedSize.width
+                    )
                 }
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -87,22 +95,23 @@ public struct StageManagerPreviewView: View {
     /// - Parameters:
     ///   - result: プレビュー対象のウィンドウ検索結果
     ///   - thumbnail: メモリ上のキャプチャ画像（未取得・未許可時は nil）
+    ///   - fittedSize: アスペクト比を維持して枠内へ収めた正確な描画寸法（ポイント）
     /// - Returns: プレビュー本体ビュー
     @ViewBuilder
     internal func previewSurface(
         for result: WindowSearchResult,
-        thumbnail: NSImage?
+        thumbnail: NSImage?,
+        fittedSize: CGSize
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let boxSize = panelState.imageBoxSize
         let isClosing = viewModel.isClosingWindow(id: result.entry.id)
 
         if let thumbnail {
+            // 画像のアスペクト比に一致させた実描画サイズへ角丸クリップ・枠線・シャドウを直接適用してズレを防ぐ
             Image(nsImage: thumbnail)
                 .resizable()
                 .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: boxSize.width, height: boxSize.height)
+                .frame(width: fittedSize.width, height: fittedSize.height)
                 .overlay { closingOverlay(isClosing: isClosing) }
                 .clipShape(shape)
                 .overlay {
@@ -122,7 +131,7 @@ public struct StageManagerPreviewView: View {
                     isOnSelectedBackground: true
                 )
             }
-            .frame(width: boxSize.width, height: boxSize.height)
+            .frame(width: fittedSize.width, height: fittedSize.height)
             .overlay { closingOverlay(isClosing: isClosing) }
             .clipShape(shape)
             .overlay {
@@ -152,76 +161,44 @@ public struct StageManagerPreviewView: View {
         }
     }
 
-    /// プレビュー下部に表示する控えめな情報ヘッダ（アプリアイコン・アプリ名・タイトル・状態ラベル）
+    /// プレビュー下部に表示するウィンドウタイトルおよび状態ラベルの情報ヘッダ
     /// - Parameters:
     ///   - result: プレビュー対象のウィンドウ検索結果
     ///   - badge: 別スペース／最小化の状態ラベル（現在スペース通常表示時は nil）
+    ///   - preferredWidth: 上部キャプチャの実描画幅に合わせた目標横幅（ポイント）
     /// - Returns: 半透明ガラス調の下部情報ヘッダビュー
     internal func infoFooter(
         for result: WindowSearchResult,
-        badge: StageManagerPreviewWindowStatusBadge?
+        badge: StageManagerPreviewWindowStatusBadge?,
+        preferredWidth: CGFloat
     ) -> some View {
-        let icon = viewModel.icon(for: result.entry.pid)
-        let notificationBadge = viewModel.badgeLabel(for: result.entry)
         let language = viewModel.resolvedLanguage
         let showsHighlights = viewModel.mode == .launcher
-        let appName = result.entry.displayApplicationName(in: language)
         let windowTitle = result.entry.displayTitle(in: language)
         let footerShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
-        return HStack(spacing: 8) {
-            ZStack(alignment: .topTrailing) {
-                SwitcherRowStyling.iconView(icon: icon, fallbackSymbol: "macwindow", size: 20)
-                if let notificationBadge {
-                    NotificationBadgeView(
-                        label: notificationBadge,
-                        style: .compactInline,
-                        isOnSelectedBackground: true
-                    )
-                    .offset(x: 4, y: -4)
-                }
-            }
-
-            HStack(spacing: 5) {
-                Text(
-                    SwitcherRowStyling.highlightedText(
-                        appName,
-                        ranges: showsHighlights ? result.matchedAppNameRanges : [],
-                        fontSize: 12.5,
-                        baseWeight: .semibold,
-                        baseColor: .primary,
-                        highlightColor: .accentColor
-                    )
+        return HStack(spacing: 10) {
+            Text(
+                SwitcherRowStyling.highlightedText(
+                    windowTitle,
+                    ranges: showsHighlights ? result.matchedTitleRanges : [],
+                    fontSize: 15,
+                    baseWeight: .semibold,
+                    baseColor: .primary,
+                    highlightColor: .accentColor
                 )
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-
-                Text("·")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                Text(
-                    SwitcherRowStyling.highlightedText(
-                        windowTitle,
-                        ranges: showsHighlights ? result.matchedTitleRanges : [],
-                        fontSize: 12.5,
-                        baseWeight: .regular,
-                        baseColor: .secondary,
-                        highlightColor: .accentColor
-                    )
-                )
-                .lineLimit(1)
-                .truncationMode(viewModel.windowTitleTruncationMode.swiftUITruncationMode)
-            }
+            )
+            .lineLimit(1)
+            .truncationMode(viewModel.windowTitleTruncationMode.swiftUITruncationMode)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if let badge {
                 statusBadgeView(badge: badge, language: language)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(maxWidth: max(panelState.imageBoxSize.width, StageManagerSidePreviewLayout.preferredMinContentWidth))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .frame(maxWidth: max(preferredWidth, StageManagerSidePreviewLayout.preferredMinContentWidth))
         .background(
             footerShape
                 .fill(.ultraThinMaterial)
@@ -281,6 +258,23 @@ public struct StageManagerPreviewView: View {
         let size = image.size
         guard size.width > 0, size.height > 0 else { return nil }
         return size.width / size.height
+    }
+
+    /// プレビュー画像のアスペクト比を維持したまま指定枠内へぴったり収まる描画寸法を算出する
+    /// - Parameters:
+    ///   - image: 対象のサムネイル画像（未取得時は指定枠サイズをそのまま返す）
+    ///   - maxSize: 許容される最大枠サイズ（ポイント）
+    /// - Returns: 画像比率に一致した描画サイズ（ポイント）
+    internal static func fittedSurfaceSize(for image: NSImage?, within maxSize: CGSize) -> CGSize {
+        guard let ratio = aspectRatio(for: image), maxSize.width > 0, maxSize.height > 0 else {
+            return maxSize
+        }
+        let widthLimitedHeight = maxSize.width / ratio
+        if widthLimitedHeight <= maxSize.height {
+            return CGSize(width: maxSize.width, height: widthLimitedHeight.rounded())
+        }
+        let heightLimitedWidth = maxSize.height * ratio
+        return CGSize(width: heightLimitedWidth.rounded(), height: maxSize.height)
     }
 }
 

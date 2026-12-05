@@ -100,15 +100,17 @@ struct SwitcherStageManagerPreviewTests {
 
     /// 並列テスト負荷下でもフレークしないよう、指定条件が成立するまで短間隔で上限付き待機するヘルパー
     /// - Parameters:
-    ///   - timeout: 最大待機時間（既定値 2 秒）
+    ///   - timeout: 最大待機時間（既定値 15 秒・並列 UI テストによる MainActor 待機を吸収）
     ///   - condition: 成立を確認する判定クロージャ
     @MainActor
     private static func waitUntil(
-        timeout: Duration = .seconds(2),
+        timeout: Duration = .seconds(15),
         condition: () -> Bool
     ) async {
         let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline {
+        var attempts = 0
+        while !condition() && (ContinuousClock.now < deadline || attempts < 10) {
+            attempts += 1
             try? await Task.sleep(for: .milliseconds(10))
         }
     }
@@ -456,8 +458,14 @@ struct SwitcherStageManagerPreviewTests {
 
         var keyRestoreCount = 0
         var sidePreviewTransitions: [Bool] = []
+        var didVerifyResignSuppressionImmediately = false
         viewModel.onPanelKeyRestoreWithoutActivationNeeded = {
             keyRestoreCount += 1
+            // ライブ前面化直後の同一同期ターンで .resignedActive 抑止を検証し、並列テスト負荷による猶予期限切れを防ぐ
+            if !didVerifyResignSuppressionImmediately {
+                didVerifyResignSuppressionImmediately = true
+                viewModel.cancel(reason: .resignedActive)
+            }
         }
         viewModel.onStageManagerSidePreviewChanged = { visible in
             sidePreviewTransitions.append(visible)
@@ -472,20 +480,17 @@ struct SwitcherStageManagerPreviewTests {
         #expect(windowService.previewedWindows.isEmpty)
         #expect(windowService.restoredAfterPreviewWindows.isEmpty)
 
-        // 2. 再起動してデバウンス経過を待つと、初期選択（MRU 2 番目 w-second）がライブ前面化されること
+        // 2. 再起動してデバウンス経過を待つと、初期選択（MRU 2 番目 w-second）がライブ前面化され、
+        //    直後の .resignedActive も抑止されてパネルが開いたまま維持されること
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         await Self.waitUntil { windowService.previewedWindows.count == 1 }
         #expect(windowService.previewedWindows.map(\.id) == ["w-second"])
-        #expect(keyRestoreCount >= 1)
+        #expect(didVerifyResignSuppressionImmediately == true)
+        #expect(viewModel.mode == .normal)
+        #expect(keyRestoreCount >= 2)
         #expect(viewModel.stageManagerSidePreviewResult == nil)
 
-        // 3. ライブ前面化直後の .resignedActive は抑止されパネルが開いたまま維持されること
-        let restoreBeforeResign = keyRestoreCount
-        viewModel.cancel(reason: .resignedActive)
-        #expect(viewModel.mode == .normal)
-        #expect(keyRestoreCount == restoreBeforeResign + 1)
-
-        // 4. 別スペースウィンドウ（w-other-space）へ移動するとデバウンス後に右側プレビューが表示されること
+        // 3. 別スペースウィンドウ（w-other-space）へ移動するとデバウンス後に右側プレビューが表示されること
         viewModel.moveSelection(.down)
         await Self.waitUntil { viewModel.stageManagerSidePreviewResult?.entry.id == "w-other-space" }
         #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-other-space")
@@ -849,5 +854,127 @@ struct SwitcherStageManagerPreviewTests {
         #expect(viewModel.mode == .launcher)
         #expect(viewModel.stageManagerSidePreviewResult == nil)
         #expect(viewModel.stageManagerSidePreviewBadge == nil)
+    }
+
+    /// 外周に透明余白（レターボックス・影余白）を含むキャプチャ画像が可視領域へ正確にトリミングされることを検証する
+    @Test("WindowCaptureService.materializeAndValidateCapturedImage が外周の透明帯を除去して正確な可視矩形へトリミングする")
+    func materializeTrimsOuterTransparentMarginsWithoutFlipping() throws {
+        // 160×120 のキャンバス内で、左上 (x: 10..<110, y: 20..<90)［100×70］のみ不透明な画像を生成（右 50px・下 30px・左 10px・上 20px が透明）
+        let width = 160
+        let height = 120
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        let context = try #require(
+            CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            )
+        )
+        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+
+        // CGContext 座標系は左下原点のため、上端 20px〜下端 30px（上原点 y: 20..<90）に対応する矩形を赤で塗る
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 10, y: 30, width: 100, height: 70))
+        // 上辺（上原点 y: 20 付近）のみ青ラインを入れて上下反転していないことも確認する
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 10, y: 95, width: 100, height: 5))
+
+        let sourceImage = try #require(context.makeImage())
+        let result = WindowCaptureService.materializeAndValidateCapturedImage(sourceImage)
+
+        guard case let .valid(trimmed) = result else {
+            Issue.record("有効な可視画像が .valid として返されませんでした")
+            return
+        }
+        #expect(trimmed.width == 100)
+        #expect(trimmed.height == 70)
+
+        // トリミング後画像の上端行（y = 0）が青（B > 200, R < 20）、下端行（y = 69）が赤（R > 200, B < 20）であることを検証
+        let verifyContext = try #require(
+            CGContext(
+                data: nil,
+                width: trimmed.width,
+                height: trimmed.height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            )
+        )
+        verifyContext.draw(trimmed, in: CGRect(x: 0, y: 0, width: trimmed.width, height: trimmed.height))
+        let verifyData = try #require(verifyContext.data)
+        let pixels = verifyData.bindMemory(to: UInt8.self, capacity: verifyContext.bytesPerRow * trimmed.height)
+
+        let topPixelOffset = 0 * verifyContext.bytesPerRow + 50 * 4
+        #expect(pixels[topPixelOffset + 0] < 20)
+        #expect(pixels[topPixelOffset + 2] > 200)
+        #expect(pixels[topPixelOffset + 3] > 200)
+
+        let bottomPixelOffset = (trimmed.height - 1) * verifyContext.bytesPerRow + 50 * 4
+        #expect(pixels[bottomPixelOffset + 0] > 200)
+        #expect(pixels[bottomPixelOffset + 2] < 20)
+        #expect(pixels[bottomPixelOffset + 3] > 200)
+    }
+
+    /// StageManagerPreviewView.fittedSurfaceSize が極端なアスペクト比でも実画像比率に一致した描画サイズを返すことを検証する
+    @Test("StageManagerPreviewView.fittedSurfaceSize が枠内へ収まりつつ画像のアスペクト比と一致するサイズを返す")
+    @MainActor
+    func fittedSurfaceSizeMatchesImageAspectRatio() {
+        let maxBox = CGSize(width: 720, height: 450)
+
+        // 超横長画像（3:1）: 幅 720 に合わせて高さ 240 になること
+        let ultraWide = Self.makeDummyImage(size: CGSize(width: 1200, height: 400))
+        #expect(StageManagerPreviewView.fittedSurfaceSize(for: ultraWide, within: maxBox) == CGSize(width: 720, height: 240))
+
+        // 超縦長画像（1:2）: 高さ 450 に合わせて幅 225 になること
+        let tall = Self.makeDummyImage(size: CGSize(width: 400, height: 800))
+        #expect(StageManagerPreviewView.fittedSurfaceSize(for: tall, within: maxBox) == CGSize(width: 225, height: 450))
+
+        // 未取得（nil）時は指定枠サイズをそのまま返すこと
+        #expect(StageManagerPreviewView.fittedSurfaceSize(for: nil, within: maxBox) == maxBox)
+    }
+
+    /// 左サイドの StageManagerWindowCardView.previewContent が縦長サムネイル時に幅いっぱいへ広がらず画像比率に一致することを検証する
+    @Test("StageManagerWindowCardView.previewContent が縦長サムネイルでも実画像のアスペクト比に一致した幅で描画される")
+    @MainActor
+    func leftStageManagerCardPreviewContentFitsPortraitThumbnail() {
+        let entry = Self.makeEntry(
+            id: "w-settings",
+            cgWindowID: 901,
+            pid: 60,
+            bundleIdentifier: "com.apple.systempreferences",
+            appName: "システム設定",
+            title: "画面収録とシステムオーディオ録音",
+            isOnScreen: true
+        )
+        // システム設定のような縦長画像（幅:高さ = 1:1.34 → 高さ 134pt 時の幅は約 100pt）
+        let portraitThumbnail = Self.makeDummyImage(size: CGSize(width: 200, height: 268))
+        let card = StageManagerWindowCardView(
+            result: WindowSearchResult(entry: entry),
+            thumbnail: portraitThumbnail,
+            icon: nil,
+            badgeLabel: nil,
+            isSelected: true,
+            isHovered: false,
+            isClosing: false,
+            showsAppNameHighlight: false,
+            titleTruncationMode: .middle,
+            language: .japanese,
+            onHoverChanged: { _ in }
+        )
+
+        let hostingView = NSHostingView(
+            rootView: card.previewContent.frame(maxWidth: 232, alignment: .leading)
+        )
+        hostingView.layoutSubtreeIfNeeded()
+        let fittingSize = hostingView.fittingSize
+        // previewHeight (134pt) に対する実画像幅 (~100pt) に収まり、232pt いっぱいへ引き伸ばされないこと
+        #expect(fittingSize.height <= SwitcherStageManagerLayout.previewHeight + 1)
+        #expect(fittingSize.width >= 95 && fittingSize.width <= 105)
     }
 }
