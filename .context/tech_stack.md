@@ -146,7 +146,8 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │           ├── SwitcherListView.swift           # リスト型スイッチャー＆検索ランチャー統合ビュー
 │           ├── SwitcherPanel.swift              # 非アクティブ表示対応フローティング NSPanel ラッパー
 │           ├── SwitcherStageManagerView.swift   # ステージマネージャ型左サイドパネルビュー（スイッチャー＆ランチャー統合）
-│           └── UpdatePromptView.swift           # 新バージョン更新確認・進捗・フォールバックダイアログ
+│           ├── UpdatePromptView.swift           # 新バージョン更新確認・進捗・フォールバックダイアログ
+│           └── WindowCaptureSkeletonView.swift  # キャプチャ未取得・権限未許可時の静止型 macOS ウィンドウ風スケルトンスクリーン共通ビュー
 └── Tests/
     └── WintchCoreTests/                         # Swift Testing ユニットテストおよび Mocks/
 ```

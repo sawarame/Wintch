@@ -464,7 +464,7 @@ internal struct StageManagerWindowCardView: View {
     let result: WindowSearchResult
     /// メモリ上のキャプチャサムネイル（未取得・取得不能時は nil）
     let thumbnail: NSImage?
-    /// 所有アプリアイコン（左下オーバーレイおよび未取得プレースホルダーに使用）
+    /// 所有アプリアイコン（左下オーバーレイに使用）
     let icon: NSImage?
     /// 所有アプリの通知バッジ文字列（左下オーバーレイアイコン右上に表示、不要時は nil）
     let badgeLabel: String?
@@ -538,7 +538,7 @@ internal struct StageManagerWindowCardView: View {
             )
     }
 
-    /// キャプチャサムネイル画像または未取得時のガラス調プレースホルダー本体
+    /// キャプチャサムネイル画像または未取得時の macOS ウィンドウ風スケルトンスクリーン本体
     @ViewBuilder
     internal var previewContent: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -555,19 +555,11 @@ internal struct StageManagerWindowCardView: View {
             ZStack {
                 shape
                     .fill(.ultraThinMaterial)
-                if let icon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 48, height: 48)
-                        .opacity(0.85)
-                } else {
-                    Image(systemName: "macwindow")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 34, height: 34)
-                        .foregroundStyle(.secondary)
-                }
+                WindowCaptureSkeletonView(
+                    style: .standard,
+                    surface: .stageManager,
+                    isOnSelectedBackground: isSelected
+                )
             }
             .frame(maxWidth: .infinity)
             .frame(height: SwitcherStageManagerLayout.previewHeight)
