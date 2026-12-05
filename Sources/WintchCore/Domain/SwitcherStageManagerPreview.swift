@@ -203,7 +203,7 @@ public enum StageManagerSidePreviewLayout {
     public static let imageFooterSpacing: CGFloat = 10
 
     /// 下部情報ヘッダの目安高さ（ポイント）
-    public static let footerHeight: CGFloat = 44
+    public static let footerHeight: CGFloat = 46
 
     /// ドロップシャドウがパネル境界でクリップされないための透明外側余白（ポイント）
     public static let shadowPadding: CGFloat = 20

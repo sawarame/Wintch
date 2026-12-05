@@ -397,6 +397,10 @@ public struct SwitcherStageManagerView: View {
             icon: presentation.showsOverlayAppIcon ? viewModel.icon(for: item.result.entry.pid) : nil,
             badgeLabel: presentation.showsOverlayBadge ? viewModel.badgeLabel(for: item.result.entry) : nil,
             presentation: presentation,
+            maxPreviewWidth: SwitcherStageManagerLayout.maxPreviewWidth(
+                panelWidth: panelWidth,
+                isMultiWindowGroup: !presentation.showsOverlayAppIcon
+            ),
             isSelected: item.index == viewModel.selectedIndex,
             isHovered: viewModel.hoveredWindowID == item.result.entry.id,
             isClosing: viewModel.isClosingWindow(id: item.result.entry.id),
@@ -533,6 +537,8 @@ internal struct StageManagerWindowCardView: View {
     let badgeLabel: String?
     /// セクション内位置に応じた個別アイコン表示有無・余白・タイトル回避インセット定義
     let presentation: SwitcherStageManagerCardPresentation
+    /// カード内サムネイルが使用可能な最大横幅（ポイント）
+    let maxPreviewWidth: CGFloat
     /// 現在選択状態として強調表示するか
     let isSelected: Bool
     /// マウスカーソルがカード上にあるかどうか（`@Observable` な ViewModel 側で管理）
@@ -555,6 +561,7 @@ internal struct StageManagerWindowCardView: View {
     ///   - icon: 所有アプリアイコン（単体カード時に表示、グループ内カード時は nil）
     ///   - badgeLabel: 所有アプリの通知バッジ文字列（表示不要時は nil）
     ///   - presentation: セクション内位置に応じた表示ロール（既定は単体カード）
+    ///   - maxPreviewWidth: カード内サムネイルが使用可能な最大横幅（既定は標準パネル幅の単体カード幅）
     ///   - isSelected: 現在選択状態として強調表示する場合は true
     ///   - isHovered: マウスカーソルがカード上にある場合は true
     ///   - isClosing: 現在クローズ／終了処理を実行中の場合は true
@@ -568,6 +575,10 @@ internal struct StageManagerWindowCardView: View {
         icon: NSImage?,
         badgeLabel: String?,
         presentation: SwitcherStageManagerCardPresentation = .standalone,
+        maxPreviewWidth: CGFloat = SwitcherStageManagerLayout.maxPreviewWidth(
+            panelWidth: SwitcherPanelLayout.stageManagerPanelWidth,
+            isMultiWindowGroup: false
+        ),
         isSelected: Bool,
         isHovered: Bool,
         isClosing: Bool,
@@ -581,6 +592,7 @@ internal struct StageManagerWindowCardView: View {
         self.icon = icon
         self.badgeLabel = badgeLabel
         self.presentation = presentation
+        self.maxPreviewWidth = maxPreviewWidth
         self.isSelected = isSelected
         self.isHovered = isHovered
         self.isClosing = isClosing
@@ -654,6 +666,7 @@ internal struct StageManagerWindowCardView: View {
                 x: 2,
                 y: visualState.shadowYOffset
             )
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// キャプチャサムネイル画像または未取得時の macOS ウィンドウ風スケルトンスクリーン本体
@@ -661,11 +674,16 @@ internal struct StageManagerWindowCardView: View {
     internal var previewContent: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         if let thumbnail {
+            let fittedSize = SwitcherStageManagerLayout.fittedThumbnailSize(
+                imageSize: thumbnail.size,
+                maxWidth: maxPreviewWidth,
+                maxHeight: SwitcherStageManagerLayout.previewHeight
+            )
+            // 元画像比率と完全一致する実描画サイズへ角丸クリップ・枠線・クローズオーバーレイを適用し、縦長ウィンドウでも枠が右へはみ出さないようにする
             Image(nsImage: thumbnail)
                 .resizable()
                 .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: SwitcherStageManagerLayout.previewHeight, alignment: .leading)
+                .frame(width: fittedSize.width, height: fittedSize.height)
                 .overlay { closingOverlay }
                 .clipShape(shape)
                 .overlay { thumbnailBorderOverlay(shape: shape) }
