@@ -294,14 +294,18 @@ public struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if viewModel.normalDisplayStyle == .capture {
+            if viewModel.normalDisplayStyle.usesCapture {
                 if viewModel.screenRecordingStatus == .denied {
                     screenRecordingDeniedGuideView
                 } else {
-                    Text(strings.settingsNormalCaptureDescription)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        viewModel.normalDisplayStyle == .stageManager
+                            ? strings.settingsNormalStageManagerDescription
+                            : strings.settingsNormalCaptureDescription
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -348,14 +352,18 @@ public struct SettingsView: View {
 
             Toggle(strings.groupByAppToggle, isOn: launcherGroupingBinding)
 
-            if viewModel.launcherDisplayStyle == .capture {
+            if viewModel.launcherDisplayStyle.usesCapture {
                 if viewModel.screenRecordingStatus == .denied {
                     screenRecordingDeniedGuideView
                 } else {
-                    Text(strings.settingsLauncherCaptureDescription)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        viewModel.launcherDisplayStyle == .stageManager
+                            ? strings.settingsLauncherStageManagerDescription
+                            : strings.settingsLauncherCaptureDescription
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

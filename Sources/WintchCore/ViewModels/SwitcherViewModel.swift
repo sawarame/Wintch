@@ -94,28 +94,29 @@ public final class SwitcherViewModel {
         mode == .normal && normalDisplayStyle.usesGridLayout
     }
 
-    /// 現在の表示モード・表示形式・グルーピング設定に応じたパネルの垂直配置スタイル
-    /// 通常スイッチャーのキャプチャ表示型はグルーピング ON/OFF ともに画面中央に配置し、それ以外は上寄せ配置とする
+    /// 現在の表示モード・表示形式・グルーピング設定に応じたパネルの配置スタイル
+    /// 通常スイッチャーのキャプチャ表示型は画面中央、ステージマネージャ型は通常スイッチャーが左端中央・検索ランチャーが左端上寄せ、それ以外は上寄せ中央配置とする
     public var panelVerticalPlacement: SwitcherPanelVerticalPlacement {
         SwitcherPanelLayout.verticalPlacement(
             mode: mode,
             normalDisplayStyle: normalDisplayStyle,
+            launcherDisplayStyle: launcherDisplayStyle,
             isNormalSwitcherGroupedByApp: isNormalSwitcherGroupedByApp
         )
     }
 
-    /// 通常スイッチャーまたは検索ランチャーのいずれかでキャプチャ表示型が選択されているか
+    /// 通常スイッチャーまたは検索ランチャーのいずれかでキャプチャを使用する表示形式（キャプチャ表示型／ステージマネージャ型）が選択されているか
     public var usesCaptureDisplayStyle: Bool {
-        normalDisplayStyle == .capture || launcherDisplayStyle == .capture
+        normalDisplayStyle.usesCapture || launcherDisplayStyle.usesCapture
     }
 
     /// 現在の表示モードでキャプチャ表示が有効かどうか
     public var isCaptureActiveForCurrentMode: Bool {
         switch mode {
         case .normal:
-            normalDisplayStyle == .capture
+            normalDisplayStyle.usesCapture
         case .launcher:
-            launcherDisplayStyle == .capture
+            launcherDisplayStyle.usesCapture
         case .inactive:
             false
         }
@@ -126,6 +127,9 @@ public final class SwitcherViewModel {
 
     /// キャプチャ表示型における画面収録権限の許可状態（未許可時はバナー案内とプレースホルダー表示へフォールバック）
     public private(set) var isScreenRecordingGranted: Bool = true
+
+    /// ステージマネージャ型で現在マウスホバー中のウィンドウ ID（未ホバー時・閉鎖時は nil）
+    public private(set) var hoveredWindowID: String?
 
     /// アイコン型・キャプチャ表示型グリッドで現在適用中の 1 行あたり列数（上下矢印の行間移動計算に使用）
     public private(set) var gridColumnCount: Int = 1
@@ -438,6 +442,18 @@ public final class SwitcherViewModel {
         scheduleInstalledAppsRefresh()
     }
 
+    /// ステージマネージャ型のカードホバー状態を更新する
+    /// - Parameters:
+    ///   - windowID: ホバー状態が変化したウィンドウ ID
+    ///   - isHovered: ホバー開始時は true、離脱時は false
+    public func updateHoveredWindow(id windowID: String, isHovered: Bool) {
+        if isHovered {
+            hoveredWindowID = windowID
+        } else if hoveredWindowID == windowID {
+            hoveredWindowID = nil
+        }
+    }
+
     /// 権限剥奪・監視停止・アプリ終了時に進行中のキャプチャタスク・切り替え待機タスクを即座にキャンセルしキャッシュを全破棄する
     public func stopCaptureWork() {
         cancelPendingActivation()
@@ -452,7 +468,7 @@ public final class SwitcherViewModel {
         if !usesCaptureDisplayStyle {
             cancelPendingActivation()
             clearCaptureState(clearServiceCache: true)
-        } else if style != .capture {
+        } else if !style.usesCapture {
             if mode == .normal {
                 clearCaptureState(clearServiceCache: false)
             }
@@ -473,7 +489,7 @@ public final class SwitcherViewModel {
         if !usesCaptureDisplayStyle {
             cancelPendingActivation()
             clearCaptureState(clearServiceCache: true)
-        } else if style != .capture {
+        } else if !style.usesCapture {
             if mode == .launcher {
                 clearCaptureState(clearServiceCache: false)
             }
@@ -1278,6 +1294,7 @@ public final class SwitcherViewModel {
             ) ?? 0
         }
         presentationGeneration += 1
+        hoveredWindowID = nil
         let activeDragSession = isDragSession && targetMode == .normal
         isDragSessionForCurrentPresentation = activeDragSession
         shouldActivateAppForCurrentSession = targetMode == .launcher
@@ -1287,8 +1304,8 @@ public final class SwitcherViewModel {
             ? .launcher
             : (activeDragSession ? .dragNormal : .normal)
 
-        let shouldUseCapture = (targetMode == .normal && normalDisplayStyle == .capture)
-            || (targetMode == .launcher && launcherDisplayStyle == .capture)
+        let shouldUseCapture = (targetMode == .normal && normalDisplayStyle.usesCapture)
+            || (targetMode == .launcher && launcherDisplayStyle.usesCapture)
         if targetMode == .normal && normalDisplayStyle.usesGridLayout {
             recalculateGridColumnCount()
         }
@@ -1364,6 +1381,7 @@ public final class SwitcherViewModel {
         keepInFlightCaptureForPendingActivation: Bool = false
     ) {
         presentationGeneration += 1
+        hoveredWindowID = nil
         closingWindowIDs.removeAll()
         activeCloseRequestCount = 0
         didSuppressResignActiveDuringCloseRequest = false

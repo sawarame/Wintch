@@ -1,0 +1,775 @@
+import SwiftUI
+
+/// 画面左端に薄い灰色のグラデーション背景の上でウィンドウキャプチャを 3D パース表示し、左下にアプリアイコンを重ねるステージマネージャ型ビュー
+public struct SwitcherStageManagerView: View {
+    /// 現在の外観モード（ライト／ダークに応じて背面グレーグラデーションの濃度を調整）
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// スイッチャーの状態管理を行う ViewModel
+    private let viewModel: SwitcherViewModel
+
+    /// コンテンツサイズ変化時にパネル側へリサイズを通知するコールバック
+    private let onContentSizeChanged: ((CGSize) -> Void)?
+
+    /// 最上部（上部余白を含む y == 0）へ確実に復帰するための固定スクロールアンカー ID
+    private static let topScrollAnchorID = "__wintch_stage_manager_top_anchor__"
+
+    /// ステージマネージャ型ビューを初期化する
+    /// - Parameters:
+    ///   - viewModel: スイッチャー ViewModel
+    ///   - onContentSizeChanged: コンテンツサイズ変化時の通知クロージャ
+    public init(
+        viewModel: SwitcherViewModel,
+        onContentSizeChanged: ((CGSize) -> Void)? = nil
+    ) {
+        self.viewModel = viewModel
+        self.onContentSizeChanged = onContentSizeChanged
+    }
+
+    /// 検索文字列の双方向バインディング
+    private var searchQueryBinding: Binding<String> {
+        Binding(
+            get: { viewModel.searchQuery },
+            set: { viewModel.updateSearchQuery($0) }
+        )
+    }
+
+    /// 画面収録権限未許可バナーを表示すべきかどうか
+    private var showsScreenRecordingPermissionBanner: Bool {
+        viewModel.isCaptureActiveForCurrentMode && !viewModel.isScreenRecordingGranted
+    }
+
+    /// アクティブディスプレイ幅に応じた左サイドパネルの横幅
+    internal var panelWidth: CGFloat {
+        SwitcherPanelLayout.stageManagerPanelWidth(
+            availableScreenWidth: viewModel.availableScreenSize.width
+        )
+    }
+
+    /// アクティブディスプレイ高さおよび上部ヘッダ有無に応じたスクロール領域の最大高さ
+    internal var maxScrollHeight: CGFloat {
+        SwitcherPanelLayout.maxStageManagerScrollHeight(
+            availableScreenHeight: viewModel.availableScreenSize.height,
+            hasSearchHeader: viewModel.mode == .launcher,
+            hasPermissionBanner: showsScreenRecordingPermissionBanner
+        )
+    }
+
+    /// 現在の表示モードでアプリグルーピング表示が有効かどうか
+    private var isGrouped: Bool {
+        viewModel.isGroupingActiveForCurrentMode && !viewModel.displayedGroups.isEmpty
+    }
+
+    /// 表示対象のウィンドウセクション配列
+    internal var sections: [SwitcherStageManagerSection] {
+        SwitcherStageManagerLayout.buildSections(
+            windowResults: viewModel.displayedResults,
+            windowGroups: isGrouped ? viewModel.displayedGroups : nil
+        )
+    }
+
+    /// 確実に最大高さへ到達するため固定高さ＋遅延スタックを使うべきかどうか
+    private var usesFixedMaxScrollHeight: Bool {
+        SwitcherStageManagerLayout.shouldUseFixedMaxScrollHeight(
+            sections: sections,
+            appLaunchCount: viewModel.displayedAppResults.count,
+            hasLaunchSectionHeader: viewModel.isShowingLaunchCandidates,
+            maxScrollHeight: maxScrollHeight
+        )
+    }
+
+    /// ビューの本体構築（左端から右方向へ滑らかに溶ける薄い灰色のグラデーション背景の上にカードや検索欄を浮かせる）
+    public var body: some View {
+        VStack(spacing: 8) {
+            if viewModel.mode == .launcher {
+                searchHeaderView
+                    .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
+                    .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
+                    .padding(.top, 12)
+            }
+
+            if showsScreenRecordingPermissionBanner {
+                permissionBannerView
+                    .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
+                    .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
+                    .padding(.top, viewModel.mode == .launcher ? 0 : 12)
+            }
+
+            if let emptyState = viewModel.emptyState {
+                emptyResultView(for: emptyState)
+                    .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
+                    .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
+                    .padding(.bottom, 16)
+            } else {
+                stageScrollView
+            }
+        }
+        .frame(width: panelWidth)
+        .background(stageBackdropGradient)
+        .background(
+            GeometryReader { proxy in
+                let roundedSize = CGSize(
+                    width: proxy.size.width.rounded(),
+                    height: proxy.size.height.rounded()
+                )
+                Color.clear
+                    .onChange(of: roundedSize, initial: true) { _, newSize in
+                        onContentSizeChanged?(newSize)
+                    }
+            }
+        )
+    }
+
+    /// デスクトップの視認性確保のため、画面左端から右方向および上下端へ向かって滑らかに透明へ溶ける薄い灰色のグラデーション背景
+    private var stageBackdropGradient: some View {
+        let baseWhite: Double = colorScheme == .dark ? 0.24 : 0.48
+        let leadingOpacity: Double = colorScheme == .dark ? 0.50 : 0.36
+        let midOpacity: Double = colorScheme == .dark ? 0.34 : 0.24
+        let trailingOpacity: Double = colorScheme == .dark ? 0.12 : 0.08
+
+        return LinearGradient(
+            stops: [
+                .init(color: Color(white: baseWhite, opacity: leadingOpacity), location: 0.0),
+                .init(color: Color(white: baseWhite, opacity: midOpacity), location: 0.58),
+                .init(color: Color(white: baseWhite, opacity: trailingOpacity), location: 0.84),
+                .init(color: Color(white: baseWhite, opacity: 0.0), location: 1.0)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .mask {
+            // 上下端も柔らかくフェードさせ、四角い境界線が出ないようにする
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .black, location: 0.06),
+                    .init(color: .black, location: 0.94),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// ランチャーモード最上部に独立して浮かぶ半透明ガラス調の検索入力バー
+    private var searchHeaderView: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            LauncherSearchField(
+                text: searchQueryBinding,
+                isActive: viewModel.mode == .launcher,
+                placeholder: viewModel.strings.launcherSearchPlaceholder,
+                onMoveSelection: { direction in
+                    viewModel.moveSelection(direction)
+                },
+                onConfirm: {
+                    viewModel.confirmSelection()
+                },
+                onCancel: {
+                    viewModel.cancel(reason: .cancelled)
+                }
+            )
+            .frame(height: 24)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(floatingGlassSurface(cornerRadius: 12))
+    }
+
+    /// 画面収録権限が未許可のときに独立して浮かぶ非インタラクティブな警告バナー
+    internal var permissionBannerView: some View {
+        ScreenRecordingPermissionBannerView(
+            message: viewModel.strings.screenRecordingDeniedBanner,
+            horizontalPadding: 10
+        )
+        .background(floatingGlassSurface(cornerRadius: 10))
+    }
+
+    /// 候補 0 件時の独立フロート案内表示
+    /// - Parameter state: 現在の空状態種別
+    /// - Returns: 左サイドパネル幅に収まる空状態案内ビュー
+    private func emptyResultView(for state: LauncherEmptyState) -> some View {
+        HStack {
+            Spacer(minLength: 0)
+            Text(state.message(in: viewModel.resolvedLanguage))
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 18)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .background(floatingGlassSurface(cornerRadius: 12))
+    }
+
+    /// 検索欄・バナー・起動候補など個別パーツに適用する半透明ガラス調サーフェス
+    /// - Parameter cornerRadius: 角丸半径（ポイント）
+    /// - Returns: ガラス調の背景・細枠・影を備えたサーフェスビュー
+    private func floatingGlassSurface(cornerRadius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(.ultraThinMaterial)
+            .overlay {
+                ZStack {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(.black.opacity(0.16), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: max(cornerRadius - 1, 0), style: .continuous)
+                        .strokeBorder(.white.opacity(0.22), lineWidth: 1)
+                        .padding(1)
+                }
+            }
+            .shadow(color: .black.opacity(0.22), radius: 8, x: 0, y: 3)
+    }
+
+    /// 縦 1 列の 3D ウィンドウキャプチャ一覧および（ランチャー時の）アプリ起動候補を表示する透過スクロール領域
+    private var stageScrollView: some View {
+        let currentSections = sections
+
+        return ScrollViewReader { proxy in
+            Group {
+                if usesFixedMaxScrollHeight {
+                    // 最大高さへ達する件数時は固定高さ＋LazyVStack として再計測循環を遮断する
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            topScrollAnchorView
+                            LazyVStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                                stageContentBlocks(sections: currentSections)
+                            }
+                            .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
+                            .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
+                            .padding(.bottom, SwitcherStageManagerLayout.scrollVerticalPadding)
+                        }
+                    }
+                    .frame(height: maxScrollHeight)
+                } else {
+                    // 少数件数時は非遅延 VStack で 1 パス確定計測し、高さ振動を防ぐ
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            topScrollAnchorView
+                            VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                                stageContentBlocks(sections: currentSections)
+                            }
+                            .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
+                            .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
+                            .padding(.bottom, SwitcherStageManagerLayout.scrollVerticalPadding)
+                        }
+                    }
+                    .frame(maxHeight: maxScrollHeight)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .onAppear {
+                scrollToSelectedItem(using: proxy, animated: false)
+            }
+            .onChange(of: viewModel.selectedIndex) { _, newIndex in
+                scrollToItem(at: newIndex, using: proxy, animated: true)
+            }
+            .onChange(of: viewModel.searchQuery) { _, _ in
+                scrollToSelectedItem(using: proxy, animated: false)
+                DispatchQueue.main.async {
+                    scrollToSelectedItem(using: proxy, animated: false)
+                }
+            }
+            .onChange(of: viewModel.mode) { _, newMode in
+                guard newMode != .inactive else { return }
+                scrollToSelectedItem(using: proxy, animated: false)
+            }
+        }
+    }
+
+    /// 上部余白を兼ねる最上部復帰用スクロールアンカー
+    private var topScrollAnchorView: some View {
+        Color.clear
+            .frame(height: SwitcherStageManagerLayout.scrollVerticalPadding)
+            .id(Self.topScrollAnchorID)
+    }
+
+    /// ウィンドウセクション一覧とランチャーのアプリ起動候補セクションを描画する
+    /// - Parameter sections: 構築済みのウィンドウセクション配列
+    @ViewBuilder
+    private func stageContentBlocks(sections: [SwitcherStageManagerSection]) -> some View {
+        ForEach(sections) { section in
+            sectionView(for: section)
+        }
+
+        if viewModel.isShowingLaunchCandidates {
+            VStack(alignment: .leading, spacing: 6) {
+                appLaunchSectionHeader(title: viewModel.launchSectionHeaderTitle)
+
+                VStack(spacing: 4) {
+                    ForEach(Array(viewModel.displayedAppResults.enumerated()), id: \.element.id) { appOffset, appResult in
+                        let unifiedIndex = viewModel.displayedResults.count + appOffset
+                        StageManagerAppLaunchRowView(
+                            result: appResult,
+                            icon: viewModel.icon(forAppURL: appResult.app.bundleURL),
+                            badgeLabel: viewModel.badgeLabel(for: appResult.app),
+                            isSelected: unifiedIndex == viewModel.selectedIndex,
+                            launchBadgeTitle: viewModel.strings.launcherLaunchBadge
+                        )
+                        .id(SwitcherStageManagerLayout.appLaunchScrollID(for: appResult.id))
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            viewModel.selectAndActivate(at: unifiedIndex)
+                        }
+                    }
+                }
+            }
+            .padding(8)
+            .background(floatingGlassSurface(cornerRadius: 12))
+        }
+    }
+
+    /// 単体ウィンドウまたは複数ウィンドウグループの 1 セクションを構築する
+    /// - Parameter section: 描画対象のセクションモデル
+    /// - Returns: グルーピング有無に応じたセクションビュー
+    @ViewBuilder
+    private func sectionView(for section: SwitcherStageManagerSection) -> some View {
+        if section.isMultiWindowGroup {
+            let isGroupHighlighted = section.containsSelectedIndex(viewModel.selectedIndex)
+            VStack(spacing: SwitcherStageManagerLayout.groupCardSpacing) {
+                ForEach(Array(section.items.enumerated()), id: \.element.id) { offset, item in
+                    // 通知バッジはアプリ単位のため、グループ内では先頭カードの左下アイコン右上へ 1 つに集約する
+                    windowCard(for: item, showsOverlayBadge: offset == 0)
+                }
+            }
+            .padding(SwitcherStageManagerLayout.groupInnerPadding)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(
+                        isGroupHighlighted
+                            ? Color.accentColor.opacity(0.16)
+                            : Color.black.opacity(0.18)
+                    )
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        isGroupHighlighted
+                            ? Color.accentColor.opacity(0.65)
+                            : Color.white.opacity(0.20),
+                        lineWidth: isGroupHighlighted ? 1.5 : 1.0
+                    )
+            }
+        } else if let item = section.items.first {
+            // 単体ウィンドウおよびグルーピング OFF 時は外枠背景を一切持たず、3D キャプチャ＋左下アイコンのみを浮かせる
+            windowCard(for: item, showsOverlayBadge: true)
+        }
+    }
+
+    /// 個別ウィンドウカードを生成してタップ・ホバー操作を接続する
+    /// - Parameters:
+    ///   - item: 描画対象のウィンドウカード項目
+    ///   - showsOverlayBadge: 左下オーバーレイアイコン右上に通知バッジを表示するかどうか（複数ウィンドウグループでは上部見出しに集約）
+    /// - Returns: インタラクション接続済みのステージマネージャカードビュー
+    private func windowCard(
+        for item: SwitcherStageManagerCardItem,
+        showsOverlayBadge: Bool
+    ) -> some View {
+        StageManagerWindowCardView(
+            result: item.result,
+            thumbnail: viewModel.isCaptureActiveForCurrentMode
+                ? viewModel.thumbnail(for: item.result.entry)
+                : nil,
+            icon: viewModel.icon(for: item.result.entry.pid),
+            badgeLabel: showsOverlayBadge ? viewModel.badgeLabel(for: item.result.entry) : nil,
+            isSelected: item.index == viewModel.selectedIndex,
+            isHovered: viewModel.hoveredWindowID == item.result.entry.id,
+            isClosing: viewModel.isClosingWindow(id: item.result.entry.id),
+            showsAppNameHighlight: viewModel.mode == .launcher && !item.result.matchedAppNameRanges.isEmpty,
+            titleTruncationMode: viewModel.windowTitleTruncationMode.swiftUITruncationMode,
+            language: viewModel.resolvedLanguage,
+            onHoverChanged: { hovering in
+                viewModel.updateHoveredWindow(id: item.result.entry.id, isHovered: hovering)
+            }
+        )
+        .id(item.id)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            viewModel.selectAndActivate(at: item.index)
+        }
+    }
+
+    /// ランチャーのアプリ起動候補セクション見出し
+    /// - Parameter title: セクション見出し文言
+    /// - Returns: セクション見出しビュー
+    private func appLaunchSectionHeader(title: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "arrow.up.forward.app")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    /// 現在選択中の項目へスクロール位置を追従させる
+    /// - Parameters:
+    ///   - proxy: 制御対象の `ScrollViewProxy`
+    ///   - animated: 短いアニメーションを適用する場合は true
+    private func scrollToSelectedItem(using proxy: ScrollViewProxy, animated: Bool) {
+        scrollToItem(at: viewModel.selectedIndex, using: proxy, animated: animated)
+    }
+
+    /// 指定インデックスに対応するウィンドウカードまたはアプリ起動候補へスクロール位置を追従させる
+    /// - Parameters:
+    ///   - index: 対象の統一インデックス
+    ///   - proxy: 制御対象の `ScrollViewProxy`
+    ///   - animated: 短いアニメーションを適用する場合は true
+    private func scrollToItem(at index: Int, using proxy: ScrollViewProxy, animated: Bool) {
+        let hasContent = !viewModel.displayedResults.isEmpty || viewModel.isShowingLaunchCandidates
+        let targetID: String
+        let anchor: UnitPoint
+        if index == 0, hasContent {
+            targetID = Self.topScrollAnchorID
+            anchor = .top
+        } else if let resolvedID = SwitcherStageManagerLayout.scrollTargetID(
+            for: index,
+            windowResults: viewModel.displayedResults,
+            appResults: viewModel.displayedAppResults,
+            isShowingLaunchCandidates: viewModel.isShowingLaunchCandidates
+        ) {
+            targetID = resolvedID
+            anchor = .center
+        } else {
+            return
+        }
+
+        if animated {
+            withAnimation(.easeOut(duration: 0.08)) {
+                proxy.scrollTo(targetID, anchor: anchor)
+            }
+        } else {
+            proxy.scrollTo(targetID, anchor: anchor)
+        }
+    }
+}
+
+/// ステージマネージャ型の 1 ウィンドウ分カード
+/// 外枠背景を持たず、ウィンドウキャプチャ自体を 3D パース表示し、左下角に正面向きのアプリアイコンを重ねて表示する
+internal struct StageManagerWindowCardView: View {
+    /// OS の「視差効果を減らす」アクセシビリティ設定
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 表示対象のウィンドウ検索結果
+    let result: WindowSearchResult
+    /// メモリ上のキャプチャサムネイル（未取得・取得不能時は nil）
+    let thumbnail: NSImage?
+    /// 所有アプリアイコン（左下オーバーレイおよび未取得プレースホルダーに使用）
+    let icon: NSImage?
+    /// 所有アプリの通知バッジ文字列（左下オーバーレイアイコン右上に表示、不要時は nil）
+    let badgeLabel: String?
+    /// 現在選択状態として強調表示するか
+    let isSelected: Bool
+    /// マウスカーソルがカード上にあるかどうか（`@Observable` な ViewModel 側で管理）
+    let isHovered: Bool
+    /// 現在クローズ／終了処理を実行中かどうか
+    let isClosing: Bool
+    /// 検索ランチャーでアプリ名に一致文字があるためタイトル横へ併記するか
+    let showsAppNameHighlight: Bool
+    /// ウィンドウタイトルに適用する省略位置モード
+    let titleTruncationMode: Text.TruncationMode
+    /// 補助表示テキストに使用する解決済み言語
+    let language: ResolvedAppLanguage
+    /// ホバー状態変化時の通知コールバック
+    let onHoverChanged: (Bool) -> Void
+
+    /// 現在の状態に応じた 3D 傾き・拡大率・影パラメータ
+    private var visualState: SwitcherStageManagerCardVisualState {
+        SwitcherStageManagerCardVisualState.resolve(
+            isSelected: isSelected,
+            isHovered: isHovered,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    /// カードビューの本体構築
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            // レイヤー 1: ウィンドウキャプチャ自体を左辺軸の 3D パースで描画（余計な外枠ボックスなし）
+            perspectiveThumbnailLayer
+                .padding(.leading, 8)
+                .padding(.bottom, SwitcherStageManagerLayout.cardBottomOverhang)
+
+            // レイヤー 2: 左下角に正面向きで重なるアプリアイコン（本家ステージマネージャ風）＋右下タイトルカプセル
+            HStack(alignment: .bottom, spacing: 6) {
+                overlayAppIconView
+                floatingTitlePill
+                Spacer(minLength: 0)
+            }
+            .padding(.bottom, 2)
+        }
+        .frame(
+            maxWidth: .infinity,
+            minHeight: SwitcherStageManagerLayout.cardBodyHeight,
+            alignment: .bottomLeading
+        )
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        .onHover { hovering in
+            onHoverChanged(hovering)
+        }
+    }
+
+    /// 3D パースおよび選択強調枠を適用したウィンドウキャプチャ本体
+    private var perspectiveThumbnailLayer: some View {
+        previewContent
+            .scaleEffect(visualState.scale, anchor: .leading)
+            .rotation3DEffect(
+                .degrees(visualState.rotationDegrees),
+                axis: (x: 0, y: 1, z: 0),
+                anchor: .leading,
+                perspective: SwitcherStageManagerLayout.cardPerspective
+            )
+            .shadow(
+                color: .black.opacity(isSelected ? 0.38 : 0.28),
+                radius: visualState.shadowRadius,
+                x: 2,
+                y: visualState.shadowYOffset
+            )
+    }
+
+    /// キャプチャサムネイル画像または未取得時のガラス調プレースホルダー本体
+    @ViewBuilder
+    internal var previewContent: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        if let thumbnail {
+            Image(nsImage: thumbnail)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: SwitcherStageManagerLayout.previewHeight, alignment: .leading)
+                .overlay { closingOverlay }
+                .clipShape(shape)
+                .overlay { thumbnailBorderOverlay(shape: shape) }
+        } else {
+            ZStack {
+                shape
+                    .fill(.ultraThinMaterial)
+                if let icon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 48, height: 48)
+                        .opacity(0.85)
+                } else {
+                    Image(systemName: "macwindow")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 34, height: 34)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: SwitcherStageManagerLayout.previewHeight)
+            .overlay { closingOverlay }
+            .clipShape(shape)
+            .overlay { thumbnailBorderOverlay(shape: shape) }
+        }
+    }
+
+    /// ウィンドウ終了処理中の半透明暗色オーバーレイおよびスピナー
+    @ViewBuilder
+    private var closingOverlay: some View {
+        if isClosing {
+            ZStack {
+                Color.black.opacity(0.38)
+                SwitcherClosingIndicatorView(
+                    usesLightAppearance: true,
+                    controlSize: .regular
+                )
+            }
+        }
+    }
+
+    /// サムネイルの選択・ホバー状態に応じた縁取りオーバーレイ
+    /// - Parameter shape: 角丸長方形シェイプ
+    /// - Returns: 状態に応じたストロークオーバーレイ
+    @ViewBuilder
+    private func thumbnailBorderOverlay(shape: RoundedRectangle) -> some View {
+        if isSelected {
+            ZStack {
+                shape
+                    .strokeBorder(Color.accentColor, lineWidth: 2.5)
+                shape
+                    .strokeBorder(.white.opacity(0.55), lineWidth: 1)
+                    .padding(2)
+            }
+        } else if isHovered {
+            shape
+                .strokeBorder(.white.opacity(0.45), lineWidth: 1.5)
+        } else {
+            shape
+                .strokeBorder(.white.opacity(0.20), lineWidth: 0.75)
+        }
+    }
+
+    /// サムネイルの左下角に重なって表示される正面向きのアプリアイコン（通知バッジ付き）
+    private var overlayAppIconView: some View {
+        let iconSize = SwitcherStageManagerLayout.overlayAppIconSize
+        return Group {
+            if let icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: iconSize, height: iconSize)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    Image(systemName: "macwindow")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 22, height: 22)
+                        .foregroundStyle(.primary)
+                }
+                .frame(width: iconSize, height: iconSize)
+            }
+        }
+        .shadow(color: .black.opacity(0.34), radius: 5, x: 0, y: 2)
+        .overlay(alignment: .topTrailing) {
+            if let badgeLabel {
+                NotificationBadgeView(
+                    label: badgeLabel,
+                    style: .compactInline,
+                    isOnSelectedBackground: true
+                )
+                .offset(x: 4, y: -4)
+            }
+        }
+    }
+
+    /// 左下アプリアイコンの右隣に配置する背景透過でも視認しやすいコンパクトなタイトルカプセル
+    private var floatingTitlePill: some View {
+        HStack(spacing: 4) {
+            if showsAppNameHighlight {
+                Text(
+                    SwitcherRowStyling.highlightedText(
+                        result.entry.displayApplicationName(in: language),
+                        ranges: result.matchedAppNameRanges,
+                        fontSize: 10.5,
+                        baseWeight: .semibold,
+                        baseColor: .white.opacity(0.92),
+                        highlightColor: isSelected ? .white : .accentColor
+                    )
+                )
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+
+                Text("·")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+
+            Text(
+                SwitcherRowStyling.highlightedText(
+                    result.entry.displayTitle(in: language),
+                    ranges: result.matchedTitleRanges,
+                    fontSize: 10.5,
+                    baseWeight: isSelected ? .semibold : .medium,
+                    baseColor: .white,
+                    highlightColor: isSelected ? .white : .accentColor
+                )
+            )
+            .lineLimit(1)
+            .truncationMode(titleTruncationMode)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(isSelected ? Color.accentColor.opacity(0.92) : Color.black.opacity(0.56))
+        )
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(.white.opacity(isSelected ? 0.45 : 0.18), lineWidth: 0.75)
+        }
+        .shadow(color: .black.opacity(0.24), radius: 4, x: 0, y: 2)
+    }
+}
+
+/// ステージマネージャ型検索ランチャー下部に配置するコンパクトなアプリ起動候補行
+private struct StageManagerAppLaunchRowView: View {
+    /// 表示対象のアプリ検索結果項目
+    let result: AppSearchResult
+    /// アプリケーションアイコン画像
+    let icon: NSImage?
+    /// アプリケーションの通知バッジ文字列（バッジなし・設定 OFF 時は nil）
+    let badgeLabel: String?
+    /// 現在選択状態として強調表示するか
+    let isSelected: Bool
+    /// 右端に表示するローカライズ済み「起動」バッジ文言
+    let launchBadgeTitle: String
+
+    /// コンパクト行ビューの本体構築
+    var body: some View {
+        HStack(spacing: 8) {
+            SwitcherRowStyling.iconView(icon: icon, fallbackSymbol: "app", size: 22)
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                    Text(
+                        SwitcherRowStyling.highlightedText(
+                            result.app.displayName,
+                            ranges: result.matchedDisplayNameRanges,
+                            fontSize: 12,
+                            baseWeight: .semibold,
+                            baseColor: isSelected ? .white : .primary,
+                            highlightColor: isSelected ? .white : .accentColor
+                        )
+                    )
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                    if let badgeLabel {
+                        NotificationBadgeView(
+                            label: badgeLabel,
+                            style: .compactInline,
+                            isOnSelectedBackground: isSelected
+                        )
+                    }
+                }
+
+                if !result.app.alternateName.isEmpty {
+                    Text(
+                        SwitcherRowStyling.highlightedText(
+                            result.app.alternateName,
+                            ranges: result.matchedAlternateNameRanges,
+                            fontSize: 10.5,
+                            baseWeight: .regular,
+                            baseColor: isSelected ? .white.opacity(0.88) : .secondary,
+                            highlightColor: isSelected ? .white : .accentColor
+                        )
+                    )
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            Text(launchBadgeTitle)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(isSelected ? .white.opacity(0.95) : .secondary)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(isSelected ? Color.white.opacity(0.22) : Color.primary.opacity(0.08))
+                )
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(SwitcherRowStyling.rowBackground(isSelected: isSelected))
+    }
+}

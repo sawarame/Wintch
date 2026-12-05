@@ -144,9 +144,9 @@ public final class SettingsViewModel {
     /// 画面収録権限状態（通常スイッチャーまたは検索ランチャーのいずれかでキャプチャ表示型が選択されている場合のみ確認対象となる）
     public private(set) var screenRecordingStatus: ScreenRecordingPermissionStatus = .denied
 
-    /// 通常スイッチャーまたは検索ランチャーのいずれかでキャプチャ表示型が選択されているか
+    /// 通常スイッチャーまたは検索ランチャーのいずれかでキャプチャを使用する表示形式（キャプチャ表示型／ステージマネージャ型）が選択されているか
     public var usesCaptureDisplayStyle: Bool {
-        normalDisplayStyle == .capture || launcherDisplayStyle == .capture
+        normalDisplayStyle.usesCapture || launcherDisplayStyle.usesCapture
     }
 
     /// 通常スイッチャーの表示形式が変更された際に上位コーディネーターへ通知するコールバック
@@ -249,7 +249,7 @@ public final class SettingsViewModel {
         self.isLaunchAtLoginEnabled = launchAtLoginService.isEnabled
         self.isAutoCheckForUpdatesEnabled = preferencesStore.loadAutoCheckForUpdates()
         self.permissionStatus = permissionService.currentStatus()
-        if loadedStyle == .capture || loadedLauncherStyle == .capture {
+        if loadedStyle.usesCapture || loadedLauncherStyle.usesCapture {
             self.screenRecordingStatus = screenRecordingPermissionService?.currentStatus() ?? .denied
         }
     }

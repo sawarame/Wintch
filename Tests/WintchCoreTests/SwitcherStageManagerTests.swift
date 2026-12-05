@@ -1,0 +1,566 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import SwiftUI
+import Testing
+@testable import WintchCore
+
+/// ステージマネージャ型表示形式（ドメイン・配置・リサイズ・オプトイン権限・ViewModel・ビュー描画）を検証するテストスイート
+@Suite("ステージマネージャ型表示形式テスト")
+struct SwitcherStageManagerTests {
+    /// テスト用のダミーウィンドウ項目を生成するヘルパー
+    /// - Parameters:
+    ///   - id: ウィンドウ ID
+    ///   - cgWindowID: CGWindowID
+    ///   - pid: プロセス ID
+    ///   - bundleIdentifier: バンドル識別子
+    ///   - appName: アプリケーション名
+    ///   - title: ウィンドウタイトル
+    ///   - date: 最終アクティブ日時
+    /// - Returns: 構築された `WindowEntry`
+    private static func makeEntry(
+        id: String,
+        cgWindowID: UInt32,
+        pid: Int32,
+        bundleIdentifier: String,
+        appName: String,
+        title: String,
+        date: Date = Date()
+    ) -> WindowEntry {
+        WindowEntry(
+            id: id,
+            cgWindowID: cgWindowID,
+            pid: pid,
+            bundleIdentifier: bundleIdentifier,
+            applicationName: appName,
+            windowTitle: title,
+            lastActivatedAt: date
+        )
+    }
+
+    /// 表示形式の列挙値・usesCapture・usesGridLayout・5 言語ローカライズ・永続化を検証する
+    @Test("SwitcherDisplayStyle / LauncherDisplayStyle のステージマネージャ型定義・5 言語ラベル・永続化が正しい")
+    func displayStyleDefinitionsLocalizationAndPersistence() {
+        #expect(SwitcherDisplayStyle.allCases == [.list, .icon, .capture, .stageManager])
+        #expect(LauncherDisplayStyle.allCases == [.list, .capture, .stageManager])
+
+        #expect(SwitcherDisplayStyle.stageManager.rawValue == "stageManager")
+        #expect(LauncherDisplayStyle.stageManager.rawValue == "stageManager")
+        #expect(SwitcherDisplayStyle.stageManager.usesCapture == true)
+        #expect(SwitcherDisplayStyle.stageManager.usesGridLayout == false)
+        #expect(LauncherDisplayStyle.stageManager.usesCapture == true)
+        #expect(LauncherDisplayStyle.list.usesCapture == false)
+        #expect(LauncherDisplayStyle.capture.usesCapture == true)
+
+        // 5 言語の公式表記および設定画面説明文を検証
+        let expectedNames: [ResolvedAppLanguage: String] = [
+            .japanese: "ステージマネージャ型",
+            .english: "Stage Manager",
+            .simplifiedChinese: "台前调度",
+            .traditionalChinese: "幕前調度",
+            .korean: "스테이지 매니저"
+        ]
+        for language in ResolvedAppLanguage.allCases {
+            let expected = expectedNames[language]
+            #expect(SwitcherDisplayStyle.stageManager.displayName(in: language) == expected)
+            #expect(LauncherDisplayStyle.stageManager.displayName(in: language) == expected)
+            let strings = AppStrings(language: language)
+            #expect(!strings.settingsNormalStageManagerDescription.isEmpty)
+            #expect(!strings.settingsLauncherStageManagerDescription.isEmpty)
+        }
+
+        // PreferencesStore での独立永続化・復元を確認
+        let suiteName = "dev.wintch.tests.stageManager.\(UUID().uuidString)"
+        let store = PreferencesStore(suiteName: suiteName)
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        store.saveNormalDisplayStyle(.stageManager)
+        store.saveLauncherDisplayStyle(.list)
+        #expect(store.loadNormalDisplayStyle() == .stageManager)
+        #expect(store.loadLauncherDisplayStyle() == .list)
+
+        store.saveNormalDisplayStyle(.icon)
+        store.saveLauncherDisplayStyle(.stageManager)
+        #expect(store.loadNormalDisplayStyle() == .icon)
+        #expect(store.loadLauncherDisplayStyle() == .stageManager)
+    }
+
+    /// 通常スイッチャー・検索ランチャーのステージマネージャ型に対する配置スタイル・座標・寸法計算を検証する
+    @Test("ステージマネージャ型の左端配置（通常: 左端中央 / ランチャー: 左端上寄せ）・横幅・最大高さ算出が仕様通り動作する")
+    func stageManagerPanelPlacementAndMetrics() {
+        // 通常スイッチャー: グルーピング ON/OFF いずれも leftCentered
+        for isGrouped in [false, true] {
+            let placement = SwitcherPanelLayout.verticalPlacement(
+                mode: .normal,
+                normalDisplayStyle: .stageManager,
+                launcherDisplayStyle: .list,
+                isNormalSwitcherGroupedByApp: isGrouped
+            )
+            #expect(placement == .leftCentered)
+            #expect(placement.isLeftAnchored == true)
+        }
+
+        // 検索ランチャー: 通常スイッチャー設定にかかわらず leftUpperAnchored
+        for normalStyle in SwitcherDisplayStyle.allCases {
+            let placement = SwitcherPanelLayout.verticalPlacement(
+                mode: .launcher,
+                normalDisplayStyle: normalStyle,
+                launcherDisplayStyle: .stageManager,
+                isNormalSwitcherGroupedByApp: true
+            )
+            #expect(placement == .leftUpperAnchored)
+            #expect(placement.isLeftAnchored == true)
+        }
+
+        // 既存スタイルは左アンカーではないこと
+        #expect(SwitcherPanelVerticalPlacement.upperAnchored.isLeftAnchored == false)
+        #expect(SwitcherPanelVerticalPlacement.centered.isLeftAnchored == false)
+
+        // 横幅計算（標準 296pt・狭幅 85% クランプ・極小画面保護・異常値フォールバック）
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 1440) == 296)
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 2560) == 296)
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 280) == 238)
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 200) == 200)
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 0) == 296)
+
+        // 左配置 Dock があるディスプレイ領域（minX = 70）での原点算出
+        let visibleFrame = CGRect(x: 70, y: 20, width: 1370, height: 860)
+        let smallPanel = CGSize(width: 296, height: 320)
+        let tallPanel = CGSize(width: 296, height: 640)
+
+        let normalOrigin = SwitcherPanelLayout.panelOrigin(
+            panelSize: smallPanel,
+            in: visibleFrame,
+            placement: .leftCentered
+        )
+        #expect(normalOrigin.x == visibleFrame.minX + SwitcherPanelLayout.stageManagerLeftMargin)
+        #expect(normalOrigin.y == visibleFrame.midY - smallPanel.height / 2)
+
+        // 検索ランチャーは高さが変わっても左端 X・上端 Y の双方が固定される
+        let smallLauncherOrigin = SwitcherPanelLayout.panelOrigin(
+            panelSize: smallPanel,
+            in: visibleFrame,
+            placement: .leftUpperAnchored
+        )
+        let tallLauncherOrigin = SwitcherPanelLayout.panelOrigin(
+            panelSize: tallPanel,
+            in: visibleFrame,
+            placement: .leftUpperAnchored
+        )
+        #expect(smallLauncherOrigin.x == visibleFrame.minX + SwitcherPanelLayout.stageManagerLeftMargin)
+        #expect(tallLauncherOrigin.x == smallLauncherOrigin.x)
+        #expect(smallLauncherOrigin.y + smallPanel.height == tallLauncherOrigin.y + tallPanel.height)
+        #expect(smallLauncherOrigin.y + smallPanel.height == visibleFrame.maxY - SwitcherPanelLayout.stageManagerVerticalMargin)
+
+        // スクロール最大高さが検索ヘッダ・権限バナー予約分だけ正しく減少すること
+        let normalScrollMax = SwitcherPanelLayout.maxStageManagerScrollHeight(
+            availableScreenHeight: 900,
+            hasSearchHeader: false,
+            hasPermissionBanner: false
+        )
+        let launcherScrollMax = SwitcherPanelLayout.maxStageManagerScrollHeight(
+            availableScreenHeight: 900,
+            hasSearchHeader: true,
+            hasPermissionBanner: false
+        )
+        let launcherWithBannerScrollMax = SwitcherPanelLayout.maxStageManagerScrollHeight(
+            availableScreenHeight: 900,
+            hasSearchHeader: true,
+            hasPermissionBanner: true
+        )
+        #expect(normalScrollMax == 852)
+        #expect(launcherScrollMax == normalScrollMax - SwitcherPanelLayout.searchHeaderReservedHeight)
+        #expect(launcherWithBannerScrollMax == launcherScrollMax - SwitcherPanelLayout.permissionBannerReservedHeight)
+    }
+
+    /// 3D 傾き状態・セクション構築（グルーピング ON/OFF）・スクロール先・固定最大高さ判定の純粋ロジックを検証する
+    @Test("ステージマネージャの 3D 視覚状態・セクション構築・スクロール先・固定高さ閾値が仕様通り動作する")
+    func stageManagerLayoutPureLogic() {
+        // 3D 傾き・選択強調・ホバー・Reduce Motion 配慮
+        let normalState = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: false
+        )
+        let hoveredState = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: true,
+            reduceMotion: false
+        )
+        let selectedState = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: true,
+            isHovered: false,
+            reduceMotion: false
+        )
+        let reducedSelectedState = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: true,
+            isHovered: false,
+            reduceMotion: true
+        )
+        let reducedNormalState = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: true
+        )
+
+        #expect(normalState.rotationDegrees > hoveredState.rotationDegrees)
+        #expect(hoveredState.rotationDegrees > selectedState.rotationDegrees)
+        #expect(selectedState.rotationDegrees == 0)
+        #expect(selectedState.scale > normalState.scale)
+        #expect(reducedSelectedState.rotationDegrees == 0)
+        #expect(reducedSelectedState.scale == 1.0)
+        #expect(reducedNormalState.rotationDegrees < normalState.rotationDegrees)
+
+        // グルーピング ON/OFF のセクション構築
+        let safari1 = WindowSearchResult(entry: Self.makeEntry(id: "s1", cgWindowID: 1, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 1"))
+        let safari2 = WindowSearchResult(entry: Self.makeEntry(id: "s2", cgWindowID: 2, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 2"))
+        let xcode1 = WindowSearchResult(entry: Self.makeEntry(id: "x1", cgWindowID: 3, pid: 20, bundleIdentifier: "com.apple.dt.Xcode", appName: "Xcode", title: "Wintch"))
+
+        let results = [safari1, safari2, xcode1]
+        let groups = WindowAppGrouping.group(results)
+
+        // グルーピング ON: Safari（2 枚）のみ isMultiWindowGroup == true、Xcode（1 枚）は false
+        let groupedSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: results,
+            windowGroups: groups
+        )
+        #expect(groupedSections.count == 2)
+        #expect(groupedSections[0].isMultiWindowGroup == true)
+        #expect(groupedSections[0].items.map(\.index) == [0, 1])
+        #expect(groupedSections[0].containsSelectedIndex(1) == true)
+        #expect(groupedSections[0].containsSelectedIndex(2) == false)
+        #expect(groupedSections[1].isMultiWindowGroup == false)
+        #expect(groupedSections[1].items.map(\.index) == [2])
+
+        // グルーピング OFF: 全ウィンドウ単体セクション
+        let flatSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: results,
+            windowGroups: nil
+        )
+        #expect(flatSections.count == 3)
+        #expect(flatSections.allSatisfy { !$0.isMultiWindowGroup })
+        #expect(flatSections.map { $0.items[0].index } == [0, 1, 2])
+
+        // スクロール先 ID 解決（ウィンドウ + アプリ起動候補）
+        let app = LaunchableApp(
+            id: "/Applications/Notes.app",
+            displayName: "Notes",
+            alternateName: "メモ",
+            bundleIdentifier: "com.apple.Notes",
+            bundleURL: URL(fileURLWithPath: "/Applications/Notes.app")
+        )
+        let appResults = [AppSearchResult(app: app)]
+        #expect(
+            SwitcherStageManagerLayout.scrollTargetID(
+                for: 1,
+                windowResults: results,
+                appResults: appResults,
+                isShowingLaunchCandidates: true
+            ) == SwitcherStageManagerLayout.windowScrollID(for: "s2")
+        )
+        #expect(
+            SwitcherStageManagerLayout.scrollTargetID(
+                for: 3,
+                windowResults: results,
+                appResults: appResults,
+                isShowingLaunchCandidates: true
+            ) == SwitcherStageManagerLayout.appLaunchScrollID(for: app.id)
+        )
+        #expect(
+            SwitcherStageManagerLayout.scrollTargetID(
+                for: 4,
+                windowResults: results,
+                appResults: appResults,
+                isShowingLaunchCandidates: true
+            ) == nil
+        )
+
+        // 固定最大高さ判定（少数件数は false、多数件数は true）
+        #expect(
+            SwitcherStageManagerLayout.shouldUseFixedMaxScrollHeight(
+                sections: flatSections,
+                appLaunchCount: 0,
+                hasLaunchSectionHeader: false,
+                maxScrollHeight: 800
+            ) == false
+        )
+        let manyResults = (0..<8).map { index in
+            WindowSearchResult(
+                entry: Self.makeEntry(
+                    id: "w-\(index)",
+                    cgWindowID: UInt32(100 + index),
+                    pid: Int32(50 + index),
+                    bundleIdentifier: "com.example.app\(index)",
+                    appName: "App\(index)",
+                    title: "Window \(index)"
+                )
+            )
+        }
+        let manySections = SwitcherStageManagerLayout.buildSections(
+            windowResults: manyResults,
+            windowGroups: nil
+        )
+        #expect(
+            SwitcherStageManagerLayout.shouldUseFixedMaxScrollHeight(
+                sections: manySections,
+                appLaunchCount: 0,
+                hasLaunchSectionHeader: false,
+                maxScrollHeight: 800
+            ) == true
+        )
+    }
+
+    /// SwitcherViewModel・SettingsViewModel でのオプトイン画面収録・キャッシュ共用・ドラッグ起動・終了操作・ランチャー動作を検証する
+    @Test("ステージマネージャ型でオプトイン権限・キャッシュ共用・ランチャー検索・ドラッグ起動・終了処理が一貫動作する")
+    @MainActor
+    func viewModelOptInCaptureLauncherDragAndCloseFlow() async {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(
+                id: "w1",
+                cgWindowID: 201,
+                pid: 10,
+                bundleIdentifier: "com.apple.Safari",
+                applicationName: "Safari",
+                title: "Docs",
+                lastActivatedAt: now
+            ),
+            RawWindowCandidate(
+                id: "w2",
+                cgWindowID: 202,
+                pid: 20,
+                bundleIdentifier: "com.apple.dt.Xcode",
+                applicationName: "Xcode",
+                title: "Wintch",
+                lastActivatedAt: now.addingTimeInterval(-5)
+            )
+        ]
+
+        let installedAppService = MockInstalledAppService()
+        installedAppService.stubbedApps = [
+            LaunchableApp(
+                id: "/Applications/Notes.app",
+                displayName: "Notes",
+                alternateName: "メモ",
+                bundleIdentifier: "com.apple.Notes",
+                bundleURL: URL(fileURLWithPath: "/Applications/Notes.app")
+            )
+        ]
+
+        let screenRecording = MockScreenRecordingPermissionService()
+        screenRecording.stubbedStatus = .denied
+        let captureService = MockWindowCaptureService()
+        let hotKeyMonitor = MockHotKeyMonitor()
+        let preferencesStore = MockPreferencesStore()
+
+        // SettingsViewModel: 初期は双方リスト型で画面収録権限に一切触れない
+        let settingsVM = SettingsViewModel(
+            preferencesStore: preferencesStore,
+            hotKeyMonitor: hotKeyMonitor,
+            launchAtLoginService: MockLaunchAtLoginService(),
+            permissionService: MockAccessibilityPermissionService(),
+            screenRecordingPermissionService: screenRecording
+        )
+        #expect(settingsVM.usesCaptureDisplayStyle == false)
+        #expect(screenRecording.currentStatusCallCount == 0)
+
+        // ステージマネージャ型選択時にオプトイン判定が有効化される（権限ダイアログは自動発火しない）
+        settingsVM.updateNormalDisplayStyle(.stageManager)
+        #expect(settingsVM.usesCaptureDisplayStyle == true)
+        #expect(screenRecording.currentStatusCallCount == 1)
+        #expect(screenRecording.requestPermissionCallCount == 0)
+
+        let switcherVM = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: hotKeyMonitor,
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            installedAppService: installedAppService,
+            screenRecordingPermissionService: screenRecording,
+            windowCaptureService: captureService,
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager
+        )
+
+        #expect(switcherVM.usesCaptureDisplayStyle == true)
+
+        // 画面収録権限未許可でも通常スイッチャーが左端中央配置で起動し、切り替えが継続できる
+        switcherVM.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(switcherVM.mode == .normal)
+        #expect(switcherVM.panelVerticalPlacement == .leftCentered)
+        #expect(switcherVM.usesGridLayoutForCurrentMode == false)
+        #expect(switcherVM.isCaptureActiveForCurrentMode == true)
+        #expect(switcherVM.isScreenRecordingGranted == false)
+
+        // ホバー状態が ViewModel 側で追跡され、別カードへの遷移・パネル閉鎖で適切にクリアされる
+        switcherVM.updateHoveredWindow(id: "w1", isHovered: true)
+        #expect(switcherVM.hoveredWindowID == "w1")
+        switcherVM.updateHoveredWindow(id: "w2", isHovered: true)
+        #expect(switcherVM.hoveredWindowID == "w2")
+        switcherVM.updateHoveredWindow(id: "w1", isHovered: false)
+        #expect(switcherVM.hoveredWindowID == "w2")
+        switcherVM.updateHoveredWindow(id: "w2", isHovered: false)
+        #expect(switcherVM.hoveredWindowID == nil)
+        switcherVM.updateHoveredWindow(id: "w1", isHovered: true)
+
+        // ドラッグ起動セッションでもステージマネージャ型で動作し、Return で前面化確定できる
+        switcherVM.cancel()
+        #expect(switcherVM.hoveredWindowID == nil)
+        switcherVM.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        #expect(switcherVM.mode == .normal)
+        #expect(switcherVM.isDragSessionForCurrentPresentation == true)
+        #expect(switcherVM.panelVerticalPlacement == .leftCentered)
+        switcherVM.handleHotKeyEvent(.confirmSelectionPressed)
+        #expect(switcherVM.mode == .inactive)
+        #expect(windowService.activatedWindows.count == 1)
+
+        // 検索ランチャー（ステージマネージャ型）で左端上寄せ配置・検索・アプリ起動候補貫通・終了操作が動作する
+        screenRecording.stubbedStatus = .granted
+        switcherVM.handleHotKeyEvent(.launcherTriggerPressed)
+        #expect(switcherVM.mode == .launcher)
+        #expect(switcherVM.panelVerticalPlacement == .leftUpperAnchored)
+        #expect(switcherVM.isScreenRecordingGranted == true)
+
+        // 修飾キー + Q 相当の終了操作がステージマネージャ型でも正常に動作する（同アプリ 1 枚のみのため通常終了が実行される）
+        switcherVM.handleHotKeyEvent(.closeSelectedWindowPressed)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(windowService.terminatedPIDs.count == 1)
+        #expect(switcherVM.displayedResults.count == 1)
+
+        // 検索クエリでアプリ起動候補へ一致・確定できる
+        switcherVM.updateSearchQuery("Notes")
+        #expect(switcherVM.displayedResults.isEmpty)
+        #expect(switcherVM.displayedAppResults.count == 1)
+        #expect(switcherVM.isShowingLaunchCandidates == true)
+        switcherVM.confirmSelection()
+        #expect(installedAppService.launchedApps.map(\.bundleURL) == [URL(fileURLWithPath: "/Applications/Notes.app")])
+        #expect(switcherVM.mode == .inactive)
+
+        // .stageManager ↔ .capture 切替時は共有キャッシュを維持し、双方非キャプチャで全破棄される
+        let clearCountBefore = captureService.clearCacheCallCount
+        switcherVM.updateNormalDisplayStyle(.capture)
+        #expect(captureService.clearCacheCallCount == clearCountBefore)
+        switcherVM.updateNormalDisplayStyle(.list)
+        #expect(captureService.clearCacheCallCount == clearCountBefore)
+        switcherVM.updateLauncherDisplayStyle(.list)
+        #expect(captureService.clearCacheCallCount == clearCountBefore + 1)
+        #expect(switcherVM.usesCaptureDisplayStyle == false)
+    }
+
+    /// SwitcherPanel がステージマネージャ型表示時のリサイズで左端 X 座標と上端 Y 座標を維持することを検証する
+    @Test("SwitcherPanel がステージマネージャ型のリサイズで左端アンカーおよび上端アンカーを維持する")
+    @MainActor
+    func switcherPanelPreservesLeftAnchorOnResize() {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "w1", cgWindowID: 1, pid: 10, applicationName: "Safari", title: "One", lastActivatedAt: now),
+            RawWindowCandidate(id: "w2", cgWindowID: 2, pid: 20, applicationName: "Xcode", title: "Two", lastActivatedAt: now.addingTimeInterval(-1))
+        ]
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager
+        )
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+
+        let panel = SwitcherPanel(contentView: SwitcherContentView(viewModel: viewModel))
+        panel.show(
+            mode: .launcher,
+            activateApp: false,
+            makeKeyWindow: false,
+            verticalPlacement: .leftUpperAnchored
+        )
+        defer { panel.hidePanel(restorePreviousApp: false) }
+
+        // ステージマネージャ型は背景透過のためパネル外枠シャドウが無効化されること
+        #expect(panel.hasShadow == false)
+
+        let initialLeftX = panel.frame.minX.rounded()
+        let initialTopY = panel.frame.maxY.rounded()
+
+        // 幅・高さが変化しても左端 X と上端 Y が維持されること
+        panel.updateAnchoredSize(to: CGSize(width: 240, height: 220))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        #expect(panel.frame.minX.rounded() == initialLeftX)
+        #expect(panel.frame.maxY.rounded() == initialTopY)
+        #expect(panel.frame.width.rounded() == 240)
+        #expect(panel.frame.height.rounded() == 220)
+
+        // 通常の上寄せ配置へ戻した際は外枠シャドウが復帰すること
+        panel.show(
+            mode: .launcher,
+            activateApp: false,
+            makeKeyWindow: false,
+            verticalPlacement: .upperAnchored
+        )
+        #expect(panel.hasShadow == true)
+    }
+
+    /// SwitcherStageManagerView / SettingsView が通常・ランチャー・グルーピング ON/OFF・権限未許可・終了スピナー状態で安全にレイアウト計測できることを検証する
+    @Test("SwitcherStageManagerView と SettingsView が各状態でクラッシュせず期待幅にレイアウトされる")
+    @MainActor
+    func stageManagerViewAndSettingsViewLayoutCleanly() {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "w1", cgWindowID: 301, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "First Tab", lastActivatedAt: now),
+            RawWindowCandidate(id: "w2", cgWindowID: 302, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Second Tab", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "w3", cgWindowID: 303, pid: 20, bundleIdentifier: "com.apple.dt.Xcode", applicationName: "Xcode", title: "Project", lastActivatedAt: now.addingTimeInterval(-2))
+        ]
+
+        let screenRecording = MockScreenRecordingPermissionService()
+        screenRecording.stubbedStatus = .denied
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: screenRecording,
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: true,
+            isLauncherGroupedByApp: true
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+
+        // 通常スイッチャー（グルーピング ON・未許可バナー表示）
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        let hostingView = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
+        hostingView.layoutSubtreeIfNeeded()
+        #expect(hostingView.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
+        #expect(hostingView.fittingSize.height > 200)
+
+        // 検索ランチャー（検索結果なし空状態）
+        viewModel.cancel()
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        viewModel.updateSearchQuery("nonexistent-app-xyz")
+        hostingView.rootView = SwitcherContentView(viewModel: viewModel)
+        hostingView.layoutSubtreeIfNeeded()
+        #expect(hostingView.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
+        #expect(hostingView.fittingSize.height > 80)
+
+        // SettingsView のスイッチャー・ランチャータブでステージマネージャ型表示が安全に構築できること
+        let settingsVM = SettingsViewModel(
+            preferencesStore: MockPreferencesStore(),
+            hotKeyMonitor: MockHotKeyMonitor(),
+            launchAtLoginService: MockLaunchAtLoginService(),
+            permissionService: MockAccessibilityPermissionService(),
+            screenRecordingPermissionService: screenRecording
+        )
+        settingsVM.updateNormalDisplayStyle(.stageManager)
+        settingsVM.updateLauncherDisplayStyle(.stageManager)
+        for tab in [SettingsTab.switcher, .launcher, .system] {
+            settingsVM.selectTab(tab)
+            let settingsHosting = NSHostingView(rootView: SettingsView(viewModel: settingsVM))
+            settingsHosting.layoutSubtreeIfNeeded()
+            #expect(settingsHosting.fittingSize.width > 0)
+        }
+    }
+}

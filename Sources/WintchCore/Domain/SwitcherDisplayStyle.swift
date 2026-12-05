@@ -8,6 +8,8 @@ public enum SwitcherDisplayStyle: String, Codable, CaseIterable, Equatable, Send
     case icon
     /// ウィンドウのキャプチャサムネイルを並べたカードグリッド表示（オプトインで画面収録権限を使用）
     case capture
+    /// 画面左端にウィンドウのキャプチャサムネイルを縦並び表示するステージマネージャ風表示（オプトインで画面収録権限を使用）
+    case stageManager
 
     /// 未設定時または不正値フォールバック時の既定表示形式
     public static let `default`: SwitcherDisplayStyle = .list
@@ -29,13 +31,25 @@ public enum SwitcherDisplayStyle: String, Codable, CaseIterable, Equatable, Send
             return strings.text(for: .displayStyleIcon)
         case .capture:
             return strings.text(for: .displayStyleCapture)
+        case .stageManager:
+            return strings.text(for: .displayStyleStageManager)
+        }
+    }
+
+    /// オプトインで画面収録権限およびウィンドウキャプチャを使用する表示形式かどうか
+    public var usesCapture: Bool {
+        switch self {
+        case .list, .icon:
+            false
+        case .capture, .stageManager:
+            true
         }
     }
 
     /// 複数列グリッドレイアウトおよび上下左右 4 方向移動を使用する表示形式かどうか
     public var usesGridLayout: Bool {
         switch self {
-        case .list:
+        case .list, .stageManager:
             false
         case .icon, .capture:
             true

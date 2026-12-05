@@ -15,18 +15,18 @@ struct MenuBarContentViewTests {
             #expect(descriptors.count == 2)
             #expect(descriptors.map(\.kind) == [.normalSwitcher, .searchLauncher])
 
-            // 1 番目: 通常スイッチャー（リスト型 / アイコン型 / キャプチャ表示型 + グルーピング）
+            // 1 番目: 通常スイッチャー（リスト型 / アイコン型 / キャプチャ表示型 / ステージマネージャ型 + グルーピング）
             let normal = descriptors[0]
             #expect(normal.title == strings.menuBarNormalSwitcher)
             #expect(normal.displayStyleTitles == SwitcherDisplayStyle.allCases.map { $0.displayName(in: language) })
-            #expect(normal.displayStyleTitles.count == 3)
+            #expect(normal.displayStyleTitles.count == 4)
             #expect(normal.groupByAppTitle == strings.groupByAppToggle)
 
-            // 2 番目: 検索ランチャー（リスト型 / キャプチャ表示型 + グルーピング）
+            // 2 番目: 検索ランチャー（リスト型 / キャプチャ表示型 / ステージマネージャ型 + グルーピング）
             let launcher = descriptors[1]
             #expect(launcher.title == strings.menuBarSearchLauncher)
             #expect(launcher.displayStyleTitles == LauncherDisplayStyle.allCases.map { $0.displayName(in: language) })
-            #expect(launcher.displayStyleTitles.count == 2)
+            #expect(launcher.displayStyleTitles.count == 3)
             #expect(launcher.groupByAppTitle == strings.groupByAppToggle)
 
             // 入り口タイトル同士が重複せず明確に区別できること

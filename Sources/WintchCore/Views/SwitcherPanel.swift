@@ -14,6 +14,12 @@ public final class SwitcherPanel: NSPanel {
     /// ランチャー表示中に上端位置を固定するための Y 座標アンカー（AppKit 座標系での frame.maxY）
     private var anchoredTopY: CGFloat?
 
+    /// ステージマネージャ型表示中に左端位置を固定するための X 座標アンカー（AppKit 座標系での frame.minX）
+    private var anchoredLeftX: CGFloat?
+
+    /// 現在の表示セッションで適用しているパネル配置スタイル
+    private var currentPlacement: SwitcherPanelVerticalPlacement = .upperAnchored
+
     /// ランチャーモード起動直前に最前面だったアプリケーション（キャンセル時のフォーカス復元用）
     private var previousFrontmostApp: NSRunningApplication?
 
@@ -158,6 +164,7 @@ public final class SwitcherPanel: NSPanel {
 
         guard needsSizeUpdate || needsOriginUpdate || forceOriginUpdate else {
             anchoredTopY = frame.maxY.rounded()
+            anchoredLeftX = frame.minX.rounded()
             return false
         }
 
@@ -172,6 +179,7 @@ public final class SwitcherPanel: NSPanel {
             center()
         }
         anchoredTopY = frame.maxY.rounded()
+        anchoredLeftX = frame.minX.rounded()
         return true
     }
 
@@ -241,7 +249,13 @@ public final class SwitcherPanel: NSPanel {
 
         // 非 Retina 環境（backingScale = 1.0）でも端数ズレが起きないよう整数ポイント座標で適用する
         let newOriginY = (anchoredTopY - targetSize.height).rounded()
-        let newOriginX = (frame.midX - (targetSize.width / 2.0)).rounded()
+        let newOriginX: CGFloat
+        if currentPlacement.isLeftAnchored, let anchoredLeftX {
+            // ステージマネージャ型ではリサイズ時も左端アンカー位置を維持する
+            newOriginX = anchoredLeftX.rounded()
+        } else {
+            newOriginX = (frame.midX - (targetSize.width / 2.0)).rounded()
+        }
         isApplyingFrameUpdate = true
         defer { isApplyingFrameUpdate = false }
         setFrame(
@@ -250,7 +264,9 @@ public final class SwitcherPanel: NSPanel {
         )
         appliedResizeCountForTesting += 1
         // リサイズ後の角丸形状に合わせて OS 側のウィンドウシャドウを再計算する
-        invalidateShadow()
+        if hasShadow {
+            invalidateShadow()
+        }
     }
 
     /// パネル内のクリックやテキスト入力のためにキーウィンドウになれることを許可する
@@ -280,6 +296,8 @@ public final class SwitcherPanel: NSPanel {
         verticalPlacement: SwitcherPanelVerticalPlacement = .upperAnchored
     ) {
         currentMode = mode
+        currentPlacement = verticalPlacement
+        applyPanelChromeStyle(for: verticalPlacement)
         resizeSessionToken &+= 1
         pendingTargetSize = nil
         hasScheduledSizeUpdate = false
@@ -321,8 +339,9 @@ public final class SwitcherPanel: NSPanel {
             } else {
                 center()
             }
-            // 表示中のウィンドウクローズ等で高さが変わった際に上端位置を維持するため両モードで上端座標を記録する
+            // 表示中のウィンドウクローズ等で高さが変わった際に上端位置および左端位置を維持するためアンカー座標を記録する
             anchoredTopY = frame.maxY.rounded()
+            anchoredLeftX = frame.minX.rounded()
         }
 
         if shouldActivate {
@@ -345,7 +364,24 @@ public final class SwitcherPanel: NSPanel {
         }
 
         // 表示時のコンテンツサイズに合わせて OS 側のウィンドウシャドウを再計算する
-        invalidateShadow()
+        if hasShadow {
+            invalidateShadow()
+        }
+    }
+
+    /// 配置スタイルに応じてパネル外枠のシャドウおよび角丸クリッピングを切り替える
+    /// ステージマネージャ型（背景透過）では外枠シャドウとクリップを外し、各カード独自の 3D 影・アイコン重ねを自然に描画する
+    /// - Parameter placement: 適用するパネル配置スタイル
+    private func applyPanelChromeStyle(for placement: SwitcherPanelVerticalPlacement) {
+        if placement.isLeftAnchored {
+            hasShadow = false
+            hostingView.layer?.cornerRadius = 0
+            hostingView.layer?.masksToBounds = false
+        } else {
+            hasShadow = true
+            hostingView.layer?.cornerRadius = 14
+            hostingView.layer?.masksToBounds = true
+        }
     }
 
     /// 通常スイッチャー用の従来互換メソッド（画面中央表示）
@@ -374,6 +410,8 @@ public final class SwitcherPanel: NSPanel {
         hasScheduledSizeUpdate = false
         resizeStabilizer.resetCycle()
         anchoredTopY = nil
+        anchoredLeftX = nil
+        currentPlacement = .upperAnchored
         previousFrontmostApp = nil
         didActivateAppForCurrentSession = false
         didMakeKeyForCurrentSession = false

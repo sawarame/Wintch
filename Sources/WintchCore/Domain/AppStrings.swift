@@ -36,6 +36,8 @@ public enum AppStringKey: String, CaseIterable, Equatable, Sendable {
     case displayStyleIcon
     /// 表示形式: キャプチャ表示型
     case displayStyleCapture
+    /// 表示形式: ステージマネージャ型
+    case displayStyleStageManager
 
     /// 設定サイドバー: 一般
     case settingsTabGeneral
@@ -70,8 +72,12 @@ public enum AppStringKey: String, CaseIterable, Equatable, Sendable {
     case settingsDragTabSwitcherCaption
     /// 設定スイッチャー: キャプチャ表示説明
     case settingsNormalCaptureDescription
+    /// 設定スイッチャー: ステージマネージャ表示説明
+    case settingsNormalStageManagerDescription
     /// 設定ランチャー: キャプチャ表示説明
     case settingsLauncherCaptureDescription
+    /// 設定ランチャー: ステージマネージャ表示説明
+    case settingsLauncherStageManagerDescription
     /// 設定システム: システム権限セクション
     case settingsSystemPermissionsSectionTitle
     /// 設定システム: アクセシビリティ権限ラベル
@@ -370,6 +376,14 @@ public struct AppStrings: Equatable, Sendable {
                 zhHant: "縮圖",
                 ko: "미리보기"
             )
+        case .displayStyleStageManager:
+            LocalizedEntry(
+                ja: "ステージマネージャ型",
+                en: "Stage Manager",
+                zhHans: "台前调度",
+                zhHant: "幕前調度",
+                ko: "스테이지 매니저"
+            )
 
         // MARK: - 設定サイドバー
         case .settingsTabGeneral:
@@ -502,6 +516,14 @@ public struct AppStrings: Equatable, Sendable {
                 zhHant: "以縮圖顯示視窗預覽（可能比列表模式佔用更多記憶體）。",
                 ko: "윈도우 썸네일을 표시합니다(목록 형식보다 더 많은 메모리를 사용할 수 있습니다)."
             )
+        case .settingsNormalStageManagerDescription:
+            LocalizedEntry(
+                ja: "画面左側にウィンドウのサムネイルをステージマネージャ風に縦並び表示します（リスト型より多くのメモリを使用する場合があります）。",
+                en: "Displays window thumbnails vertically on the left edge in a Stage Manager style (may use more memory than List style).",
+                zhHans: "在屏幕左侧以台前调度样式纵向显示窗口缩略图（可能比列表模式占用更多内存）。",
+                zhHant: "在螢幕左側以幕前調度樣式縱向顯示視窗縮圖（可能比列表模式佔用更多記憶體）。",
+                ko: "화면 왼쪽에 윈도우 썸네일을 스테이지 매니저 형식으로 세로 표시합니다(목록 형식보다 더 많은 메모리를 사용할 수 있습니다)."
+            )
         case .settingsLauncherCaptureDescription:
             LocalizedEntry(
                 ja: "各ウィンドウ候補の行にサムネイルを表示します（リスト型より多くのメモリを使用する場合があります）。",
@@ -509,6 +531,14 @@ public struct AppStrings: Equatable, Sendable {
                 zhHans: "在每个窗口候选项行中显示缩略图（可能比列表模式占用更多内存）。",
                 zhHant: "在每個視窗候選項列中顯示縮圖（可能比列表模式佔用更多記憶體）。",
                 ko: "각 윈도우 후보 행에 썸네일을 표시합니다(목록 형식보다 더 많은 메모리를 사용할 수 있습니다)."
+            )
+        case .settingsLauncherStageManagerDescription:
+            LocalizedEntry(
+                ja: "画面左側のパネルに検索欄とウィンドウサムネイルをステージマネージャ風に縦並び表示します（リスト型より多くのメモリを使用する場合があります）。",
+                en: "Shows a search bar and window thumbnails vertically on the left edge in a Stage Manager style (may use more memory than List style).",
+                zhHans: "在屏幕左侧面板中以台前调度样式纵向显示搜索栏与窗口缩略图（可能比列表模式占用更多内存）。",
+                zhHant: "在螢幕左側面板中以幕前調度樣式縱向顯示搜尋列與視窗縮圖（可能比列表模式佔用更多記憶體）。",
+                ko: "화면 왼쪽 패널에 검색창과 윈도우 썸네일을 스테이지 매니저 형식으로 세로 표시합니다(목록 형식보다 더 많은 메모리를 사용할 수 있습니다)."
             )
         case .settingsSystemPermissionsSectionTitle:
             LocalizedEntry(
@@ -977,8 +1007,12 @@ public struct AppStrings: Equatable, Sendable {
     public var settingsDragTabSwitcherCaption: String { text(for: .settingsDragTabSwitcherCaption) }
     /// 設定スイッチャー: キャプチャ表示説明
     public var settingsNormalCaptureDescription: String { text(for: .settingsNormalCaptureDescription) }
+    /// 設定スイッチャー: ステージマネージャ表示説明
+    public var settingsNormalStageManagerDescription: String { text(for: .settingsNormalStageManagerDescription) }
     /// 設定ランチャー: キャプチャ表示説明
     public var settingsLauncherCaptureDescription: String { text(for: .settingsLauncherCaptureDescription) }
+    /// 設定ランチャー: ステージマネージャ表示説明
+    public var settingsLauncherStageManagerDescription: String { text(for: .settingsLauncherStageManagerDescription) }
     /// 設定システム: システム権限セクション見出し
     public var settingsSystemPermissionsSectionTitle: String { text(for: .settingsSystemPermissionsSectionTitle) }
     /// 設定システム: アクセシビリティ権限ラベル
