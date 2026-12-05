@@ -234,7 +234,6 @@ public struct SwitcherCaptureGridView: View {
                     SwitcherCaptureCardView(
                         entry: item.result.entry,
                         thumbnail: viewModel.thumbnail(for: item.result.entry),
-                        icon: viewModel.icon(for: item.result.entry.pid),
                         isSelected: item.index == viewModel.selectedIndex,
                         isClosing: viewModel.isClosingWindow(id: item.result.entry.id),
                         titleTruncationMode: viewModel.windowTitleTruncationMode.swiftUITruncationMode,
@@ -367,8 +366,6 @@ internal struct SwitcherCaptureCardView: View {
     let entry: WindowEntry
     /// メモリ上のキャプチャサムネイル（未取得・取得不能時は nil）
     let thumbnail: NSImage?
-    /// 所有アプリアイコン（未取得時のプレビュー中央プレースホルダーに使用）
-    let icon: NSImage?
     /// 現在選択状態として強調表示するか
     let isSelected: Bool
     /// 現在クローズ／終了処理を実行中かどうか
@@ -429,7 +426,7 @@ internal struct SwitcherCaptureCardView: View {
             .frame(maxWidth: .infinity, minHeight: Self.titleHeight, maxHeight: Self.titleHeight, alignment: .leading)
     }
 
-    /// サムネイル画像またはアプリアイコンプレースホルダーを表示するプレビュー領域
+    /// サムネイル画像またはウィンドウ風スケルトンスクリーンを表示するプレビュー領域
     @ViewBuilder
     internal var previewArea: some View {
         if let thumbnail {
@@ -443,24 +440,13 @@ internal struct SwitcherCaptureCardView: View {
         }
     }
 
-    /// 未取得時・権限未許可時・最小化ウィンドウ等に表示するアイコンプレースホルダー
-    @ViewBuilder
+    /// 未取得時・権限未許可時・最小化ウィンドウ等に表示する macOS ウィンドウ風スケルトンスクリーン
     private var placeholderContent: some View {
-        ZStack {
-            Color.clear
-            if let icon {
-                Image(nsImage: icon)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 48, height: 48)
-            } else {
-                Image(systemName: "macwindow")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 34, height: 34)
-                    .foregroundStyle(.secondary)
-            }
-        }
+        WindowCaptureSkeletonView(
+            style: .standard,
+            surface: .card,
+            isOnSelectedBackground: isSelected
+        )
     }
 }
 

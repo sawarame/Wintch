@@ -544,7 +544,7 @@ struct SwitcherCaptureGridViewTests {
         #expect(headerHosting.fittingSize.width == SwitcherGridLayout.cardWidth)
         #expect(headerHosting.fittingSize.height == SwitcherCaptureGridView.headerHeight)
 
-        // SwitcherCaptureCardView 単体検証: 全カード共通でアプリ名を含まずウィンドウタイトル 1 行のみ＋プレースホルダー Image を維持し、
+        // SwitcherCaptureCardView 単体検証: 全カード共通でアプリ名を含まずウィンドウタイトル 1 行のみ＋ウィンドウ風スケルトンスクリーンを表示し、
         // カード本体寸法 216 × 140pt（行高さ 164pt = 見出し部 24pt + 本体 140pt）で一致すること
         let testEntries: [WindowEntry] = [
             sampleEntry,
@@ -571,7 +571,6 @@ struct SwitcherCaptureGridViewTests {
                 let card = SwitcherCaptureCardView(
                     entry: entry,
                     thumbnail: nil,
-                    icon: appIcon,
                     isSelected: isSelected,
                     isClosing: false,
                     titleTruncationMode: .middle,
@@ -585,11 +584,12 @@ struct SwitcherCaptureGridViewTests {
                 #expect(!titleStrings.contains { $0.contains("UniqueAppName") })
                 #expect(titleStrings.contains { $0.contains(entry.displayTitle(in: .japanese)) })
 
-                // サムネイル未取得時のプレビュー領域にはプレースホルダー Image が残ること
+                // サムネイル未取得時のプレビュー領域にはアイコン Image ではなくスケルトンスクリーンが表示されること
                 var previewTypes: [String] = []
                 var previewStrings: [String] = []
                 inspectSwiftUIValue(card.previewArea, visitedTypeNames: &previewTypes, strings: &previewStrings)
-                #expect(previewTypes.contains("Image"))
+                #expect(previewTypes.contains("WindowCaptureSkeletonView"))
+                #expect(!previewTypes.contains("Image"))
 
                 // NSHostingView で実レイアウトしても常に 216 × 140pt で一致すること
                 let hostingView = NSHostingView(rootView: card)

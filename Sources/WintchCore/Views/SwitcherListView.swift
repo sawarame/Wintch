@@ -620,7 +620,7 @@ private struct SwitcherRowView: View {
 }
 
 /// 検索ランチャーのキャプチャ表示型における1行（小型サムネイル・アプリアイコン・アプリ名・ウィンドウタイトル）を表す行ビュー
-private struct SwitcherCaptureRowView: View {
+internal struct SwitcherCaptureRowView: View {
     /// 表示対象の検索結果項目
     let result: WindowSearchResult
     /// メモリ上のキャプチャサムネイル（未取得・取得不能時は nil）
@@ -709,9 +709,9 @@ private struct SwitcherCaptureRowView: View {
         .background(SwitcherRowStyling.rowBackground(isSelected: isSelected))
     }
 
-    /// キャプチャサムネイルまたはアプリアイコンプレースホルダーを描画するプレビュー枠
+    /// キャプチャサムネイルまたはコンパクトな macOS ウィンドウ風スケルトンスクリーンを描画するプレビュー枠
     @ViewBuilder
-    private var thumbnailPreview: some View {
+    internal var thumbnailPreview: some View {
         if let thumbnail {
             Image(nsImage: thumbnail)
                 .resizable()
@@ -719,21 +719,11 @@ private struct SwitcherCaptureRowView: View {
                 .aspectRatio(contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ZStack {
-                Color.clear
-                if let icon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 28, height: 28)
-                } else {
-                    Image(systemName: "macwindow")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 22, height: 22)
-                        .foregroundStyle(isSelected ? .white.opacity(0.85) : .secondary)
-                }
-            }
+            WindowCaptureSkeletonView(
+                style: .compact,
+                surface: .card,
+                isOnSelectedBackground: isSelected
+            )
         }
     }
 
