@@ -253,12 +253,20 @@ public final class SwitcherViewModel {
     private let postTimeoutPollInterval: Duration
     /// 別スペースへの切り替え直前に切り替え元ウィンドウの最新キャプチャ完了を待機する上限時間（既定値は 250ms）
     private let sourceCaptureWaitTimeout: Duration
+    /// フォーカス遷移契機のピンポイントキャプチャ実行前のデバウンス待機時間（既定値は 300ms）
+    private let focusCaptureDebounceDuration: Duration
     /// インストール済みアプリ一覧のバックグラウンド更新タスク
     private var installedAppsRefreshTask: Task<Void, Never>?
     /// パネル表示中のウィンドウサムネイル非同期取得タスク（通常はパネル閉鎖時に即キャンセル）
     private var captureRefreshTask: Task<Void, Never>?
     /// パネル由来キャプチャタスクの世代カウンタ（旧タスク完了時の状態上書き防止用）
     private var captureRefreshGeneration: Int = 0
+    /// フォーカス遷移契機キャプチャのデバウンス待機・対象 ID 集約器
+    private var focusCaptureAccumulator = WindowFocusCaptureAccumulator()
+    /// フォーカス遷移契機のピンポイントサムネイル非同期取得タスク
+    private var focusCaptureTask: Task<Void, Never>?
+    /// フォーカス遷移契機キャプチャタスクの世代カウンタ（キャンセル・再スケジュール後の古い結果反映防止用）
+    private var focusCaptureGeneration: Int = 0
     /// パネル表示中の通知バッジ非同期取得タスク（パネル閉鎖・再オープン・設定 OFF 時に即キャンセル）
     private var badgeRefreshTask: Task<Void, Never>?
     /// 通知バッジ取得タスクの世代カウンタ（旧セッション完了時の状態上書き防止用）
@@ -299,6 +307,7 @@ public final class SwitcherViewModel {
     ///   - closePollInterval: スピナー表示中のフォールバック生存確認間隔（既定値は 80ms）
     ///   - postTimeoutPollInterval: スピナー上限到達後の低頻度フォールバック確認間隔（既定値は 500ms）
     ///   - sourceCaptureWaitTimeout: 別スペース切り替え直前に切り替え元ウィンドウの最新キャプチャ完了を待機する上限時間（既定値は 250ms）
+    ///   - focusCaptureDebounceDuration: フォーカス遷移契機キャプチャ実行前のデバウンス待機時間（既定値は 300ms）
     public init(
         windowService: any WindowServicing,
         hotKeyMonitor: any HotKeyMonitoring,
@@ -318,7 +327,8 @@ public final class SwitcherViewModel {
         closeLoadingTimeout: Duration = .seconds(5),
         closePollInterval: Duration = .milliseconds(80),
         postTimeoutPollInterval: Duration = .milliseconds(500),
-        sourceCaptureWaitTimeout: Duration = .milliseconds(250)
+        sourceCaptureWaitTimeout: Duration = .milliseconds(250),
+        focusCaptureDebounceDuration: Duration = .milliseconds(300)
     ) {
         self.windowService = windowService
         self.hotKeyMonitor = hotKeyMonitor
@@ -339,8 +349,9 @@ public final class SwitcherViewModel {
         self.closePollInterval = closePollInterval
         self.postTimeoutPollInterval = postTimeoutPollInterval
         self.sourceCaptureWaitTimeout = sourceCaptureWaitTimeout
+        self.focusCaptureDebounceDuration = focusCaptureDebounceDuration
 
-        // パネル表示中に OS 通知で検知したウィンドウ破棄・アプリ終了をリアルタイムに一覧へ反映する
+        // OS 通知で検知したウィンドウ破棄・アプリ終了・アクティブウィンドウ遷移を処理する
         self.windowService.onWindowLifecycleEvent = { [weak self] event in
             self?.handleWindowLifecycleEvent(event)
         }
@@ -430,6 +441,7 @@ public final class SwitcherViewModel {
     /// 権限剥奪・監視停止・アプリ終了時に進行中のキャプチャタスク・切り替え待機タスクを即座にキャンセルしキャッシュを全破棄する
     public func stopCaptureWork() {
         cancelPendingActivation()
+        cancelFocusCaptureTask()
         clearCaptureState(clearServiceCache: true)
     }
 
@@ -539,8 +551,17 @@ public final class SwitcherViewModel {
         capturedThumbnails.removeAll()
         isScreenRecordingGranted = true
         if clearServiceCache {
+            cancelFocusCaptureTask()
             windowCaptureService?.clearCache()
         }
+    }
+
+    /// 進行中のフォーカス遷移契機キャプチャタスクおよびデバウンス待機キューを即座にキャンセルして初期化する
+    private func cancelFocusCaptureTask() {
+        focusCaptureGeneration += 1
+        focusCaptureTask?.cancel()
+        focusCaptureTask = nil
+        focusCaptureAccumulator.reset()
     }
 
     /// 進行中のパネル由来キャプチャタスクを即座にキャンセルして状態を初期化する
@@ -581,6 +602,7 @@ public final class SwitcherViewModel {
     private func handleRuntimeScreenRecordingRevoked() {
         Self.captureLogger.info("画面収録権限の実行時失効を検知したためキャプチャを停止しキャッシュを破棄します")
         cancelCaptureRefreshTask()
+        cancelFocusCaptureTask()
         windowCaptureService?.clearCache()
     }
 
@@ -796,15 +818,100 @@ public final class SwitcherViewModel {
         }
     }
 
-    /// WindowService から通知されたリアルタイムのウィンドウ破棄／アプリ終了イベントを処理する
+    /// WindowService から通知されたリアルタイムのウィンドウ破棄／アプリ終了／アクティブウィンドウ遷移イベントを処理する
     /// - Parameter event: 受信したライフサイクルイベント
     public func handleWindowLifecycleEvent(_ event: WindowLifecycleEvent) {
-        guard mode != .inactive else { return }
         switch event {
         case let .windowClosed(windowID, cgWindowID, _):
+            guard mode != .inactive else { return }
             removeEntry(matchingWindowID: windowID, cgWindowID: cgWindowID)
         case let .applicationTerminated(pid):
+            guard mode != .inactive else { return }
             removeEntries(matchingPID: pid, fallbackWindowID: nil)
+        case let .activeWindowChanged(previousCGWindowID, currentCGWindowID):
+            handleActiveWindowChanged(
+                previousCGWindowID: previousCGWindowID,
+                currentCGWindowID: currentCGWindowID
+            )
+        }
+    }
+
+    /// フォーカス遷移通知を受け、キャプチャ表示型かつ権限許可・パネル非表示時に限り
+    /// デバウンス後に新しくアクティブになったウィンドウと同一スペース上で表示中の離脱元ウィンドウをピンポイント取得する
+    /// - Parameters:
+    ///   - previousCGWindowID: 離脱元ウィンドウの CoreGraphics ウィンドウ ID（初回検知時は nil）
+    ///   - currentCGWindowID: 新しくアクティブになったウィンドウの CoreGraphics ウィンドウ ID
+    private func handleActiveWindowChanged(
+        previousCGWindowID: UInt32?,
+        currentCGWindowID: UInt32
+    ) {
+        // パネル表示中または別スペース切り替え直前の元ウィンドウ最新化待機中はパネル由来の処理を優先する
+        guard mode == .inactive, pendingActivationTask == nil else {
+            cancelFocusCaptureTask()
+            return
+        }
+        // オプトイン原則: 双方が非キャプチャの間は画面収録権限の確認・キャプチャ処理を一切実行しない
+        guard usesCaptureDisplayStyle, let windowCaptureService else { return }
+        guard permissionService.currentStatus() == .granted else { return }
+        guard let screenRecordingPermissionService,
+              screenRecordingPermissionService.currentStatus() == .granted else {
+            return
+        }
+
+        focusCaptureAccumulator.recordTransition(
+            previousCGWindowID: previousCGWindowID,
+            currentCGWindowID: currentCGWindowID
+        )
+
+        focusCaptureGeneration += 1
+        focusCaptureTask?.cancel()
+        let generation = focusCaptureGeneration
+        let debounceDuration = focusCaptureDebounceDuration
+        let maxPixelSize = Self.captureMaxPixelSize
+
+        focusCaptureTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.focusCaptureGeneration == generation {
+                    self.focusCaptureTask = nil
+                }
+            }
+
+            if debounceDuration > .zero {
+                try? await Task.sleep(for: debounceDuration)
+            }
+
+            guard let self,
+                  !Task.isCancelled,
+                  self.focusCaptureGeneration == generation,
+                  self.mode == .inactive,
+                  self.pendingActivationTask == nil,
+                  self.usesCaptureDisplayStyle,
+                  self.permissionService.currentStatus() == .granted,
+                  self.screenRecordingPermissionService?.currentStatus() == .granted else {
+                return
+            }
+
+            let targetIDs = self.focusCaptureAccumulator.consumeTargetWindowIDs()
+            guard !targetIDs.isEmpty else { return }
+
+            Self.captureLogger.debug(
+                "フォーカス遷移契機キャプチャ開始: targetCount=\(targetIDs.count)"
+            )
+            await windowCaptureService.captureThumbnails(
+                for: targetIDs,
+                maxPixelSize: maxPixelSize,
+                onScreenOnly: true,
+                onCaptured: { _, _ in },
+                onAttemptFinished: nil
+            )
+
+            guard !Task.isCancelled,
+                  self.focusCaptureGeneration == generation,
+                  let permissionService = self.screenRecordingPermissionService,
+                  permissionService.currentStatus() != .granted else {
+                return
+            }
+            self.handleRuntimeScreenRecordingRevoked()
         }
     }
 
@@ -1123,6 +1230,8 @@ public final class SwitcherViewModel {
     ///   - targetMode: 起動先モード（.normal または .launcher）
     ///   - isDragSession: ファイルドラッグ中の Tab キー単独起動セッションとして開く場合は true
     private func present(targetMode: SwitcherMode, isDragSession: Bool = false) {
+        // パネル表示開始時はフォーカス遷移契機のバックグラウンドキャプチャを即座にキャンセルしてパネル側を優先する
+        cancelFocusCaptureTask()
         // 前回セッションの別スペース切替待機タスクおよび一時維持していたキャプチャタスクを確実にキャンセルする
         if pendingActivationTask != nil {
             cancelPendingActivation()
@@ -1454,6 +1563,7 @@ public final class SwitcherViewModel {
         originMode: SwitcherMode,
         refreshGeneration: Int
     ) {
+        cancelFocusCaptureTask()
         cancelPendingActivation()
         let activationGeneration = pendingActivationGeneration
         pendingActivationMode = originMode

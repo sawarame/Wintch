@@ -1386,7 +1386,81 @@ struct WindowCaptureAndMatchingTests {
         #expect(selection.onScreenCount == 2)
         #expect(selection.offScreenCount == 1)
         #expect(selection.skippedCachedOffScreenCount == 2)
+        #expect(selection.skippedUncachedOffScreenCount == 0)
         #expect(selection.missingCount == 1)
+    }
+
+    /// selectShareableCaptureTargets で onScreenOnly == true を指定した場合、
+    /// 未キャッシュ・既キャッシュを問わず isOnScreen == false のウィンドウがすべてスキップされることを検証する
+    @Test("selectShareableCaptureTargets は onScreenOnly 指定時に未キャッシュ・既キャッシュ問わず画面外ウィンドウをスキップする")
+    func selectShareableCaptureTargetsSkipsAllOffScreenWindowsWhenOnScreenOnlyIsTrue() {
+        let requested: [UInt32] = [10, 20, 30, 40, 50]
+        let isOnScreenByID: [UInt32: Bool] = [
+            // 10: 画面外・既キャッシュ -> スキップ
+            10: false,
+            // 20: 画面外・未キャッシュ -> onScreenOnly のためスキップ
+            20: false,
+            // 30: 画面表示中・既キャッシュ -> 対象
+            30: true,
+            // 40: 画面表示中・未キャッシュ -> 対象
+            40: true
+            // 50: 不在 -> missing
+        ]
+        let cachedIDs: Set<UInt32> = [10, 30]
+
+        let selection = WindowCaptureService.selectShareableCaptureTargets(
+            requestedWindowIDs: requested,
+            isOnScreenByID: isOnScreenByID,
+            isCached: { cachedIDs.contains($0) },
+            onScreenOnly: true
+        )
+
+        #expect(selection.orderedWindowIDs == [30, 40])
+        #expect(selection.onScreenCount == 2)
+        #expect(selection.offScreenCount == 0)
+        #expect(selection.skippedCachedOffScreenCount == 1)
+        #expect(selection.skippedUncachedOffScreenCount == 1)
+        #expect(selection.missingCount == 1)
+    }
+
+    /// WindowFocusCaptureAccumulator がフォーカス遷移をデバウンス集約し、
+    /// 連続遷移（A → B → C）や往復遷移（A → B → A）・初回アクティブ化を正しく重複排除することを検証する
+    @Test("WindowFocusCaptureAccumulator は連続フォーカス遷移を最新アクティブと最初の離脱元へ集約する")
+    func windowFocusCaptureAccumulatorAggregatesTransitionsCleanly() {
+        var accumulator = WindowFocusCaptureAccumulator()
+        #expect(accumulator.isEmpty == true)
+        #expect(accumulator.consumeTargetWindowIDs().isEmpty)
+
+        // 1. 初回アクティブ化（previous == nil）
+        accumulator.recordTransition(previousCGWindowID: nil, currentCGWindowID: 100)
+        #expect(accumulator.isEmpty == false)
+        #expect(accumulator.consumeTargetWindowIDs() == [100])
+        #expect(accumulator.isEmpty == true)
+
+        // 2. 単発遷移（A → B）は最新アクティブ優先で [B, A]
+        accumulator.recordTransition(previousCGWindowID: 100, currentCGWindowID: 200)
+        #expect(accumulator.consumeTargetWindowIDs() == [200, 100])
+
+        // 3. 連続遷移（A → B → C）は途中の B を間引き [C, A]
+        accumulator.recordTransition(previousCGWindowID: 100, currentCGWindowID: 200)
+        accumulator.recordTransition(previousCGWindowID: 200, currentCGWindowID: 300)
+        #expect(accumulator.consumeTargetWindowIDs() == [300, 100])
+
+        // 4. 往復遷移（A → B → A）は重複排除して [A] のみ
+        accumulator.recordTransition(previousCGWindowID: 100, currentCGWindowID: 200)
+        accumulator.recordTransition(previousCGWindowID: 200, currentCGWindowID: 100)
+        #expect(accumulator.consumeTargetWindowIDs() == [100])
+
+        // 5. previous == nil の直後に続けて遷移（nil → 100 → 200）した場合は 100 を離脱元として保持
+        accumulator.recordTransition(previousCGWindowID: nil, currentCGWindowID: 100)
+        accumulator.recordTransition(previousCGWindowID: 100, currentCGWindowID: 200)
+        #expect(accumulator.consumeTargetWindowIDs() == [200, 100])
+
+        // 6. reset() で待機状態をクリアできる
+        accumulator.recordTransition(previousCGWindowID: 100, currentCGWindowID: 200)
+        accumulator.reset()
+        #expect(accumulator.isEmpty == true)
+        #expect(accumulator.consumeTargetWindowIDs().isEmpty)
     }
 
     /// selectBestCGWindowMatch が alpha <= 0.0 の完全透明な補助 CGWindow を近接照合・包含照合のいずれでも除外することを検証する

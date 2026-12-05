@@ -38,6 +38,21 @@ public protocol WindowCaptureServicing: AnyObject {
         onAttemptFinished: (@MainActor (UInt32) -> Void)?
     ) async
 
+    /// 指定ウィンドウ群の最新サムネイルを非同期取得し、現在画面表示中ウィンドウ限定モードを指定可能とする
+    /// - Parameters:
+    ///   - cgWindowIDs: 取得対象の CoreGraphics ウィンドウ ID 配列
+    ///   - maxPixelSize: 出力サムネイルの上限ピクセルサイズ
+    ///   - onScreenOnly: `SCShareableContent` 取得時点で `isOnScreen == true` のウィンドウのみに限定する場合は true
+    ///   - onCaptured: 1 件取得成功するたびに呼ばれるメインアクター上の通知クロージャ
+    ///   - onAttemptFinished: 各ウィンドウの取得試行が完了（成功・失敗・スキップ・不在）した際に呼ばれるメインアクター上の通知クロージャ
+    func captureThumbnails(
+        for cgWindowIDs: [UInt32],
+        maxPixelSize: CGSize,
+        onScreenOnly: Bool,
+        onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
+        onAttemptFinished: (@MainActor (UInt32) -> Void)?
+    ) async
+
     /// 指定ウィンドウのキャッシュを削除する（ウィンドウクローズ時など）
     /// - Parameter cgWindowID: 削除対象の CoreGraphics ウィンドウ ID
     func invalidateThumbnail(for cgWindowID: UInt32)
@@ -84,5 +99,27 @@ public extension WindowCaptureServicing {
         for windowID in cgWindowIDs where notifiedWindowIDs.insert(windowID).inserted {
             onAttemptFinished?(windowID)
         }
+    }
+
+    /// デフォルト実装として 4 引数版へ委譲する（テストモック互換用）
+    /// - Parameters:
+    ///   - cgWindowIDs: 取得対象の CoreGraphics ウィンドウ ID 配列
+    ///   - maxPixelSize: 出力サムネイルの上限ピクセルサイズ
+    ///   - onScreenOnly: 現在画面表示中ウィンドウのみに限定するか
+    ///   - onCaptured: 1 件取得成功するたびに呼ばれるメインアクター上の通知クロージャ
+    ///   - onAttemptFinished: 各ウィンドウの取得試行が完了した際に呼ばれるメインアクター上の通知クロージャ
+    func captureThumbnails(
+        for cgWindowIDs: [UInt32],
+        maxPixelSize: CGSize,
+        onScreenOnly: Bool,
+        onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
+        onAttemptFinished: (@MainActor (UInt32) -> Void)?
+    ) async {
+        await captureThumbnails(
+            for: cgWindowIDs,
+            maxPixelSize: maxPixelSize,
+            onCaptured: onCaptured,
+            onAttemptFinished: onAttemptFinished
+        )
     }
 }

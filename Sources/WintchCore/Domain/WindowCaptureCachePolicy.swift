@@ -32,3 +32,57 @@ public enum WindowCaptureCachePolicy {
         return retained
     }
 }
+
+/// フォーカス遷移契機キャプチャのデバウンス待機中に対象ウィンドウ ID を集約する純粋値型
+///
+/// 短時間の連続切り替え（例: A → B → C）で途中のウィンドウへの不要なキャプチャを間引きつつ、
+/// 最初に離れた元ウィンドウ（A）と最終的にアクティブになったウィンドウ（C）の最大 2 枚へ集約する。
+public struct WindowFocusCaptureAccumulator: Equatable, Sendable {
+    /// デバウンス待機サイクル内で最初に離れた元ウィンドウの CoreGraphics ウィンドウ ID
+    public private(set) var originWindowID: UInt32?
+    /// デバウンス待機サイクル内で最も新しくアクティブになったウィンドウの CoreGraphics ウィンドウ ID
+    public private(set) var latestActiveWindowID: UInt32?
+
+    /// 空の集約状態を初期化する
+    public init() {}
+
+    /// 待機中のフォーカス遷移対象が存在しないかどうか
+    public var isEmpty: Bool {
+        latestActiveWindowID == nil
+    }
+
+    /// フォーカス遷移イベントを待機キューへ記録する
+    /// - Parameters:
+    ///   - previousCGWindowID: 離脱元ウィンドウの CoreGraphics ウィンドウ ID（初回検知時は nil）
+    ///   - currentCGWindowID: 新しくアクティブになったウィンドウの CoreGraphics ウィンドウ ID
+    public mutating func recordTransition(
+        previousCGWindowID: UInt32?,
+        currentCGWindowID: UInt32
+    ) {
+        // 最初に離れた元ウィンドウ ID を優先保持し、未保持の場合のみ後続遷移の離脱元を採用する
+        if originWindowID == nil, let previousCGWindowID {
+            originWindowID = previousCGWindowID
+        }
+        latestActiveWindowID = currentCGWindowID
+    }
+
+    /// 集約済みのキャプチャ対象ウィンドウ ID 配列（最新アクティブ優先 → 離脱元）を返し、内部状態をリセットする
+    /// - Returns: 重複排除済みの対象 CoreGraphics ウィンドウ ID 配列（最大 2 件）
+    public mutating func consumeTargetWindowIDs() -> [UInt32] {
+        var targets: [UInt32] = []
+        if let latestActiveWindowID {
+            targets.append(latestActiveWindowID)
+        }
+        if let originWindowID, originWindowID != latestActiveWindowID {
+            targets.append(originWindowID)
+        }
+        reset()
+        return targets
+    }
+
+    /// 集約中の待機対象をすべてクリアする
+    public mutating func reset() {
+        originWindowID = nil
+        latestActiveWindowID = nil
+    }
+}

@@ -316,4 +316,61 @@ struct WindowServiceOptimizationTests {
         #expect(await service.requestTerminateApplication(pid: invalidPID) == .alreadyClosed())
         #expect(await service.isApplicationRunning(pid: invalidPID) == false)
     }
+
+    /// evaluateActiveWindowTransition および activeWindowIDAfterClosure が
+    /// 初期値記録・遷移発火・同一ウィンドウ抑止・閉鎖時クリアを正しく判定することを検証する
+    @Test("WindowService のアクティブウィンドウ遷移判定と閉鎖時追跡クリアが正しく動作する")
+    func activeWindowTransitionEvaluationAndClosureCleanup() {
+        // 1. 起動直後の初期スキャン時（shouldEmitEvent == false）は追跡値のみ更新し通知しない
+        let initial = WindowService.evaluateActiveWindowTransition(
+            previousActiveCGWindowID: nil,
+            nextActiveCGWindowID: 101,
+            shouldEmitEvent: false
+        )
+        #expect(initial.updatedActiveCGWindowID == 101)
+        #expect(initial.event == nil)
+
+        // 2. 同一ウィンドウ ID の再通知ではイベントを発火しない
+        let unchanged = WindowService.evaluateActiveWindowTransition(
+            previousActiveCGWindowID: 101,
+            nextActiveCGWindowID: 101,
+            shouldEmitEvent: true
+        )
+        #expect(unchanged.updatedActiveCGWindowID == 101)
+        #expect(unchanged.event == nil)
+
+        // 3. 別ウィンドウ ID への遷移時は previous と current を含むイベントを発火する
+        let transitioned = WindowService.evaluateActiveWindowTransition(
+            previousActiveCGWindowID: 101,
+            nextActiveCGWindowID: 202,
+            shouldEmitEvent: true
+        )
+        #expect(transitioned.updatedActiveCGWindowID == 202)
+        #expect(
+            transitioned.event == .activeWindowChanged(
+                previousCGWindowID: 101,
+                currentCGWindowID: 202
+            )
+        )
+
+        // 4. 閉鎖されたウィンドウが追跡中 ID と一致すれば nil へクリアし、無関係なら維持する
+        #expect(
+            WindowService.activeWindowIDAfterClosure(
+                trackedActiveCGWindowID: 202,
+                closedCGWindowIDs: [303]
+            ) == 202
+        )
+        #expect(
+            WindowService.activeWindowIDAfterClosure(
+                trackedActiveCGWindowID: 202,
+                closedCGWindowIDs: [202, 303]
+            ) == nil
+        )
+        #expect(
+            WindowService.activeWindowIDAfterClosure(
+                trackedActiveCGWindowID: nil,
+                closedCGWindowIDs: [202]
+            ) == nil
+        )
+    }
 }

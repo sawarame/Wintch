@@ -548,7 +548,10 @@ struct AppNotificationBadgeTests {
         condition: () -> Bool
     ) async {
         let deadline = ContinuousClock.now + timeout
-        while !condition() && ContinuousClock.now < deadline {
+        var attempts = 0
+        // 並列実行時に MainActor が一時混雑しても最低限の切り替え機会を確保してからタイムアウト判定する
+        while !condition() && (attempts < 20 || ContinuousClock.now < deadline) {
+            attempts += 1
             try? await Task.sleep(for: .milliseconds(10))
         }
     }

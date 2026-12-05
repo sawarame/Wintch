@@ -176,6 +176,19 @@ final class MockWindowService: WindowServicing {
     func simulateApplicationTerminated(pid: Int32) {
         onWindowLifecycleEvent?(.applicationTerminated(pid: pid))
     }
+
+    /// テストから最前面アクティブ通常ウィンドウ遷移のリアルタイム通知を模擬発火する
+    /// - Parameters:
+    ///   - previousCGWindowID: 直前までアクティブだったウィンドウの CoreGraphics ウィンドウ ID（初回時は nil）
+    ///   - currentCGWindowID: 新しくアクティブになったウィンドウの CoreGraphics ウィンドウ ID
+    func simulateActiveWindowChanged(previousCGWindowID: UInt32? = nil, currentCGWindowID: UInt32) {
+        onWindowLifecycleEvent?(
+            .activeWindowChanged(
+                previousCGWindowID: previousCGWindowID,
+                currentCGWindowID: currentCGWindowID
+            )
+        )
+    }
 }
 
 /// テスト用のグローバルホットキー監視モック
@@ -604,6 +617,8 @@ final class MockWindowCaptureService: WindowCaptureServicing {
     )?
     /// captureThumbnails が呼ばれた際の引数履歴
     var capturedRequestWindowIDs: [[UInt32]] = []
+    /// captureThumbnails が呼ばれた際の `onScreenOnly` フラグ履歴
+    var capturedRequestOnScreenOnlyFlags: [Bool] = []
     /// invalidateThumbnail が呼ばれたウィンドウ ID 履歴
     var invalidatedWindowIDs: [UInt32] = []
     /// pruneCache(keeping:) が呼ばれた際の保持対象ウィンドウ ID 集合履歴
@@ -658,7 +673,31 @@ final class MockWindowCaptureService: WindowCaptureServicing {
         onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
         onAttemptFinished: (@MainActor (UInt32) -> Void)?
     ) async {
+        await captureThumbnails(
+            for: cgWindowIDs,
+            maxPixelSize: maxPixelSize,
+            onScreenOnly: false,
+            onCaptured: onCaptured,
+            onAttemptFinished: onAttemptFinished
+        )
+    }
+
+    /// 非同期キャプチャ取得を実行し、現在画面表示中限定フラグ履歴を記録したうえでコールバック通知・キャッシュ更新を行う
+    /// - Parameters:
+    ///   - cgWindowIDs: 取得対象のウィンドウ ID 配列
+    ///   - maxPixelSize: 上限ピクセルサイズ
+    ///   - onScreenOnly: 画面表示中ウィンドウのみに限定する場合は true
+    ///   - onCaptured: 取得成功コールバック
+    ///   - onAttemptFinished: 各ウィンドウの試行完了コールバック
+    func captureThumbnails(
+        for cgWindowIDs: [UInt32],
+        maxPixelSize: CGSize,
+        onScreenOnly: Bool,
+        onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
+        onAttemptFinished: (@MainActor (UInt32) -> Void)?
+    ) async {
         capturedRequestWindowIDs.append(cgWindowIDs)
+        capturedRequestOnScreenOnlyFlags.append(onScreenOnly)
         if let captureWithAttemptHandler {
             await captureWithAttemptHandler(
                 cgWindowIDs,

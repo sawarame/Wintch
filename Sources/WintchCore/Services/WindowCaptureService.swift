@@ -56,6 +56,8 @@ public final class WindowCaptureService: WindowCaptureServicing {
         let missingCount: Int
         /// オフスクリーン化済みかつ既キャッシュのため再取得をスキップした件数
         let skippedCachedOffScreenCount: Int
+        /// `onScreenOnly` 指定により未キャッシュのオフスクリーンウィンドウをスキップした件数
+        let skippedUncachedOffScreenCount: Int
     }
 
     /// 実質的な可視ピクセルが存在するとみなす最小アルファ値（0〜7 は全面透明・微細ノイズとみなして除外）
@@ -160,6 +162,29 @@ public final class WindowCaptureService: WindowCaptureServicing {
         onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
         onAttemptFinished: (@MainActor (UInt32) -> Void)?
     ) async {
+        await captureThumbnails(
+            for: cgWindowIDs,
+            maxPixelSize: maxPixelSize,
+            onScreenOnly: false,
+            onCaptured: onCaptured,
+            onAttemptFinished: onAttemptFinished
+        )
+    }
+
+    /// 指定ウィンドウ群の最新サムネイルを非同期取得し、現在画面表示中ウィンドウ限定モードを指定可能とする
+    /// - Parameters:
+    ///   - cgWindowIDs: 取得対象の CoreGraphics ウィンドウ ID 配列
+    ///   - maxPixelSize: 出力サムネイルの上限ピクセルサイズ
+    ///   - onScreenOnly: `SCShareableContent` 取得時点で `isOnScreen == true` のウィンドウのみに限定する場合は true
+    ///   - onCaptured: 1 件取得成功するたびに呼ばれるメインアクター上の通知クロージャ
+    ///   - onAttemptFinished: 各ウィンドウの取得試行が完了（成功・失敗・スキップ・不在）した際に呼ばれるメインアクター上の通知クロージャ
+    public func captureThumbnails(
+        for cgWindowIDs: [UInt32],
+        maxPixelSize: CGSize,
+        onScreenOnly: Bool,
+        onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
+        onAttemptFinished: (@MainActor (UInt32) -> Void)?
+    ) async {
         // 防御的チェック: 権限未許可・セッション内失効時は OS ダイアログを誘発する ScreenCaptureKit API を呼ばない
         guard !cgWindowIDs.isEmpty, hasScreenRecordingPermission() else {
             return
@@ -185,12 +210,13 @@ public final class WindowCaptureService: WindowCaptureServicing {
         guard !Task.isCancelled else { return }
 
         // 画面表示中（isOnScreen）のウィンドウを優先し、SCShareableContent 取得時点でオフスクリーン化済みの
-        // 既キャッシュウィンドウはスペース切替レースによる上書きを防ぐため再取得をスキップする
+        // 既キャッシュウィンドウ（および onScreenOnly 指定時は未キャッシュオフスクリーンも）はスキップする
         let isOnScreenByID = shareableWindowsByID.mapValues(\.value.isOnScreen)
         let selection = Self.selectShareableCaptureTargets(
             requestedWindowIDs: cgWindowIDs,
             isOnScreenByID: isOnScreenByID,
-            isCached: { hasCachedThumbnail(for: $0) }
+            isCached: { hasCachedThumbnail(for: $0) },
+            onScreenOnly: onScreenOnly
         )
         let selectedIDSet = Set(selection.orderedWindowIDs)
         if let onAttemptFinished {
@@ -202,7 +228,7 @@ public final class WindowCaptureService: WindowCaptureServicing {
         }
         let orderedTargets = selection.orderedWindowIDs.compactMap { shareableWindowsByID[$0] }
         Self.logger.debug(
-            "キャプチャ開始: requested=\(cgWindowIDs.count) matched=\(orderedTargets.count) onScreen=\(selection.onScreenCount) offScreen=\(selection.offScreenCount) skippedCachedOffScreen=\(selection.skippedCachedOffScreenCount) missing=\(selection.missingCount)"
+            "キャプチャ開始: requested=\(cgWindowIDs.count) matched=\(orderedTargets.count) onScreen=\(selection.onScreenCount) offScreen=\(selection.offScreenCount) onScreenOnly=\(onScreenOnly) skippedCachedOffScreen=\(selection.skippedCachedOffScreenCount) skippedUncachedOffScreen=\(selection.skippedUncachedOffScreenCount) missing=\(selection.missingCount)"
         )
         guard !orderedTargets.isEmpty else { return }
 
@@ -495,21 +521,25 @@ public final class WindowCaptureService: WindowCaptureServicing {
     /// - 画面表示中（`isOnScreen == true`）のウィンドウを最優先し、未キャッシュの画面外ウィンドウを後続に配置する
     /// - `SCShareableContent` 取得時点で既に画面外（`isOnScreen == false`）へ退避しており、かつ有効キャッシュを
     ///   保持済みのウィンドウは、スペース切替レースによる既存キャッシュ上書きを防ぐためスキップする
+    /// - `onScreenOnly == true` の場合は未キャッシュ・既キャッシュを問わず `isOnScreen == false` のウィンドウをすべてスキップする
     /// - Parameters:
     ///   - requestedWindowIDs: 呼び出し元が要求した CGWindow ID 配列（優先順）
     ///   - isOnScreenByID: SCShareableContent から得たウィンドウ ID ごとの画面表示中フラグ辞書
     ///   - isCached: 指定ウィンドウ ID の有効サムネイルがメモリキャッシュ済みかを返すクロージャ
+    ///   - onScreenOnly: 画面表示中（`isOnScreen == true`）のウィンドウのみに限定する場合は true（既定値は false）
     /// - Returns: 選定済み対象 ID 配列および診断用カウント情報
     nonisolated static func selectShareableCaptureTargets(
         requestedWindowIDs: [UInt32],
         isOnScreenByID: [UInt32: Bool],
-        isCached: (UInt32) -> Bool
+        isCached: (UInt32) -> Bool,
+        onScreenOnly: Bool = false
     ) -> ShareableCaptureTargetSelection {
         var seen: Set<UInt32> = []
         var onScreenIDs: [UInt32] = []
         var offScreenIDs: [UInt32] = []
         var missingCount = 0
         var skippedCachedOffScreenCount = 0
+        var skippedUncachedOffScreenCount = 0
 
         for windowID in requestedWindowIDs {
             guard seen.insert(windowID).inserted else { continue }
@@ -522,6 +552,8 @@ public final class WindowCaptureService: WindowCaptureServicing {
                 onScreenIDs.append(windowID)
             } else if isCached(windowID) {
                 skippedCachedOffScreenCount += 1
+            } else if onScreenOnly {
+                skippedUncachedOffScreenCount += 1
             } else {
                 offScreenIDs.append(windowID)
             }
@@ -532,7 +564,8 @@ public final class WindowCaptureService: WindowCaptureServicing {
             onScreenCount: onScreenIDs.count,
             offScreenCount: offScreenIDs.count,
             missingCount: missingCount,
-            skippedCachedOffScreenCount: skippedCachedOffScreenCount
+            skippedCachedOffScreenCount: skippedCachedOffScreenCount,
+            skippedUncachedOffScreenCount: skippedUncachedOffScreenCount
         )
     }
 

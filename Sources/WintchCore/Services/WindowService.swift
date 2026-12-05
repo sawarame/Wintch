@@ -150,6 +150,9 @@ public final class WindowService: WindowServicing {
     /// 直近の `fetchCGWindowInfos()` で WindowServer 上に確認された全 CGWindow ID 集合（キャッシュ誤消去防止用）
     private var lastObservedCGWindowIDs: Set<UInt32>?
 
+    /// 直近まで最前面アクティブだった通常ウィンドウの CoreGraphics ウィンドウ ID（フォーカス遷移通知用）
+    private var lastObservedActiveCGWindowID: UInt32?
+
     /// バックグラウンド AX IPC 呼び出しを並列実行するためのコンカレントワーカーキュー
     private nonisolated let axWorkerQueue = DispatchQueue(
         label: "dev.wintch.WindowService.AXWorker",
@@ -348,6 +351,7 @@ public final class WindowService: WindowServicing {
         cachedWindowMenuByPID.removeAll()
         isElectronAppByPID.removeAll()
         trackedCloseTargetsByEntryID.removeAll()
+        lastObservedActiveCGWindowID = nil
         lastObservedCGWindowIDs = nil
     }
 
@@ -1066,6 +1070,13 @@ public final class WindowService: WindowServicing {
     /// 終了済み PID に紐付くキャッシュ・オブザーバ・クローズ追跡情報を一括解放する
     /// - Parameter pid: 終了したプロセス ID
     private func cleanupTerminatedPID(_ pid: Int32) {
+        if let list = cachedWindowsByPID[pid] {
+            let closedCGWindowIDs = Set(list.compactMap(\.cgWindowID))
+            lastObservedActiveCGWindowID = Self.activeWindowIDAfterClosure(
+                trackedActiveCGWindowID: lastObservedActiveCGWindowID,
+                closedCGWindowIDs: closedCGWindowIDs
+            )
+        }
         unregisterObserver(for: pid)
         cachedWindowsByPID.removeValue(forKey: pid)
         cachedWindowMenuByPID.removeValue(forKey: pid)
@@ -1289,8 +1300,18 @@ public final class WindowService: WindowServicing {
             }
 
             guard !Task.isCancelled, self.isObserving else { return }
+            let wasInitialScan = !self.hasCompletedInitialBackgroundScan
             self.hasPendingSpaceChange = false
             self.hasCompletedInitialBackgroundScan = true
+            if let frontmost = NSWorkspace.shared.frontmostApplication,
+               frontmost.activationPolicy == .regular {
+                // 起動直後の初期スキャン時は追跡初期値のみ記録し、スペース切替完了時はアクティブ遷移として通知する
+                self.notifyActiveWindowTransitionIfNeeded(
+                    for: frontmost.processIdentifier,
+                    preferredAXElement: nil,
+                    shouldEmitEvent: !wasInitialScan
+                )
+            }
         }
     }
 
@@ -1350,6 +1371,13 @@ public final class WindowService: WindowServicing {
                     pid: pid,
                     axElement: activatedElement.value,
                     date: activatedAt
+                )
+            }
+            if activatedElement != nil || markFrontmostAsActive {
+                self.notifyActiveWindowTransitionIfNeeded(
+                    for: pid,
+                    preferredAXElement: activatedElement?.value,
+                    shouldEmitEvent: true
                 )
             }
         }
@@ -1587,7 +1615,192 @@ public final class WindowService: WindowServicing {
             if let focusedElement = result.0 {
                 self.updateMRUTimestamp(pid: pid, axElement: focusedElement.value, date: capturedNow)
             }
+            self.notifyActiveWindowTransitionIfNeeded(
+                for: pid,
+                preferredAXElement: result.0?.value,
+                shouldEmitEvent: true
+            )
         }
+    }
+
+    /// 指定 PID が現在最前面の通常アプリである場合にアクティブ通常ウィンドウの CGWindow ID を解決し、
+    /// 直前まで追跡していたウィンドウから変化していれば遷移イベントを通知する
+    /// - Parameters:
+    ///   - pid: アクティブ化または更新が完了したプロセス ID
+    ///   - preferredAXElement: 優先的に照合するフォーカス済み AXUIElement（任意）
+    ///   - shouldEmitEvent: 遷移イベントを外部へ通知する場合は true（初期値記録のみの場合は false）
+    private func notifyActiveWindowTransitionIfNeeded(
+        for pid: Int32,
+        preferredAXElement: AXUIElement?,
+        shouldEmitEvent: Bool
+    ) {
+        guard isObserving else { return }
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        guard pid != selfPID,
+              let frontmost = NSWorkspace.shared.frontmostApplication,
+              frontmost.activationPolicy == .regular,
+              frontmost.processIdentifier == pid else {
+            return
+        }
+        guard var list = cachedWindowsByPID[pid], !list.isEmpty else { return }
+
+        guard let targetIndex = resolveActiveCachedWindowIndex(
+            in: list,
+            preferredAXElement: preferredAXElement
+        ) else {
+            return
+        }
+
+        let resolvedCGWindowID: UInt32
+        if let existingCGWindowID = list[targetIndex].cgWindowID {
+            resolvedCGWindowID = existingCGWindowID
+        } else {
+            let pidCGEntries = fetchOnScreenCGWindowInfos(for: pid)
+            let excludedIDs = Set(list.compactMap(\.cgWindowID))
+            guard let matched = findMatchingCGWindow(
+                for: list[targetIndex],
+                applicationName: frontmost.localizedName,
+                in: pidCGEntries,
+                excluding: excludedIDs
+            ) else {
+                return
+            }
+            resolvedCGWindowID = matched.info.windowID
+            list[targetIndex].cgWindowID = resolvedCGWindowID
+            cachedWindowsByPID[pid] = list
+        }
+
+        let decision = Self.evaluateActiveWindowTransition(
+            previousActiveCGWindowID: lastObservedActiveCGWindowID,
+            nextActiveCGWindowID: resolvedCGWindowID,
+            shouldEmitEvent: shouldEmitEvent
+        )
+        lastObservedActiveCGWindowID = decision.updatedActiveCGWindowID
+        if let event = decision.event {
+            onWindowLifecycleEvent?(event)
+        }
+    }
+
+    /// 指定 PID のキャッシュ済み AX ウィンドウ配列から、最前面アクティブ通常ウィンドウのインデックスを特定する
+    /// - Parameters:
+    ///   - list: キャッシュ済み AX ウィンドウ配列
+    ///   - preferredAXElement: 優先照合するフォーカス済み AXUIElement（任意）
+    /// - Returns: 該当インデックス（有効な通常ウィンドウが見つからない場合は nil）
+    private func resolveActiveCachedWindowIndex(
+        in list: [CachedAXWindow],
+        preferredAXElement: AXUIElement?
+    ) -> Int? {
+        let isEligibleNormalWindow: (CachedAXWindow) -> Bool = { cached in
+            guard !cached.isMinimized else { return false }
+            if let role = cached.role, !Self.allowedCachedRoles.contains(role) {
+                return false
+            }
+            if let subrole = cached.subrole, !Self.allowedCachedSubroles.contains(subrole) {
+                return false
+            }
+            if let bounds = cached.bounds,
+               (bounds.width < 50 || bounds.height < 50) {
+                return false
+            }
+            return true
+        }
+
+        if let preferredAXElement,
+           let exactIndex = list.firstIndex(where: {
+               CFEqual($0.axElement, preferredAXElement) && isEligibleNormalWindow($0)
+           }) {
+            return exactIndex
+        }
+
+        let presentEligibleIndices = list.indices.filter {
+            list[$0].isPresentInLatestAXScan && isEligibleNormalWindow(list[$0])
+        }
+        guard !presentEligibleIndices.isEmpty else { return nil }
+        return presentEligibleIndices.max { lhs, rhs in
+            let lhsDate = list[lhs].lastActivatedAt ?? .distantPast
+            let rhsDate = list[rhs].lastActivatedAt ?? .distantPast
+            if lhsDate != rhsDate {
+                return lhsDate < rhsDate
+            }
+            // 同点時は配列先頭（最前面側）を優先するため、インデックスが大きい方を劣位とする
+            return lhs > rhs
+        }
+    }
+
+    /// 指定 PID について現在画面表示中（isOnScreen）の CGWindow メタデータ一覧を Z オーダー順で軽量取得する
+    /// - Parameter pid: 取得対象のプロセス ID
+    /// - Returns: 該当 PID の表示中 CGWindow 配列（Z オーダー付き）
+    private func fetchOnScreenCGWindowInfos(for pid: Int32) -> [(zOrder: Int, info: CGWindowMeta)] {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let rawList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+
+        var result: [(zOrder: Int, info: CGWindowMeta)] = []
+        for (zOrder, dict) in rawList.enumerated() {
+            guard let ownerPID = dict[kCGWindowOwnerPID as String] as? Int32,
+                  ownerPID == pid,
+                  let windowID = dict[kCGWindowNumber as String] as? UInt32,
+                  let layer = dict[kCGWindowLayer as String] as? Int,
+                  Self.allowedCGWindowLayers.contains(layer),
+                  let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict) else {
+                continue
+            }
+            let alpha = (dict[kCGWindowAlpha as String] as? Double) ?? 1.0
+            guard alpha > 0.0 else { continue }
+            let isOnscreen = (dict[kCGWindowIsOnscreen as String] as? Bool) ?? true
+            let name = dict[kCGWindowName as String] as? String
+            result.append((
+                zOrder: zOrder,
+                info: CGWindowMeta(
+                    windowID: windowID,
+                    pid: ownerPID,
+                    layer: layer,
+                    bounds: bounds,
+                    alpha: alpha,
+                    isOnscreen: isOnscreen,
+                    name: name
+                )
+            ))
+        }
+        return result
+    }
+
+    /// 最前面アクティブウィンドウの CGWindow ID 更新から遷移イベントを発火すべきか判定する純粋関数
+    /// - Parameters:
+    ///   - previousActiveCGWindowID: 直前まで追跡していたアクティブウィンドウの CoreGraphics ウィンドウ ID
+    ///   - nextActiveCGWindowID: 新しく特定されたアクティブウィンドウの CoreGraphics ウィンドウ ID
+    ///   - shouldEmitEvent: 遷移イベントを外部通知するか（起動直後の初期スキャン時など初期値記録のみの場合は false）
+    /// - Returns: 更新後の追跡 ID と通知すべき遷移イベント（変化なしまたは通知抑止時は nil）
+    nonisolated static func evaluateActiveWindowTransition(
+        previousActiveCGWindowID: UInt32?,
+        nextActiveCGWindowID: UInt32,
+        shouldEmitEvent: Bool
+    ) -> (updatedActiveCGWindowID: UInt32, event: WindowLifecycleEvent?) {
+        guard previousActiveCGWindowID != nextActiveCGWindowID else {
+            return (nextActiveCGWindowID, nil)
+        }
+        let event: WindowLifecycleEvent? = shouldEmitEvent
+            ? .activeWindowChanged(
+                previousCGWindowID: previousActiveCGWindowID,
+                currentCGWindowID: nextActiveCGWindowID
+            )
+            : nil
+        return (nextActiveCGWindowID, event)
+    }
+
+    /// 閉鎖または終了したウィンドウ群に現在追跡中のアクティブウィンドウ ID が含まれている場合に追跡値をクリアする純粋関数
+    /// - Parameters:
+    ///   - trackedActiveCGWindowID: 現在追跡中のアクティブウィンドウ CoreGraphics ウィンドウ ID
+    ///   - closedCGWindowIDs: 閉鎖・終了したウィンドウの CoreGraphics ウィンドウ ID 集合
+    /// - Returns: 更新後の追跡 ID
+    nonisolated static func activeWindowIDAfterClosure(
+        trackedActiveCGWindowID: UInt32?,
+        closedCGWindowIDs: Set<UInt32>
+    ) -> UInt32? {
+        guard let trackedActiveCGWindowID else { return nil }
+        return closedCGWindowIDs.contains(trackedActiveCGWindowID) ? nil : trackedActiveCGWindowID
     }
 
     /// 既に終了したプロセス ID に紐付くキャッシュと監視リソースを一括解放する
@@ -2712,6 +2925,12 @@ public final class WindowService: WindowServicing {
                     destroyedCandidates.append((windowID: tracked.entryID, cgWindowID: tracked.cgWindowID))
                 }
             }
+
+            let closedCGWindowIDs = Set(destroyedCandidates.compactMap(\.cgWindowID))
+            lastObservedActiveCGWindowID = Self.activeWindowIDAfterClosure(
+                trackedActiveCGWindowID: lastObservedActiveCGWindowID,
+                closedCGWindowIDs: closedCGWindowIDs
+            )
 
             let events = Self.makeDestroyedWindowLifecycleEvents(
                 from: destroyedCandidates,
