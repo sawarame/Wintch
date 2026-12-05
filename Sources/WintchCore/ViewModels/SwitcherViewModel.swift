@@ -194,6 +194,26 @@ public final class SwitcherViewModel {
     /// 自動 Space 移動等のクローズ操作完了後にパネルのフォーカス復元が必要な際に呼ばれる通知ハンドラ
     public var onPanelFocusRestoreNeeded: ((SwitcherMode) -> Void)?
 
+    /// ステージマネージャ型のライブ前面表示直後に、自アプリをアクティブ化せずパネルのキー状態のみ復帰させたい際に呼ばれる通知ハンドラ
+    public var onPanelKeyRestoreWithoutActivationNeeded: (() -> Void)?
+
+    /// ステージマネージャ型の右側プレビューパネルの表示状態または対象ウィンドウが変化した際に呼ばれる通知ハンドラ
+    public var onStageManagerSidePreviewChanged: ((Bool) -> Void)?
+
+    /// ステージマネージャ型の右側プレビューに表示中のウィンドウ検索結果（非表示時は nil）
+    public private(set) var stageManagerSidePreviewResult: WindowSearchResult?
+
+    /// ステージマネージャ型の右側プレビュー下部に表示する状態ラベル種別（不要・非表示時は nil）
+    public private(set) var stageManagerSidePreviewBadge: StageManagerPreviewWindowStatusBadge?
+
+    /// 現在の表示形式設定に応じたキャプチャ取得時の上限ピクセルサイズ
+    public var currentCaptureMaxPixelSize: CGSize {
+        StageManagerPreviewPolicy.captureMaxPixelSize(
+            normalDisplayStyle: normalDisplayStyle,
+            launcherDisplayStyle: launcherDisplayStyle
+        )
+    }
+
     /// 起動時に取得した全有効ウィンドウ一覧（MRU ソート済み）
     private var allEntries: [WindowEntry] = []
 
@@ -246,8 +266,11 @@ public final class SwitcherViewModel {
     private let windowCaptureService: (any WindowCaptureServicing)?
     /// アプリ通知バッジ取得サービス（設定 ON のパネル表示時のみ非同期使用）
     private let notificationBadgeProvider: (any AppNotificationBadgeProviding)?
-    /// サムネイルキャプチャ時の上限ピクセルサイズ
-    private static let captureMaxPixelSize = CGSize(width: 432, height: 270)
+    /// サムネイルキャプチャ時の既定上限ピクセルサイズ（標準キャプチャ表示型向け）
+    private static let captureMaxPixelSize = StageManagerPreviewPolicy.standardCaptureMaxPixelSize
+
+    /// ライブ前面表示に伴う一時的な `resignKey()` を抑止する猶予時間
+    private static let livePreviewResignSuppressionDuration: Duration = .milliseconds(350)
 
     /// 1 ウィンドウ項目あたりのローディングスピナー表示上限時間（既定値は 5 秒）
     private let closeLoadingTimeout: Duration
@@ -259,6 +282,20 @@ public final class SwitcherViewModel {
     private let sourceCaptureWaitTimeout: Duration
     /// フォーカス遷移契機のピンポイントキャプチャ実行前のデバウンス待機時間（既定値は 300ms）
     private let focusCaptureDebounceDuration: Duration
+    /// ステージマネージャ型のライブ前面表示・右側プレビュー発動前のデバウンス待機時間（既定値は 100ms）
+    private let stageManagerPreviewDebounceDuration: Duration
+    /// ステージマネージャ型のプレビュー発動用デバウンスタスク
+    private var stageManagerPreviewTask: Task<Void, Never>?
+    /// ステージマネージャ型プレビュータスクの世代カウンタ（古い遅延タスクによる誤発動防止用）
+    private var stageManagerPreviewGeneration: Int = 0
+    /// 現在の表示セッション中にライブ前面表示を 1 回以上実行したかどうか（キャンセル時復元の判定用）
+    private var didLivePreviewInCurrentSession: Bool = false
+    /// パネル起動直前に現在操作スペース上で最前面だった元ウィンドウ（キャンセル時の復元先）
+    private var livePreviewOriginalWindow: WindowEntry?
+    /// 現在の表示セッションで直近に最前面へ表示済みとみなすウィンドウ ID（同一ウィンドウへの重複前面化防止用）
+    private var lastLivePreviewedWindowID: String?
+    /// ライブ前面表示に起因する `.resignedActive` 閉鎖を一時抑止する期限
+    private var livePreviewResignSuppressionUntil: ContinuousClock.Instant?
     /// インストール済みアプリ一覧のバックグラウンド更新タスク
     private var installedAppsRefreshTask: Task<Void, Never>?
     /// パネル表示中のウィンドウサムネイル非同期取得タスク（通常はパネル閉鎖時に即キャンセル）
@@ -312,6 +349,7 @@ public final class SwitcherViewModel {
     ///   - postTimeoutPollInterval: スピナー上限到達後の低頻度フォールバック確認間隔（既定値は 500ms）
     ///   - sourceCaptureWaitTimeout: 別スペース切り替え直前に切り替え元ウィンドウの最新キャプチャ完了を待機する上限時間（既定値は 250ms）
     ///   - focusCaptureDebounceDuration: フォーカス遷移契機キャプチャ実行前のデバウンス待機時間（既定値は 300ms）
+    ///   - stageManagerPreviewDebounceDuration: ステージマネージャ型のライブ前面表示・右側プレビュー発動前デバウンス時間（既定値は 100ms）
     public init(
         windowService: any WindowServicing,
         hotKeyMonitor: any HotKeyMonitoring,
@@ -332,7 +370,8 @@ public final class SwitcherViewModel {
         closePollInterval: Duration = .milliseconds(80),
         postTimeoutPollInterval: Duration = .milliseconds(500),
         sourceCaptureWaitTimeout: Duration = .milliseconds(250),
-        focusCaptureDebounceDuration: Duration = .milliseconds(300)
+        focusCaptureDebounceDuration: Duration = .milliseconds(300),
+        stageManagerPreviewDebounceDuration: Duration = StageManagerPreviewPolicy.defaultPreviewDebounceDuration
     ) {
         self.windowService = windowService
         self.hotKeyMonitor = hotKeyMonitor
@@ -354,6 +393,7 @@ public final class SwitcherViewModel {
         self.postTimeoutPollInterval = postTimeoutPollInterval
         self.sourceCaptureWaitTimeout = sourceCaptureWaitTimeout
         self.focusCaptureDebounceDuration = focusCaptureDebounceDuration
+        self.stageManagerPreviewDebounceDuration = stageManagerPreviewDebounceDuration
 
         // OS 通知で検知したウィンドウ破棄・アプリ終了・アクティブウィンドウ遷移を処理する
         self.windowService.onWindowLifecycleEvent = { [weak self] event in
@@ -456,6 +496,8 @@ public final class SwitcherViewModel {
 
     /// 権限剥奪・監視停止・アプリ終了時に進行中のキャプチャタスク・切り替え待機タスクを即座にキャンセルしキャッシュを全破棄する
     public func stopCaptureWork() {
+        cancelStageManagerPreviewTask(clearSidePreview: true)
+        windowService.endLivePreviewSuppression()
         cancelPendingActivation()
         cancelFocusCaptureTask()
         clearCaptureState(clearServiceCache: true)
@@ -480,6 +522,9 @@ public final class SwitcherViewModel {
         if style.usesGridLayout && !displayedResults.isEmpty {
             recalculateGridColumnCount()
         }
+        if mode == .normal {
+            scheduleStageManagerPreviewUpdate()
+        }
     }
 
     /// 検索ランチャーの表示形式を更新し、通常・ランチャーの双方が非キャプチャとなった場合は一時キャプチャキャッシュを即時破棄する
@@ -497,6 +542,9 @@ public final class SwitcherViewModel {
                 cancelPendingActivation()
                 cancelCaptureRefreshTask()
             }
+        }
+        if mode == .launcher {
+            scheduleStageManagerPreviewUpdate()
         }
     }
 
@@ -524,6 +572,7 @@ public final class SwitcherViewModel {
             recalculateGridColumnCount()
         }
         onSearchResultsUpdated?()
+        scheduleStageManagerPreviewUpdate()
     }
 
     /// 検索ランチャーのアプリグルーピング設定を更新し、ランチャーモード表示中であれば表示順とグループ構造を即時再構築する
@@ -558,6 +607,7 @@ public final class SwitcherViewModel {
             )
         }
         onSearchResultsUpdated?()
+        scheduleStageManagerPreviewUpdate()
     }
 
     /// 進行中のキャプチャ取得タスクと画面保持サムネイルを破棄する
@@ -883,7 +933,7 @@ public final class SwitcherViewModel {
         focusCaptureTask?.cancel()
         let generation = focusCaptureGeneration
         let debounceDuration = focusCaptureDebounceDuration
-        let maxPixelSize = Self.captureMaxPixelSize
+        let maxPixelSize = currentCaptureMaxPixelSize
 
         focusCaptureTask = Task { @MainActor [weak self] in
             defer {
@@ -1069,10 +1119,18 @@ public final class SwitcherViewModel {
 
         let removedIDs = Set(removedEntries.map(\.id))
         allEntries.removeAll { removedIDs.contains($0.id) }
+        if let originalID = livePreviewOriginalWindow?.id, removedIDs.contains(originalID) {
+            // 起動時の元ウィンドウ自身が閉じられた場合は、残存する現在スペース最上位ウィンドウへ復元先を補正する
+            livePreviewOriginalWindow = StageManagerPreviewPolicy.resolveOriginalFrontmostWindow(from: allEntries)
+        }
+        if let lastPreviewedID = lastLivePreviewedWindowID, removedIDs.contains(lastPreviewedID) {
+            lastLivePreviewedWindowID = nil
+        }
 
         if allEntries.isEmpty && currentMode == .normal {
             // 通常スイッチャーでは開いている通常ウィンドウが 0 件になった時点でパネルを自動的に閉じる
             dismiss(reason: .cancelled)
+            windowService.endLivePreviewSuppression()
             return
         }
 
@@ -1098,6 +1156,7 @@ public final class SwitcherViewModel {
         )
         onSearchResultsUpdated?()
         onPanelFocusRestoreNeeded?(currentMode)
+        scheduleStageManagerPreviewUpdate()
     }
 
     /// 現在選択中のウィンドウ項目またはアプリ起動候補の識別子を返す
@@ -1124,6 +1183,7 @@ public final class SwitcherViewModel {
         // 検索入力が変化したら先頭候補へ選択カーソルを戻す
         selectedIndex = 0
         onSearchResultsUpdated?()
+        scheduleStageManagerPreviewUpdate()
     }
 
     /// 選択カーソルを指定方向へ移動する（リストが空の場合は何もしない）
@@ -1148,6 +1208,7 @@ public final class SwitcherViewModel {
         case .down, .right:
             selectedIndex = SwitcherSelection.nextIndex(current: selectedIndex, count: count)
         }
+        scheduleStageManagerPreviewUpdate()
     }
 
     /// 指定インデックスの項目をクリック等で直接選択して即座にアクティブ化または起動する
@@ -1199,7 +1260,21 @@ public final class SwitcherViewModel {
             didSuppressResignActiveDuringCloseRequest = true
             return
         }
+        // ステージマネージャ型のライブ前面表示に伴う一時的な他アプリ activate 起因の resignKey を抑止する
+        if reason == .resignedActive,
+           let suppressUntil = livePreviewResignSuppressionUntil,
+           ContinuousClock.now < suppressUntil {
+            onPanelKeyRestoreWithoutActivationNeeded?()
+            return
+        }
+
+        let restoreTarget = didLivePreviewInCurrentSession ? livePreviewOriginalWindow : nil
         dismiss(reason: reason)
+        if let restoreTarget {
+            windowService.restoreWindowAfterPreview(restoreTarget)
+        } else {
+            windowService.endLivePreviewSuppression()
+        }
     }
 
     /// 通常スイッチャーのトリガーキー押下を処理する
@@ -1295,6 +1370,11 @@ public final class SwitcherViewModel {
         }
         presentationGeneration += 1
         hoveredWindowID = nil
+        cancelStageManagerPreviewTask(clearSidePreview: true)
+        livePreviewOriginalWindow = StageManagerPreviewPolicy.resolveOriginalFrontmostWindow(from: sorted)
+        didLivePreviewInCurrentSession = false
+        lastLivePreviewedWindowID = livePreviewOriginalWindow?.id
+        livePreviewResignSuppressionUntil = nil
         let activeDragSession = isDragSession && targetMode == .normal
         isDragSessionForCurrentPresentation = activeDragSession
         shouldActivateAppForCurrentSession = targetMode == .launcher
@@ -1354,6 +1434,7 @@ public final class SwitcherViewModel {
 
         onPresentationChanged?(true)
         onModePresentationChanged?(targetMode, nil)
+        scheduleStageManagerPreviewUpdate(isInitialPresentation: true)
 
         if isShowNotificationBadgesEnabled {
             scheduleNotificationBadgesRefresh()
@@ -1382,6 +1463,11 @@ public final class SwitcherViewModel {
     ) {
         presentationGeneration += 1
         hoveredWindowID = nil
+        cancelStageManagerPreviewTask(clearSidePreview: true)
+        didLivePreviewInCurrentSession = false
+        livePreviewOriginalWindow = nil
+        lastLivePreviewedWindowID = nil
+        livePreviewResignSuppressionUntil = nil
         closingWindowIDs.removeAll()
         activeCloseRequestCount = 0
         didSuppressResignActiveDuringCloseRequest = false
@@ -1484,7 +1570,7 @@ public final class SwitcherViewModel {
         let capturedMode = mode
         let capturedGeneration = presentationGeneration
         let refreshGeneration = captureRefreshGeneration
-        let maxPixelSize = Self.captureMaxPixelSize
+        let maxPixelSize = currentCaptureMaxPixelSize
 
         captureRefreshTask = Task { @MainActor [weak self] in
             defer {
@@ -1761,6 +1847,169 @@ public final class SwitcherViewModel {
                 remainingCount: self.activeResultCount
             )
             self.onSearchResultsUpdated?()
+            self.scheduleStageManagerPreviewUpdate()
+        }
+    }
+
+    /// ステージマネージャ型の現在の選択対象に応じてライブ前面表示または右側プレビューをスケジュールする
+    /// - Parameter isInitialPresentation: パネル起動直後の初回スケジュールかどうか
+    private func scheduleStageManagerPreviewUpdate(isInitialPresentation: Bool = false) {
+        guard mode != .inactive else {
+            cancelStageManagerPreviewTask(clearSidePreview: true)
+            return
+        }
+
+        let selectedResult = displayedResults.indices.contains(selectedIndex)
+            ? displayedResults[selectedIndex]
+            : nil
+        let action = StageManagerPreviewPolicy.resolveAction(
+            mode: mode,
+            normalDisplayStyle: normalDisplayStyle,
+            launcherDisplayStyle: launcherDisplayStyle,
+            isDragSession: isDragSessionForCurrentPresentation,
+            selectedWindowResult: selectedResult
+        )
+
+        stageManagerPreviewGeneration += 1
+        stageManagerPreviewTask?.cancel()
+        stageManagerPreviewTask = nil
+
+        switch action {
+        case .none:
+            clearStageManagerSidePreview()
+
+        case let .sideCapture(result, badge):
+            // 既に右側プレビューが表示中の状態から別の右側プレビュー対象へ移る際は遅延なく差し替える
+            if !isInitialPresentation && stageManagerSidePreviewResult != nil {
+                applyStageManagerSidePreview(result: result, badge: badge)
+                return
+            }
+            if stageManagerPreviewDebounceDuration <= .zero {
+                applyStageManagerSidePreview(result: result, badge: badge)
+                return
+            }
+
+            let previewGeneration = stageManagerPreviewGeneration
+            let sessionGeneration = presentationGeneration
+            let expectedMode = mode
+            let targetWindowID = result.entry.id
+            let debounceDuration = stageManagerPreviewDebounceDuration
+            stageManagerPreviewTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: debounceDuration)
+                guard let self,
+                      !Task.isCancelled,
+                      self.stageManagerPreviewGeneration == previewGeneration,
+                      self.presentationGeneration == sessionGeneration,
+                      self.mode == expectedMode else {
+                    return
+                }
+                self.stageManagerPreviewTask = nil
+                guard self.displayedResults.indices.contains(self.selectedIndex),
+                      self.displayedResults[self.selectedIndex].entry.id == targetWindowID else {
+                    return
+                }
+                let latestResult = self.displayedResults[self.selectedIndex]
+                let latestAction = StageManagerPreviewPolicy.resolveAction(
+                    mode: self.mode,
+                    normalDisplayStyle: self.normalDisplayStyle,
+                    launcherDisplayStyle: self.launcherDisplayStyle,
+                    isDragSession: self.isDragSessionForCurrentPresentation,
+                    selectedWindowResult: latestResult
+                )
+                guard case let .sideCapture(resolvedResult, resolvedBadge) = latestAction else {
+                    return
+                }
+                self.applyStageManagerSidePreview(result: resolvedResult, badge: resolvedBadge)
+            }
+
+        case let .liveBringToFront(entry):
+            // 同スペースの実ウィンドウプレビューへ切り替える際は右側プレビューを即座に閉じる
+            clearStageManagerSidePreview()
+
+            guard lastLivePreviewedWindowID != entry.id else {
+                return
+            }
+            if stageManagerPreviewDebounceDuration <= .zero {
+                performLivePreview(for: entry)
+                return
+            }
+
+            let previewGeneration = stageManagerPreviewGeneration
+            let sessionGeneration = presentationGeneration
+            let expectedMode = mode
+            let targetWindowID = entry.id
+            let debounceDuration = stageManagerPreviewDebounceDuration
+            stageManagerPreviewTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: debounceDuration)
+                guard let self,
+                      !Task.isCancelled,
+                      self.stageManagerPreviewGeneration == previewGeneration,
+                      self.presentationGeneration == sessionGeneration,
+                      self.mode == expectedMode else {
+                    return
+                }
+                self.stageManagerPreviewTask = nil
+                guard self.displayedResults.indices.contains(self.selectedIndex),
+                      self.displayedResults[self.selectedIndex].entry.id == targetWindowID else {
+                    return
+                }
+                let latestResult = self.displayedResults[self.selectedIndex]
+                let latestAction = StageManagerPreviewPolicy.resolveAction(
+                    mode: self.mode,
+                    normalDisplayStyle: self.normalDisplayStyle,
+                    launcherDisplayStyle: self.launcherDisplayStyle,
+                    isDragSession: self.isDragSessionForCurrentPresentation,
+                    selectedWindowResult: latestResult
+                )
+                guard case let .liveBringToFront(resolvedEntry) = latestAction else {
+                    return
+                }
+                self.performLivePreview(for: resolvedEntry)
+            }
+        }
+    }
+
+    /// 公開 API のみを用いて対象ウィンドウを MRU 非汚染で最前面へライブ表示し、パネルのキー状態を維持する
+    /// - Parameter entry: ライブ前面表示するウィンドウ項目
+    private func performLivePreview(for entry: WindowEntry) {
+        livePreviewResignSuppressionUntil = ContinuousClock.now + Self.livePreviewResignSuppressionDuration
+        didLivePreviewInCurrentSession = true
+        lastLivePreviewedWindowID = entry.id
+        windowService.previewWindow(entry)
+        onPanelKeyRestoreWithoutActivationNeeded?()
+    }
+
+    /// 右側大きめキャプチャプレビューの表示内容を更新し、パネル表示・再配置を通知する
+    /// - Parameters:
+    ///   - result: プレビュー表示するウィンドウ検索結果
+    ///   - badge: 下部情報ヘッダへ添える状態ラベル種別
+    private func applyStageManagerSidePreview(
+        result: WindowSearchResult,
+        badge: StageManagerPreviewWindowStatusBadge?
+    ) {
+        stageManagerSidePreviewResult = result
+        stageManagerSidePreviewBadge = badge
+        onStageManagerSidePreviewChanged?(true)
+    }
+
+    /// 右側大きめキャプチャプレビューを非表示状態へリセットする
+    private func clearStageManagerSidePreview() {
+        let hadPreview = stageManagerSidePreviewResult != nil || stageManagerSidePreviewBadge != nil
+        stageManagerSidePreviewResult = nil
+        stageManagerSidePreviewBadge = nil
+        if hadPreview {
+            onStageManagerSidePreviewChanged?(false)
+        }
+    }
+
+    /// 進行中のステージマネージャ型プレビューデバウンスタスクをキャンセルする
+    /// - Parameter clearSidePreview: 右側プレビュー表示状態も同時にクリアする場合は true
+    private func cancelStageManagerPreviewTask(clearSidePreview: Bool) {
+        stageManagerPreviewGeneration += 1
+        stageManagerPreviewTask?.cancel()
+        stageManagerPreviewTask = nil
+        if clearSidePreview {
+            clearStageManagerSidePreview()
         }
     }
 }

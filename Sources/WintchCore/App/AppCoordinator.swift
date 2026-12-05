@@ -109,6 +109,8 @@ public final class AppCoordinator {
 
     /// フローティングスイッチャーパネル（遅延生成）
     private var switcherPanel: SwitcherPanel?
+    /// ステージマネージャ型の右側大きめキャプチャプレビューパネル（遅延生成）
+    private var stageManagerPreviewPanel: StageManagerPreviewPanel?
     /// 設定画面ウィンドウ（遅延生成）
     private var settingsWindow: NSWindow?
     /// 権限誘導画面ウィンドウ（遅延生成）
@@ -495,8 +497,17 @@ public final class AppCoordinator {
             case .inactive:
                 // ランチャーモードで Esc / トグル終了した場合のみ直前アプリへフォーカスを戻す
                 let shouldRestore = reason == .cancelled
+                self.stageManagerPreviewPanel?.hidePreview()
                 self.switcherPanel?.hidePanel(restorePreviousApp: shouldRestore)
             }
+        }
+
+        switcherViewModel.onStageManagerSidePreviewChanged = { [weak self] isVisible in
+            self?.syncStageManagerPreviewPanel(isVisible: isVisible)
+        }
+
+        switcherViewModel.onPanelKeyRestoreWithoutActivationNeeded = { [weak self] in
+            self?.switcherPanel?.restoreKeyStatusWithoutActivatingApp()
         }
 
         switcherViewModel.onSearchResultsUpdated = { [weak self] in
@@ -606,6 +617,54 @@ public final class AppCoordinator {
         }
         switcherPanel = panel
         return panel
+    }
+
+    /// ステージマネージャ型の右側プレビューパネルを必要に応じて生成して返す
+    /// - Returns: 設定済みの StageManagerPreviewPanel
+    private func ensureStageManagerPreviewPanel() -> StageManagerPreviewPanel {
+        if let panel = stageManagerPreviewPanel {
+            return panel
+        }
+        let panel = StageManagerPreviewPanel(
+            viewModel: switcherViewModel,
+            onConfirm: { [weak self] in
+                self?.switcherViewModel.confirmSelection()
+            }
+        )
+        stageManagerPreviewPanel = panel
+        return panel
+    }
+
+    /// ViewModel の右側プレビュー状態に合わせて右側プレビューパネルの表示・位置更新・非表示を同期する
+    /// - Parameter isVisible: 右側プレビューを表示すべき場合は true
+    private func syncStageManagerPreviewPanel(isVisible: Bool) {
+        guard isVisible,
+              switcherViewModel.isPresented,
+              let result = switcherViewModel.stageManagerSidePreviewResult else {
+            stageManagerPreviewPanel?.hidePreview()
+            return
+        }
+
+        guard let visibleFrame = switcherPanel?.currentTargetVisibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSScreen.screens.first?.visibleFrame else {
+            stageManagerPreviewPanel?.hidePreview()
+            return
+        }
+
+        let leftPanelWidth = SwitcherPanelLayout.stageManagerPanelWidth(
+            availableScreenWidth: visibleFrame.width
+        )
+        let thumbnail = switcherViewModel.isCaptureActiveForCurrentMode
+            ? switcherViewModel.thumbnail(for: result.entry)
+            : nil
+        let aspectRatio = StageManagerPreviewView.aspectRatio(for: thumbnail)
+
+        ensureStageManagerPreviewPanel().showPreview(
+            in: visibleFrame,
+            leftPanelWidth: leftPanelWidth,
+            contentAspectRatio: aspectRatio
+        )
     }
 
     /// 設定画面用の NSWindow を必要に応じて生成して返す

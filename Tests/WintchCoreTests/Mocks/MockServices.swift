@@ -17,6 +17,12 @@ final class MockWindowService: WindowServicing {
     var stubbedSurvivingCGWindowIDs: Set<UInt32>?
     /// アクティブ化が要求されたウィンドウ履歴
     var activatedWindows: [WindowEntry] = []
+    /// ライブ前面表示が要求されたウィンドウ履歴
+    var previewedWindows: [WindowEntry] = []
+    /// ライブプレビューキャンセル後の復元が要求されたウィンドウ履歴
+    var restoredAfterPreviewWindows: [WindowEntry] = []
+    /// endLivePreviewSuppression の呼び出し回数
+    var endLivePreviewSuppressionCallCount = 0
     /// クローズが要求されたウィンドウ履歴
     var closedWindows: [WindowEntry] = []
     /// ウィンドウ ID ごとの closeWindow スタブ結果（互換用：true は即時完了、false は送出失敗）
@@ -84,6 +90,23 @@ final class MockWindowService: WindowServicing {
     /// - Parameter entry: アクティブ化対象ウィンドウ
     func activateWindow(_ entry: WindowEntry) {
         activatedWindows.append(entry)
+    }
+
+    /// 対象ウィンドウのライブ前面表示要求を記録する
+    /// - Parameter entry: ライブ前面表示対象ウィンドウ
+    func previewWindow(_ entry: WindowEntry) {
+        previewedWindows.append(entry)
+    }
+
+    /// ライブプレビュー後の復元要求を記録する
+    /// - Parameter entry: 復元対象の元ウィンドウ
+    func restoreWindowAfterPreview(_ entry: WindowEntry) {
+        restoredAfterPreviewWindows.append(entry)
+    }
+
+    /// ライブプレビュー用 MRU 抑止解除の呼び出しを記録する
+    func endLivePreviewSuppression() {
+        endLivePreviewSuppressionCallCount += 1
     }
 
     /// 対象ウィンドウのクローズ要求を記録し、スタブ設定に応じた要求フェーズ結果を返す
@@ -617,6 +640,8 @@ final class MockWindowCaptureService: WindowCaptureServicing {
     )?
     /// captureThumbnails が呼ばれた際の引数履歴
     var capturedRequestWindowIDs: [[UInt32]] = []
+    /// captureThumbnails が呼ばれた際の `maxPixelSize` 履歴
+    var capturedRequestMaxPixelSizes: [CGSize] = []
     /// captureThumbnails が呼ばれた際の `onScreenOnly` フラグ履歴
     var capturedRequestOnScreenOnlyFlags: [Bool] = []
     /// invalidateThumbnail が呼ばれたウィンドウ ID 履歴
@@ -697,6 +722,7 @@ final class MockWindowCaptureService: WindowCaptureServicing {
         onAttemptFinished: (@MainActor (UInt32) -> Void)?
     ) async {
         capturedRequestWindowIDs.append(cgWindowIDs)
+        capturedRequestMaxPixelSizes.append(maxPixelSize)
         capturedRequestOnScreenOnlyFlags.append(onScreenOnly)
         if let captureWithAttemptHandler {
             await captureWithAttemptHandler(

@@ -11,6 +11,9 @@ public final class SwitcherPanel: NSPanel {
     /// レイアウト計算直前に表示先ディスプレイの利用可能サイズを伝える通知
     public var onPrepareScreenSize: ((CGSize) -> Void)?
 
+    /// 現在の表示セッションで配置対象となっているディスプレイの有効表示領域（AppKit グローバル座標系）
+    public private(set) var currentTargetVisibleFrame: CGRect?
+
     /// ランチャー表示中に上端位置を固定するための Y 座標アンカー（AppKit 座標系での frame.maxY）
     private var anchoredTopY: CGFloat?
 
@@ -324,8 +327,11 @@ public final class SwitcherPanel: NSPanel {
         let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
-        if let visibleSize = targetScreen?.visibleFrame.size {
-            onPrepareScreenSize?(visibleSize)
+        if let visibleFrame = targetScreen?.visibleFrame {
+            currentTargetVisibleFrame = visibleFrame
+            onPrepareScreenSize?(visibleFrame.size)
+        } else {
+            currentTargetVisibleFrame = nil
         }
 
         if !applyMeasuredLayout(in: targetScreen, placement: verticalPlacement, forceOriginUpdate: true) {
@@ -411,6 +417,7 @@ public final class SwitcherPanel: NSPanel {
         resizeStabilizer.resetCycle()
         anchoredTopY = nil
         anchoredLeftX = nil
+        currentTargetVisibleFrame = nil
         currentPlacement = .upperAnchored
         previousFrontmostApp = nil
         didActivateAppForCurrentSession = false
@@ -432,6 +439,31 @@ public final class SwitcherPanel: NSPanel {
         orderFrontRegardless()
         if didMakeKeyForCurrentSession {
             makeKey()
+        }
+    }
+
+    /// ステージマネージャ型のライブ前面表示直後に、自アプリをアクティブ化せずパネルのみ前面・キー状態へ戻す
+    /// 他アプリを最前面に保ったまま、パネル外クリック時の `resignKey()` キャンセル検知を継続させるために使用する
+    public func restoreKeyStatusWithoutActivatingApp() {
+        guard isVisible, currentMode != .inactive else { return }
+        let expectedToken = resizeSessionToken
+        let expectedMode = currentMode
+        orderFrontRegardless()
+        if didMakeKeyForCurrentSession {
+            makeKey()
+        }
+        // 他アプリの非同期 activate() 完了直後にもキー状態を確実に回復するため次ターンで 1 回だけ再適用する
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  self.isVisible,
+                  self.currentMode == expectedMode,
+                  self.resizeSessionToken == expectedToken else {
+                return
+            }
+            self.orderFrontRegardless()
+            if self.didMakeKeyForCurrentSession {
+                self.makeKey()
+            }
         }
     }
 }
