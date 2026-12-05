@@ -301,9 +301,13 @@ public struct SwitcherStageManagerView: View {
                             : nil,
                         icon: viewModel.icon(for: item.result.entry.pid),
                         isSelected: item.index == viewModel.selectedIndex,
+                        isHovered: viewModel.hoveredWindowID == item.result.entry.id,
                         isClosing: viewModel.isClosingWindow(id: item.result.entry.id),
                         titleTruncationMode: viewModel.windowTitleTruncationMode.swiftUITruncationMode,
-                        language: viewModel.resolvedLanguage
+                        language: viewModel.resolvedLanguage,
+                        onHoverChanged: { hovering in
+                            viewModel.updateHoveredWindow(id: item.result.entry.id, isHovered: hovering)
+                        }
                     )
                     .id(item.id)
                     .contentShape(Rectangle())
@@ -465,9 +469,6 @@ internal struct StageManagerWindowCardView: View {
     /// OS の「視差効果を減らす」アクセシビリティ設定
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// マウスホバー状態
-    @State private var isHovered: Bool = false
-
     /// 表示対象のウィンドウ検索結果
     let result: WindowSearchResult
     /// メモリ上のキャプチャサムネイル（未取得・取得不能時は nil）
@@ -476,12 +477,16 @@ internal struct StageManagerWindowCardView: View {
     let icon: NSImage?
     /// 現在選択状態として強調表示するか
     let isSelected: Bool
+    /// マウスカーソルがカード上にあるかどうか（`@Observable` な ViewModel 側で管理）
+    let isHovered: Bool
     /// 現在クローズ／終了処理を実行中かどうか
     let isClosing: Bool
     /// ウィンドウタイトルに適用する省略位置モード
     let titleTruncationMode: Text.TruncationMode
     /// 補助表示テキストに使用する解決済み言語
     let language: ResolvedAppLanguage
+    /// ホバー状態変化時の通知コールバック
+    let onHoverChanged: (Bool) -> Void
 
     /// 現在の状態に応じた 3D 傾き・拡大率・影パラメータ
     private var visualState: SwitcherStageManagerCardVisualState {
@@ -550,7 +555,7 @@ internal struct StageManagerWindowCardView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .onHover { hovering in
-            isHovered = hovering
+            onHoverChanged(hovering)
         }
     }
 

@@ -393,8 +393,20 @@ struct SwitcherStageManagerTests {
         #expect(switcherVM.isCaptureActiveForCurrentMode == true)
         #expect(switcherVM.isScreenRecordingGranted == false)
 
+        // ホバー状態が ViewModel 側で追跡され、別カードへの遷移・パネル閉鎖で適切にクリアされる
+        switcherVM.updateHoveredWindow(id: "w1", isHovered: true)
+        #expect(switcherVM.hoveredWindowID == "w1")
+        switcherVM.updateHoveredWindow(id: "w2", isHovered: true)
+        #expect(switcherVM.hoveredWindowID == "w2")
+        switcherVM.updateHoveredWindow(id: "w1", isHovered: false)
+        #expect(switcherVM.hoveredWindowID == "w2")
+        switcherVM.updateHoveredWindow(id: "w2", isHovered: false)
+        #expect(switcherVM.hoveredWindowID == nil)
+        switcherVM.updateHoveredWindow(id: "w1", isHovered: true)
+
         // ドラッグ起動セッションでもステージマネージャ型で動作し、Return で前面化確定できる
         switcherVM.cancel()
+        #expect(switcherVM.hoveredWindowID == nil)
         switcherVM.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
         #expect(switcherVM.mode == .normal)
         #expect(switcherVM.isDragSessionForCurrentPresentation == true)

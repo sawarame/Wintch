@@ -128,6 +128,9 @@ public final class SwitcherViewModel {
     /// キャプチャ表示型における画面収録権限の許可状態（未許可時はバナー案内とプレースホルダー表示へフォールバック）
     public private(set) var isScreenRecordingGranted: Bool = true
 
+    /// ステージマネージャ型で現在マウスホバー中のウィンドウ ID（未ホバー時・閉鎖時は nil）
+    public private(set) var hoveredWindowID: String?
+
     /// アイコン型・キャプチャ表示型グリッドで現在適用中の 1 行あたり列数（上下矢印の行間移動計算に使用）
     public private(set) var gridColumnCount: Int = 1
 
@@ -437,6 +440,18 @@ public final class SwitcherViewModel {
     /// ランチャー検索用にインストール済みアプリ一覧をバックグラウンドで事前取得する
     public func preloadInstalledApps() {
         scheduleInstalledAppsRefresh()
+    }
+
+    /// ステージマネージャ型のカードホバー状態を更新する
+    /// - Parameters:
+    ///   - windowID: ホバー状態が変化したウィンドウ ID
+    ///   - isHovered: ホバー開始時は true、離脱時は false
+    public func updateHoveredWindow(id windowID: String, isHovered: Bool) {
+        if isHovered {
+            hoveredWindowID = windowID
+        } else if hoveredWindowID == windowID {
+            hoveredWindowID = nil
+        }
     }
 
     /// 権限剥奪・監視停止・アプリ終了時に進行中のキャプチャタスク・切り替え待機タスクを即座にキャンセルしキャッシュを全破棄する
@@ -1279,6 +1294,7 @@ public final class SwitcherViewModel {
             ) ?? 0
         }
         presentationGeneration += 1
+        hoveredWindowID = nil
         let activeDragSession = isDragSession && targetMode == .normal
         isDragSessionForCurrentPresentation = activeDragSession
         shouldActivateAppForCurrentSession = targetMode == .launcher
@@ -1365,6 +1381,7 @@ public final class SwitcherViewModel {
         keepInFlightCaptureForPendingActivation: Bool = false
     ) {
         presentationGeneration += 1
+        hoveredWindowID = nil
         closingWindowIDs.removeAll()
         activeCloseRequestCount = 0
         didSuppressResignActiveDuringCloseRequest = false
