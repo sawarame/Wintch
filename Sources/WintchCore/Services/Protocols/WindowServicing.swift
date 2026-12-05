@@ -69,6 +69,17 @@ public protocol WindowServicing: AnyObject {
     /// - Parameter entry: アクティブ化対象のウィンドウ項目
     func activateWindow(_ entry: WindowEntry)
 
+    /// ステージマネージャ型のライブプレビュー用に、MRU 履歴を更新せず現在操作スペース上の対象ウィンドウを一時的に最前面表示する
+    /// - Parameter entry: ライブ前面表示するウィンドウ項目
+    func previewWindow(_ entry: WindowEntry)
+
+    /// ライブプレビュー実施後のキャンセル時に、MRU 履歴を更新せず元のウィンドウを最前面へ復元する
+    /// - Parameter entry: 復元対象の元ウィンドウ項目
+    func restoreWindowAfterPreview(_ entry: WindowEntry)
+
+    /// ライブプレビュー用の MRU 更新抑止状態を解除する（OS 通知の遅延到着を吸収する猶予期間を設ける）
+    func endLivePreviewSuppression()
+
     /// 指定されたウィンドウ 1 枚に対してクローズ要求を送出し、要求フェーズの結果を返す
     /// - Parameter entry: クローズ対象のウィンドウ項目
     /// - Returns: 要求送出成功・すでに消滅済み・送出失敗のいずれかを表す結果
@@ -102,4 +113,15 @@ public extension WindowServicing {
     func survivingCGWindowIDsForCachePruning() -> Set<UInt32>? {
         nil
     }
+
+    /// デフォルト実装（テストモック互換用：何もしない）
+    /// - Parameter entry: ライブ前面表示対象のウィンドウ項目
+    func previewWindow(_ entry: WindowEntry) {}
+
+    /// デフォルト実装（テストモック互換用：何もしない）
+    /// - Parameter entry: 復元対象の元ウィンドウ項目
+    func restoreWindowAfterPreview(_ entry: WindowEntry) {}
+
+    /// デフォルト実装（テストモック互換用：何もしない）
+    func endLivePreviewSuppression() {}
 }

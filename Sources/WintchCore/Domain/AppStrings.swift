@@ -141,6 +141,10 @@ public enum AppStringKey: String, CaseIterable, Equatable, Sendable {
     case launcherLaunchBadge
     /// キャプチャ表示型: 画面収録権限未許可バナー
     case screenRecordingDeniedBanner
+    /// ステージマネージャ型右側プレビュー: 別操作スペース状態ラベル
+    case stageManagerPreviewOtherSpaceBadge
+    /// ステージマネージャ型右側プレビュー: 最小化状態ラベル
+    case stageManagerPreviewMinimizedBadge
     /// ウィンドウ表示補助: 空タイトル
     case untitledWindow
     /// ウィンドウ表示補助: 不明アプリ
@@ -786,6 +790,22 @@ public struct AppStrings: Equatable, Sendable {
                 zhHant: "未授予螢幕錄製權限，目前顯示預留圖示",
                 ko: "화면 기록 권한이 허용되지 않아 대체 아이콘을 표시하고 있습니다"
             )
+        case .stageManagerPreviewOtherSpaceBadge:
+            LocalizedEntry(
+                ja: "別スペース",
+                en: "Other Space",
+                zhHans: "其他空间",
+                zhHant: "其他空間",
+                ko: "다른 스페이스"
+            )
+        case .stageManagerPreviewMinimizedBadge:
+            LocalizedEntry(
+                ja: "最小化",
+                en: "Minimized",
+                zhHans: "已最小化",
+                zhHant: "已最小化",
+                ko: "최소화됨"
+            )
         case .untitledWindow:
             LocalizedEntry(
                 ja: "(タイトルなし)",
@@ -1063,6 +1083,10 @@ public struct AppStrings: Equatable, Sendable {
     public var launcherLaunchBadge: String { text(for: .launcherLaunchBadge) }
     /// キャプチャ表示型: 画面収録権限未許可バナー
     public var screenRecordingDeniedBanner: String { text(for: .screenRecordingDeniedBanner) }
+    /// ステージマネージャ型右側プレビュー: 別操作スペース状態ラベル
+    public var stageManagerPreviewOtherSpaceBadge: String { text(for: .stageManagerPreviewOtherSpaceBadge) }
+    /// ステージマネージャ型右側プレビュー: 最小化状態ラベル
+    public var stageManagerPreviewMinimizedBadge: String { text(for: .stageManagerPreviewMinimizedBadge) }
     /// ウィンドウ表示補助: 空タイトル
     public var untitledWindow: String { text(for: .untitledWindow) }
     /// ウィンドウ表示補助: 不明アプリ

@@ -153,6 +153,15 @@ public final class WindowService: WindowServicing {
     /// 直近まで最前面アクティブだった通常ウィンドウの CoreGraphics ウィンドウ ID（フォーカス遷移通知用）
     private var lastObservedActiveCGWindowID: UInt32?
 
+    /// ステージマネージャ型のライブ前面表示中に OS 通知由来の MRU 更新・フォーカス遷移通知を抑止するフラグ
+    private var isSuppressingMRUForLivePreview = false
+
+    /// ライブ前面表示の終了・復元後に遅延到着する OS 通知を吸収するための MRU 抑止猶予期限
+    private var livePreviewSuppressionGraceUntil: ContinuousClock.Instant?
+
+    /// ライブ前面表示終了後の遅延 OS 通知を吸収する猶予時間（既定値 350ms）
+    static let livePreviewSuppressionGraceDuration: Duration = .milliseconds(350)
+
     /// バックグラウンド AX IPC 呼び出しを並列実行するためのコンカレントワーカーキュー
     private nonisolated let axWorkerQueue = DispatchQueue(
         label: "dev.wintch.WindowService.AXWorker",
@@ -353,6 +362,8 @@ public final class WindowService: WindowServicing {
         trackedCloseTargetsByEntryID.removeAll()
         lastObservedActiveCGWindowID = nil
         lastObservedCGWindowIDs = nil
+        isSuppressingMRUForLivePreview = false
+        livePreviewSuppressionGraceUntil = nil
     }
 
     /// キャッシュ整理用に OS（WindowServer）上で現在生存している全 CGWindow ID 集合を返す
@@ -677,9 +688,78 @@ public final class WindowService: WindowServicing {
         return enrichCandidatesWithWindowMenu(candidates)
     }
 
+    /// ライブ前面表示またはその直後の猶予期間により MRU 更新・フォーカス遷移通知を抑止すべきか判定する
+    /// - Parameter now: 判定基準時刻（テスト時は明示指定可能）
+    /// - Returns: 抑止中であれば true
+    internal func isLivePreviewMRUSuppressionActive(
+        now: ContinuousClock.Instant = ContinuousClock.now
+    ) -> Bool {
+        if isSuppressingMRUForLivePreview {
+            return true
+        }
+        if let graceUntil = livePreviewSuppressionGraceUntil {
+            if now < graceUntil {
+                return true
+            }
+            livePreviewSuppressionGraceUntil = nil
+        }
+        return false
+    }
+
+    /// ステージマネージャ型のライブプレビュー用に、MRU 履歴を更新せず現在操作スペース上の対象ウィンドウを一時的に最前面表示する
+    /// - Parameter entry: ライブ前面表示するウィンドウ項目
+    public func previewWindow(_ entry: WindowEntry) {
+        isSuppressingMRUForLivePreview = true
+        livePreviewSuppressionGraceUntil = nil
+        bringWindowToFrontWithoutUpdatingMRU(entry)
+    }
+
+    /// ライブプレビュー実施後のキャンセル時に、MRU 履歴を更新せず元のウィンドウを最前面へ復元する
+    /// - Parameter entry: 復元対象の元ウィンドウ項目
+    public func restoreWindowAfterPreview(_ entry: WindowEntry) {
+        isSuppressingMRUForLivePreview = false
+        livePreviewSuppressionGraceUntil = ContinuousClock.now + Self.livePreviewSuppressionGraceDuration
+        bringWindowToFrontWithoutUpdatingMRU(entry)
+    }
+
+    /// ライブプレビュー用の MRU 更新抑止状態を解除する（OS 通知の遅延到着を吸収する猶予期間を設ける）
+    public func endLivePreviewSuppression() {
+        let wasSuppressing = isSuppressingMRUForLivePreview
+        isSuppressingMRUForLivePreview = false
+        if wasSuppressing {
+            livePreviewSuppressionGraceUntil = ContinuousClock.now + Self.livePreviewSuppressionGraceDuration
+        }
+    }
+
+    /// MRU 時刻を一切書き換えずに、公開 API のみで現在スペース上の対象ウィンドウを最前面へ移動する
+    /// - Parameter entry: 前面化するウィンドウ項目
+    private func bringWindowToFrontWithoutUpdatingMRU(_ entry: WindowEntry) {
+        pendingActivationFollowUpTask?.cancel()
+        pendingActivationFollowUpTask = nil
+
+        var targetAX: AXUIElement?
+        if let list = cachedWindowsByPID[entry.pid] {
+            if let exact = list.first(where: { $0.id == entry.id }) {
+                targetAX = exact.axElement
+            } else if let cgWindowID = entry.cgWindowID,
+                      let cgMatched = list.first(where: { $0.cgWindowID == cgWindowID }) {
+                targetAX = cgMatched.axElement
+            }
+        }
+
+        let app = NSRunningApplication(processIdentifier: entry.pid)
+        app?.activate(options: [])
+        if let targetAX {
+            raiseAXWindow(targetAX, unminimize: false)
+        }
+    }
+
     /// 指定されたウィンドウを最前面にアクティブ化する（必要なら操作スペース移動・最小化解除を行う）
     /// - Parameter entry: アクティブ化対象のウィンドウ項目
     public func activateWindow(_ entry: WindowEntry) {
+        // 切り替え確定時はライブプレビュー用の MRU 抑止を即座に解除し、確定先の MRU を通常どおり記録する
+        isSuppressingMRUForLivePreview = false
+        livePreviewSuppressionGraceUntil = nil
         pendingActivationFollowUpTask?.cancel()
         pendingActivationFollowUpTask = nil
 
@@ -1366,14 +1446,15 @@ public final class WindowService: WindowServicing {
                 )
             }
 
-            if let activatedElement, let activatedAt {
+            if !self.isLivePreviewMRUSuppressionActive(), let activatedElement, let activatedAt {
                 self.updateMRUTimestamp(
                     pid: pid,
                     axElement: activatedElement.value,
                     date: activatedAt
                 )
             }
-            if activatedElement != nil || markFrontmostAsActive {
+            if !self.isLivePreviewMRUSuppressionActive(),
+               activatedElement != nil || markFrontmostAsActive {
                 self.notifyActiveWindowTransitionIfNeeded(
                     for: pid,
                     preferredAXElement: activatedElement?.value,
@@ -1574,6 +1655,8 @@ public final class WindowService: WindowServicing {
     /// 指定 PID のフォーカス中ウィンドウの MRU 時刻をバックグラウンドの AX 問い合わせを用いて更新する
     /// - Parameter pid: アクティブになったプロセス ID
     private func markFocusedWindowActivatedInBackground(for pid: Int32) {
+        // ライブプレビュー中または復元直後の猶予中は MRU 順序およびフォーカス遷移通知を汚染しない
+        guard !isLivePreviewMRUSuppressionActive() else { return }
         pendingRefreshTasksByPID[pid]?.cancel()
         let capturedNow = Date()
         let generation = bumpScanGeneration(for: pid)
@@ -1610,6 +1693,7 @@ public final class WindowService: WindowServicing {
             guard !Task.isCancelled, self.isObserving else { return }
             self.pendingRefreshTasksByPID.removeValue(forKey: pid)
             guard self.scanGenerationByPID[pid] == generation else { return }
+            guard !self.isLivePreviewMRUSuppressionActive() else { return }
             self.applyAXWindowSnapshots(result.1, for: pid, markFrontmostAsActive: true)
 
             if let focusedElement = result.0 {
@@ -1634,7 +1718,7 @@ public final class WindowService: WindowServicing {
         preferredAXElement: AXUIElement?,
         shouldEmitEvent: Bool
     ) {
-        guard isObserving else { return }
+        guard isObserving, !isLivePreviewMRUSuppressionActive() else { return }
         let selfPID = ProcessInfo.processInfo.processIdentifier
         guard pid != selfPID,
               let frontmost = NSWorkspace.shared.frontmostApplication,
@@ -2958,8 +3042,9 @@ public final class WindowService: WindowServicing {
             || notification == kAXWindowMiniaturizedNotification
             || notification == kAXWindowDeminiaturizedNotification
 
+        let shouldRecordActivation = isActivationEvent && !isLivePreviewMRUSuppressionActive()
         let now = Date()
-        if isActivationEvent {
+        if shouldRecordActivation {
             // キャッシュ済みウィンドウであれば MRU 時刻だけは即時反映する
             updateMRUTimestamp(pid: pid, axElement: element, date: now)
         }
@@ -2969,8 +3054,8 @@ public final class WindowService: WindowServicing {
             for: pid,
             markFrontmostAsActive: false,
             debounce: debounce,
-            activatedElement: isActivationEvent ? SendableAXElement(value: element) : nil,
-            activatedAt: isActivationEvent ? now : nil,
+            activatedElement: shouldRecordActivation ? SendableAXElement(value: element) : nil,
+            activatedAt: shouldRecordActivation ? now : nil,
             allowDisplaySpanningReplacement: true
         )
     }

@@ -102,6 +102,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       │   ├── SwitcherPanelLayout.swift        # パネル配置スタイル判定・座標計算・一覧最大高さ算出
 │       │   ├── SwitcherSelection.swift          # スイッチャー／ランチャーの選択インデックス・循環計算
 │       │   ├── SwitcherStageManagerLayout.swift # ステージマネージャ型の縦セクション構築・3D 傾き状態・スクロール先・高さ推定ロジック
+│       │   ├── SwitcherStageManagerPreview.swift # ステージマネージャ型のプレビュー方式判定・解像度判定・右側プレビュー配置計算ロジック
 │       │   ├── WindowAppGrouping.swift          # アプリ単位の安定グルーピング・MRU 2 番目初期選択解決
 │       │   ├── WindowCaptureCachePolicy.swift   # キャプチャキャッシュ整理時の OS 生存ウィンドウ ID 保持集合算出
 │       │   ├── WindowEntry.swift                # 表示対象ウィンドウドメインモデル
@@ -138,6 +139,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │           ├── PermissionGuideView.swift        # アクセシビリティ権限誘導画面
 │           ├── SettingsView.swift               # 左サイドバー付き設定画面（バージョン情報・手動更新統合）
 │           ├── ShortcutRecorderView.swift       # ショートカットキー入力キャプチャビュー
+│           ├── StageManagerPreviewPanel.swift   # ステージマネージャ型の右側大きめキャプチャプレビューパネル・ビュー
 │           ├── SwitcherCaptureGridView.swift    # キャプチャ表示型グリッドビュー
 │           ├── SwitcherClosingIndicatorView.swift # ウィンドウ／アプリ終了処理中の円形スピナービュー
 │           ├── SwitcherContentView.swift        # モード・表示形式に応じたコンテナ分岐ビュー
