@@ -3,7 +3,7 @@
  * - 5 言語切替・URL パラメータ・ブラウザ言語自動判定
  * - システム／ライト／ダーク テーマ切替
  * - GitHub Releases API からの最新バージョン・DMG ダウンロード URL 動的取得（フォールバック付き）
- * - インタラクティブ Showcase（通常スイッチャー 3 形式＋グルーピング＋スピナー終了／検索ランチャー／4 メニュー設定画面）
+ * - インタラクティブ Showcase（通常スイッチャー 4 形式＋グルーピング＋スピナー終了／検索ランチャー 3 形式／4 メニュー設定画面）
  * - ワンクリック コマンドコピー機能
  */
 (function () {
@@ -14,7 +14,7 @@
 
   const RELEASES_API_URL = "https://api.github.com/repos/sawarame/Wintch/releases/latest";
   const RELEASES_PAGE_URL = "https://github.com/sawarame/Wintch/releases/latest";
-  const FALLBACK_VERSION = "v0.5.1";
+  const FALLBACK_VERSION = "v0.6.0";
   const VERSION_CACHE_KEY = "wintch-docs-latest-release";
   const VERSION_CACHE_TTL_MS = 10 * 60 * 1000;
 
@@ -123,13 +123,13 @@
     downloadUrl: RELEASES_PAGE_URL,
     activeTab: "switcher",
     // 通常スイッチャーデモ状態
-    switcherStyle: "list", // "list" | "icon" | "capture"
+    switcherStyle: "list", // "list" | "icon" | "capture" | "stageManager"
     switcherGrouped: true,
     windows: INITIAL_WINDOWS.map(cloneObject),
     selectedIndex: 1, // 初期選択は MRU 2 番目
     closingId: null,
     // 検索ランチャーデモ状態
-    launcherStyle: "list", // "list" | "capture"
+    launcherStyle: "list", // "list" | "capture" | "stageManager"
     launcherGrouped: true,
     launcherQuery: "note",
     launcherSelectedIndex: 0,
@@ -754,6 +754,170 @@
   }
 
   /**
+   * ステージマネージャ型の 1 ウィンドウカード HTML を生成する
+   * 3D パース付きサムネイルに左下オーバーレイアプリアイコンとタイトルカプセルを重ねる
+   * @param {object} win ウィンドウ情報
+   * @param {object} opts 描画オプション
+   * @param {number} opts.index 統一選択インデックス
+   * @param {string} opts.selectAttr 選択クリック用 data 属性名
+   * @param {boolean} opts.isSelected 選択状態かどうか
+   * @param {boolean} opts.isClosing 終了スピナー表示中かどうか
+   * @param {string} opts.titleHtml エスケープ／ハイライト済みタイトル HTML
+   * @param {string} [opts.appHighlightHtml] ランチャー検索一致時に併記するアプリ名 HTML
+   * @returns {string} カード要素の HTML
+   */
+  function renderStageManagerCardHtml(win, opts) {
+    const appPrefix = opts.appHighlightHtml
+      ? '<span class="sm-title-app">' +
+        opts.appHighlightHtml +
+        '</span><span class="sm-title-sep" aria-hidden="true">·</span>'
+      : "";
+    return (
+      '<button type="button" class="stage-manager-card' +
+      (opts.isSelected ? " is-selected" : "") +
+      '" ' +
+      opts.selectAttr +
+      '="' +
+      opts.index +
+      '">' +
+      '<div class="stage-manager-thumb-shell">' +
+      '<div class="stage-manager-thumb-inner">' +
+      renderThumbHtml(win, false) +
+      (opts.isClosing ? '<div class="closing-overlay"><span class="closing-spinner"></span></div>' : "") +
+      "</div>" +
+      "</div>" +
+      '<div class="sm-overlay-footer">' +
+      '<span class="demo-app-badge sm-overlay-badge ' +
+      win.badgeClass +
+      '">' +
+      escapeHtml(win.code) +
+      "</span>" +
+      '<span class="sm-title-pill">' +
+      appPrefix +
+      '<span class="sm-title-text">' +
+      opts.titleHtml +
+      "</span>" +
+      "</span>" +
+      "</div>" +
+      "</button>"
+    );
+  }
+
+  /**
+   * ステージマネージャ型の縦 1 列ウィンドウセクション群 HTML を生成する
+   * グルーピング ON 時は 2 枚以上ウィンドウを持つ同一アプリのみ透過背面枠で束ねる
+   * @param {Array<object>} windows 表示対象ウィンドウ配列（フラット順）
+   * @param {object} opts 描画オプション
+   * @param {boolean} opts.grouped グルーピング有効かどうか
+   * @param {number} opts.selectedIndex 現在の選択インデックス
+   * @param {string} opts.selectAttr 選択クリック用 data 属性名
+   * @param {Array<string>} [opts.tokens] 検索ハイライト用トークン配列
+   * @param {boolean} [opts.isLauncher] 検索ランチャーモードかどうか
+   * @returns {string} セクション群の HTML
+   */
+  function renderStageManagerWindowSectionsHtml(windows, opts) {
+    const tokens = opts.tokens || [];
+    const sections = [];
+
+    if (opts.grouped) {
+      const groups = groupWindowsByApp(windows);
+      let cursor = 0;
+      for (let g = 0; g < groups.length; g += 1) {
+        const grp = groups[g];
+        const items = [];
+        for (let i = 0; i < grp.items.length; i += 1) {
+          items.push({ index: cursor, win: grp.items[i] });
+          cursor += 1;
+        }
+        sections.push({
+          isMultiWindowGroup: items.length >= 2,
+          items: items,
+        });
+      }
+    } else {
+      for (let i = 0; i < windows.length; i += 1) {
+        sections.push({
+          isMultiWindowGroup: false,
+          items: [{ index: i, win: windows[i] }],
+        });
+      }
+    }
+
+    let html = "";
+    for (let s = 0; s < sections.length; s += 1) {
+      const sec = sections[s];
+      let cardsHtml = "";
+      let isGroupHighlighted = false;
+
+      for (let k = 0; k < sec.items.length; k += 1) {
+        const item = sec.items[k];
+        const w = item.win;
+        const isSel = item.index === opts.selectedIndex;
+        if (isSel) isGroupHighlighted = true;
+
+        const isClosing = !opts.isLauncher && state.closingId === w.id;
+        const appMatches =
+          opts.isLauncher && tokens.length > 0 && matchTokens(w.app, tokens) !== null;
+        const titleHtml =
+          opts.isLauncher && tokens.length > 0 ? highlightText(w.title, tokens) : escapeHtml(w.title);
+        const appHighlightHtml = appMatches ? highlightText(w.app, tokens) : "";
+
+        cardsHtml += renderStageManagerCardHtml(w, {
+          index: item.index,
+          selectAttr: opts.selectAttr,
+          isSelected: isSel,
+          isClosing: isClosing,
+          titleHtml: titleHtml,
+          appHighlightHtml: appHighlightHtml,
+        });
+      }
+
+      if (sec.isMultiWindowGroup) {
+        html +=
+          '<div class="stage-manager-group' +
+          (isGroupHighlighted ? " is-highlighted" : "") +
+          '">' +
+          cardsHtml +
+          "</div>";
+      } else {
+        html += cardsHtml;
+      }
+    }
+
+    return html;
+  }
+
+  /**
+   * ステージマネージャ型 Showcase の右側に表示する作業中デスクトップウィンドウモック HTML を生成する
+   * @returns {string} デスクトップ背景ウィンドウの HTML
+   */
+  function renderStageManagerDesktopMockHtml() {
+    return (
+      '<div class="stage-manager-desktop-backdrop" aria-hidden="true">' +
+      '<div class="sm-feature-desktop-window is-showcase">' +
+      '<div class="sm-desktop-win-bar">' +
+      '<span class="sm-win-dot is-red"></span>' +
+      '<span class="sm-win-dot is-yellow"></span>' +
+      '<span class="sm-win-dot is-green"></span>' +
+      '<span class="sm-desktop-win-title">Ghostty — ~/dev/Wintch</span>' +
+      "</div>" +
+      '<div class="sm-desktop-win-body">' +
+      '<span class="sm-code-line is-accent" style="width: 54%;"></span>' +
+      '<span class="sm-code-line" style="width: 84%;"></span>' +
+      '<span class="sm-code-line" style="width: 72%;"></span>' +
+      '<span class="sm-code-line" style="width: 78%;"></span>' +
+      '<span class="sm-code-line is-muted" style="width: 48%;"></span>' +
+      '<span class="sm-code-line" style="width: 64%;"></span>' +
+      "</div>" +
+      '<div class="sm-desktop-caption">' +
+      escapeHtml(t("stageManager.desktopCaption")) +
+      "</div>" +
+      "</div>" +
+      "</div>"
+    );
+  }
+
+  /**
    * 通常スイッチャー Showcase の HTML を生成する
    * @returns {string} スイッチャー Showcase 領域の HTML
    */
@@ -763,89 +927,117 @@
       state.selectedIndex = Math.max(0, ordered.length - 1);
     }
 
-    const isWide = state.switcherStyle === "capture" || state.switcherStyle === "icon";
+    const isStageManager = state.switcherStyle === "stageManager";
+    const isWide =
+      state.switcherStyle === "capture" || state.switcherStyle === "icon" || isStageManager;
     const isModified = state.windows.length < INITIAL_WINDOWS.length;
 
-    let panelBody = "";
-    if (ordered.length === 0) {
-      panelBody = '<div class="launcher-empty">' + escapeHtml(t("showcase.emptySwitcher")) + "</div>";
-    } else if (state.switcherStyle === "capture") {
-      // キャプチャ表示型（グルーピング ON/OFF いずれも固定カードグリッド、ON 時は複数ウィンドウアプリのみ背面枠表示）
-      panelBody = renderSwitcherGridHtml(ordered, "capture");
-    } else if (state.switcherStyle === "icon") {
-      // アイコン型（グルーピング ON/OFF いずれも固定タイルグリッド、ON 時は複数ウィンドウアプリのみ背面枠表示）
-      panelBody = renderSwitcherGridHtml(ordered, "icon");
-    } else if (state.switcherGrouped) {
-      // リスト型のグルーピング ON（アプリ見出し付き縦型リスト）
-      const groups = groupWindowsByApp(state.windows);
-      let flatIdx = 0;
-      panelBody = '<div class="demo-list">';
-      for (let g = 0; g < groups.length; g += 1) {
-        if (g > 0) panelBody += '<div class="demo-group-divider"></div>';
-        const grp = groups[g];
-        panelBody +=
-          '<div class="demo-group-header">' +
-          '<span class="demo-app-badge is-sm ' +
-          grp.badgeClass +
-          '">' +
-          escapeHtml(grp.code) +
-          "</span>" +
-          "<span>" +
-          escapeHtml(grp.app) +
-          "</span>" +
-          "</div>";
-        for (let i = 0; i < grp.items.length; i += 1) {
-          const w = grp.items[i];
-          const isSel = flatIdx === state.selectedIndex;
+    let panelHtml = "";
+    if (isStageManager) {
+      // ステージマネージャ型（画面左端の透過グラデーション背景＋縦 1 列 3D パースカード）
+      const stripContent =
+        ordered.length === 0
+          ? '<div class="stage-manager-float-empty">' + escapeHtml(t("showcase.emptySwitcher")) + "</div>"
+          : '<div class="stage-manager-scroll">' +
+            renderStageManagerWindowSectionsHtml(state.windows, {
+              grouped: state.switcherGrouped,
+              selectedIndex: state.selectedIndex,
+              selectAttr: "data-demo-select",
+              isLauncher: false,
+            }) +
+            "</div>";
+
+      panelHtml =
+        '<div class="stage-manager-viewport">' +
+        '<div class="stage-manager-strip">' +
+        stripContent +
+        "</div>" +
+        renderStageManagerDesktopMockHtml() +
+        "</div>";
+    } else {
+      let panelBody = "";
+      if (ordered.length === 0) {
+        panelBody = '<div class="launcher-empty">' + escapeHtml(t("showcase.emptySwitcher")) + "</div>";
+      } else if (state.switcherStyle === "capture") {
+        // キャプチャ表示型（グルーピング ON/OFF いずれも固定カードグリッド、ON 時は複数ウィンドウアプリのみ背面枠表示）
+        panelBody = renderSwitcherGridHtml(ordered, "capture");
+      } else if (state.switcherStyle === "icon") {
+        // アイコン型（グルーピング ON/OFF いずれも固定タイルグリッド、ON 時は複数ウィンドウアプリのみ背面枠表示）
+        panelBody = renderSwitcherGridHtml(ordered, "icon");
+      } else if (state.switcherGrouped) {
+        // リスト型のグルーピング ON（アプリ見出し付き縦型リスト）
+        const groups = groupWindowsByApp(state.windows);
+        let flatIdx = 0;
+        panelBody = '<div class="demo-list">';
+        for (let g = 0; g < groups.length; g += 1) {
+          if (g > 0) panelBody += '<div class="demo-group-divider"></div>';
+          const grp = groups[g];
+          panelBody +=
+            '<div class="demo-group-header">' +
+            '<span class="demo-app-badge is-sm ' +
+            grp.badgeClass +
+            '">' +
+            escapeHtml(grp.code) +
+            "</span>" +
+            "<span>" +
+            escapeHtml(grp.app) +
+            "</span>" +
+            "</div>";
+          for (let i = 0; i < grp.items.length; i += 1) {
+            const w = grp.items[i];
+            const isSel = flatIdx === state.selectedIndex;
+            const isClosing = state.closingId === w.id;
+            panelBody +=
+              '<button type="button" class="demo-row is-indented' +
+              (isSel ? " is-selected" : "") +
+              '" data-demo-select="' +
+              flatIdx +
+              '">' +
+              '<span class="demo-row-title" style="opacity:1;">' +
+              escapeHtml(w.title) +
+              "</span>" +
+              (isClosing ? '<span class="closing-spinner" aria-hidden="true"></span>' : "") +
+              "</button>";
+            flatIdx += 1;
+          }
+        }
+        panelBody += "</div>";
+      } else {
+        // リスト型のグルーピング OFF（フラット表示）
+        panelBody = '<div class="demo-list">';
+        for (let i = 0; i < ordered.length; i += 1) {
+          const w = ordered[i];
+          const isSel = i === state.selectedIndex;
           const isClosing = state.closingId === w.id;
           panelBody +=
-            '<button type="button" class="demo-row is-indented' +
+            '<button type="button" class="demo-row' +
             (isSel ? " is-selected" : "") +
             '" data-demo-select="' +
-            flatIdx +
+            i +
             '">' +
-            '<span class="demo-row-title" style="opacity:1;">' +
+            '<span class="demo-app-badge ' +
+            w.badgeClass +
+            '">' +
+            escapeHtml(w.code) +
+            "</span>" +
+            '<span class="demo-row-app">' +
+            escapeHtml(w.app) +
+            "</span>" +
+            '<span class="demo-row-title">' +
             escapeHtml(w.title) +
             "</span>" +
             (isClosing ? '<span class="closing-spinner" aria-hidden="true"></span>' : "") +
             "</button>";
-          flatIdx += 1;
         }
+        panelBody += "</div>";
       }
-      panelBody += "</div>";
-    } else {
-      // リスト型のグルーピング OFF（フラット表示）
-      panelBody = '<div class="demo-list">';
-      for (let i = 0; i < ordered.length; i += 1) {
-        const w = ordered[i];
-        const isSel = i === state.selectedIndex;
-        const isClosing = state.closingId === w.id;
-        panelBody +=
-          '<button type="button" class="demo-row' +
-          (isSel ? " is-selected" : "") +
-          '" data-demo-select="' +
-          i +
-          '">' +
-          '<span class="demo-app-badge ' +
-          w.badgeClass +
-          '">' +
-          escapeHtml(w.code) +
-          "</span>" +
-          '<span class="demo-row-app">' +
-          escapeHtml(w.app) +
-          "</span>" +
-          '<span class="demo-row-title">' +
-          escapeHtml(w.title) +
-          "</span>" +
-          (isClosing ? '<span class="closing-spinner" aria-hidden="true"></span>' : "") +
-          "</button>";
-      }
-      panelBody += "</div>";
+      panelHtml = '<div class="wintch-panel">' + panelBody + "</div>";
     }
 
     return (
       '<div class="panel-column' +
       (isWide ? " is-wide" : "") +
+      (isStageManager ? " is-stage-manager" : "") +
       '">' +
       '<div class="stage-toolbar">' +
       '<div class="style-toggle-bar" role="group">' +
@@ -864,6 +1056,11 @@
       '" data-switcher-style="capture">' +
       escapeHtml(t("showcase.styleCapture")) +
       "</button>" +
+      '<button type="button" class="style-toggle-btn' +
+      (isStageManager ? " is-active" : "") +
+      '" data-switcher-style="stageManager">' +
+      escapeHtml(t("showcase.styleStageManager")) +
+      "</button>" +
       "</div>" +
       '<button type="button" class="group-toggle-btn' +
       (state.switcherGrouped ? " is-on" : "") +
@@ -874,9 +1071,7 @@
       "</span>" +
       "</button>" +
       "</div>" +
-      '<div class="wintch-panel">' +
-      panelBody +
-      "</div>" +
+      panelHtml +
       '<div class="demo-controls">' +
       '<button type="button" class="demo-control-btn" data-demo-action="prev"' +
       (ordered.length <= 1 ? " disabled" : "") +
@@ -941,50 +1136,177 @@
       state.launcherSelectedIndex = 0;
     }
 
-    let listHtml = "";
-    if (totalCount === 0) {
-      listHtml = '<div class="launcher-empty">' + escapeHtml(t("showcase.noMatches")) + "</div>";
-    } else {
-      let itemIndex = 0;
-      listHtml = '<div class="demo-list">';
+    const isStageManager = state.launcherStyle === "stageManager";
+    let panelHtml = "";
 
-      if (matchedWindows.length > 0) {
-        if (state.launcherGrouped) {
-          const groups = groupWindowsByApp(matchedWindows);
-          for (let g = 0; g < groups.length; g += 1) {
-            if (g > 0) listHtml += '<div class="demo-group-divider"></div>';
-            const grp = groups[g];
-            listHtml +=
-              '<div class="demo-group-header">' +
-              '<span class="demo-app-badge is-sm ' +
-              grp.badgeClass +
+    if (isStageManager) {
+      // ステージマネージャ型検索ランチャー（左端透過グラデーション上に独立フロート検索バー＋3D カード＋起動候補）
+      const searchBarHtml =
+        '<div class="stage-manager-float-search">' +
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>' +
+        '<input id="demo-launcher-input" type="text" class="launcher-input" value="' +
+        escapeHtml(rawQuery) +
+        '" placeholder="' +
+        escapeHtml(t("showcase.searchPlaceholder")) +
+        '" aria-label="' +
+        escapeHtml(t("showcase.searchPlaceholder")) +
+        '" />' +
+        (rawQuery
+          ? '<button type="button" class="launcher-clear-btn" data-sample-query="" aria-label="Clear">×</button>'
+          : "") +
+        "</div>";
+
+      let bodyHtml = "";
+      if (totalCount === 0) {
+        bodyHtml =
+          '<div class="stage-manager-float-empty">' + escapeHtml(t("showcase.noMatches")) + "</div>";
+      } else {
+        bodyHtml = '<div class="stage-manager-scroll">';
+        if (matchedWindows.length > 0) {
+          bodyHtml += renderStageManagerWindowSectionsHtml(matchedWindows, {
+            grouped: state.launcherGrouped,
+            selectedIndex: state.launcherSelectedIndex,
+            selectAttr: "data-launcher-select",
+            tokens: tokens,
+            isLauncher: true,
+          });
+        }
+        if (matchedApps.length > 0) {
+          const secLabel =
+            matchedWindows.length > 0
+              ? t("showcase.launchSection")
+              : t("showcase.launchEmptyWindowsSection");
+          bodyHtml +=
+            '<div class="stage-manager-launch-box">' +
+            '<div class="launcher-section-label">' +
+            escapeHtml(secLabel) +
+            "</div>";
+          let appIdx = matchedWindows.length;
+          for (let i = 0; i < matchedApps.length; i += 1) {
+            const app = matchedApps[i];
+            const locName = app.names[state.locale] || app.names.en;
+            const showAlias = locName.toLowerCase() !== app.alias.toLowerCase();
+            const isSel = appIdx === state.launcherSelectedIndex;
+            bodyHtml +=
+              '<button type="button" class="demo-row is-compact' +
+              (isSel ? " is-selected" : "") +
+              '" data-launcher-select="' +
+              appIdx +
               '">' +
-              escapeHtml(grp.code) +
+              '<span class="demo-app-badge is-sm ' +
+              app.badgeClass +
+              '">' +
+              escapeHtml(app.code) +
               "</span>" +
-              "<span>" +
-              highlightText(grp.app, tokens) +
+              '<span class="demo-row-app">' +
+              highlightText(locName, tokens) +
               "</span>" +
-              "</div>";
-            for (let i = 0; i < grp.items.length; i += 1) {
-              const w = grp.items[i];
+              (showAlias
+                ? '<span class="demo-row-title">' + highlightText(app.alias, tokens) + "</span>"
+                : '<span class="demo-row-title"></span>') +
+              '<span class="demo-row-badge">' +
+              escapeHtml(t("showcase.launchBadge")) +
+              "</span>" +
+              "</button>";
+            appIdx += 1;
+          }
+          bodyHtml += "</div>";
+        }
+        bodyHtml += "</div>";
+      }
+
+      panelHtml =
+        '<div class="stage-manager-viewport">' +
+        '<div class="stage-manager-strip is-launcher">' +
+        searchBarHtml +
+        bodyHtml +
+        "</div>" +
+        renderStageManagerDesktopMockHtml() +
+        "</div>";
+    } else {
+      let listHtml = "";
+      if (totalCount === 0) {
+        listHtml = '<div class="launcher-empty">' + escapeHtml(t("showcase.noMatches")) + "</div>";
+      } else {
+        let itemIndex = 0;
+        listHtml = '<div class="demo-list">';
+
+        if (matchedWindows.length > 0) {
+          if (state.launcherGrouped) {
+            const groups = groupWindowsByApp(matchedWindows);
+            for (let g = 0; g < groups.length; g += 1) {
+              if (g > 0) listHtml += '<div class="demo-group-divider"></div>';
+              const grp = groups[g];
+              listHtml +=
+                '<div class="demo-group-header">' +
+                '<span class="demo-app-badge is-sm ' +
+                grp.badgeClass +
+                '">' +
+                escapeHtml(grp.code) +
+                "</span>" +
+                "<span>" +
+                highlightText(grp.app, tokens) +
+                "</span>" +
+                "</div>";
+              for (let i = 0; i < grp.items.length; i += 1) {
+                const w = grp.items[i];
+                const isSel = itemIndex === state.launcherSelectedIndex;
+                listHtml +=
+                  '<button type="button" class="demo-row is-indented' +
+                  (isSel ? " is-selected" : "") +
+                  '" data-launcher-select="' +
+                  itemIndex +
+                  '">' +
+                  (state.launcherStyle === "capture" ? renderThumbHtml(w, true) : "") +
+                  '<span class="demo-row-title" style="opacity:1;">' +
+                  highlightText(w.title, tokens) +
+                  "</span>" +
+                  "</button>";
+                itemIndex += 1;
+              }
+            }
+          } else {
+            for (let i = 0; i < matchedWindows.length; i += 1) {
+              const w = matchedWindows[i];
               const isSel = itemIndex === state.launcherSelectedIndex;
               listHtml +=
-                '<button type="button" class="demo-row is-indented' +
+                '<button type="button" class="demo-row' +
                 (isSel ? " is-selected" : "") +
                 '" data-launcher-select="' +
                 itemIndex +
                 '">' +
                 (state.launcherStyle === "capture" ? renderThumbHtml(w, true) : "") +
-                '<span class="demo-row-title" style="opacity:1;">' +
+                '<span class="demo-app-badge ' +
+                w.badgeClass +
+                '">' +
+                escapeHtml(w.code) +
+                "</span>" +
+                '<span class="demo-row-app">' +
+                highlightText(w.app, tokens) +
+                "</span>" +
+                '<span class="demo-row-title">' +
                 highlightText(w.title, tokens) +
                 "</span>" +
                 "</button>";
               itemIndex += 1;
             }
           }
-        } else {
-          for (let i = 0; i < matchedWindows.length; i += 1) {
-            const w = matchedWindows[i];
+        }
+
+        if (matchedApps.length > 0) {
+          if (matchedWindows.length > 0) {
+            listHtml += '<div class="demo-group-divider"></div>';
+          }
+          const secLabel =
+            matchedWindows.length > 0
+              ? t("showcase.launchSection")
+              : t("showcase.launchEmptyWindowsSection");
+          listHtml += '<div class="launcher-section-label">' + escapeHtml(secLabel) + "</div>";
+
+          for (let i = 0; i < matchedApps.length; i += 1) {
+            const app = matchedApps[i];
+            const locName = app.names[state.locale] || app.names.en;
+            const showAlias = locName.toLowerCase() !== app.alias.toLowerCase();
             const isSel = itemIndex === state.launcherSelectedIndex;
             listHtml +=
               '<button type="button" class="demo-row' +
@@ -992,68 +1314,50 @@
               '" data-launcher-select="' +
               itemIndex +
               '">' +
-              (state.launcherStyle === "capture" ? renderThumbHtml(w, true) : "") +
               '<span class="demo-app-badge ' +
-              w.badgeClass +
+              app.badgeClass +
               '">' +
-              escapeHtml(w.code) +
+              escapeHtml(app.code) +
               "</span>" +
               '<span class="demo-row-app">' +
-              highlightText(w.app, tokens) +
+              highlightText(locName, tokens) +
               "</span>" +
               '<span class="demo-row-title">' +
-              highlightText(w.title, tokens) +
+              (showAlias ? highlightText(app.alias, tokens) : "") +
+              "</span>" +
+              '<span class="demo-row-badge">' +
+              escapeHtml(t("showcase.launchBadge")) +
               "</span>" +
               "</button>";
             itemIndex += 1;
           }
         }
+        listHtml += "</div>";
       }
 
-      if (matchedApps.length > 0) {
-        if (matchedWindows.length > 0) {
-          listHtml += '<div class="demo-group-divider"></div>';
-        }
-        const secLabel =
-          matchedWindows.length > 0
-            ? t("showcase.launchSection")
-            : t("showcase.launchEmptyWindowsSection");
-        listHtml += '<div class="launcher-section-label">' + escapeHtml(secLabel) + "</div>";
-
-        for (let i = 0; i < matchedApps.length; i += 1) {
-          const app = matchedApps[i];
-          const locName = app.names[state.locale] || app.names.en;
-          const showAlias = locName.toLowerCase() !== app.alias.toLowerCase();
-          const isSel = itemIndex === state.launcherSelectedIndex;
-          listHtml +=
-            '<button type="button" class="demo-row' +
-            (isSel ? " is-selected" : "") +
-            '" data-launcher-select="' +
-            itemIndex +
-            '">' +
-            '<span class="demo-app-badge ' +
-            app.badgeClass +
-            '">' +
-            escapeHtml(app.code) +
-            "</span>" +
-            '<span class="demo-row-app">' +
-            highlightText(locName, tokens) +
-            "</span>" +
-            '<span class="demo-row-title">' +
-            (showAlias ? highlightText(app.alias, tokens) : "") +
-            "</span>" +
-            '<span class="demo-row-badge">' +
-            escapeHtml(t("showcase.launchBadge")) +
-            "</span>" +
-            "</button>";
-          itemIndex += 1;
-        }
-      }
-      listHtml += "</div>";
+      panelHtml =
+        '<div class="wintch-panel">' +
+        '<div class="launcher-input-bar">' +
+        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>' +
+        '<input id="demo-launcher-input" type="text" class="launcher-input" value="' +
+        escapeHtml(rawQuery) +
+        '" placeholder="' +
+        escapeHtml(t("showcase.searchPlaceholder")) +
+        '" aria-label="' +
+        escapeHtml(t("showcase.searchPlaceholder")) +
+        '" />' +
+        (rawQuery
+          ? '<button type="button" class="launcher-clear-btn" data-sample-query="" aria-label="Clear">×</button>'
+          : "") +
+        "</div>" +
+        listHtml +
+        "</div>";
     }
 
     return (
-      '<div class="panel-column">' +
+      '<div class="panel-column' +
+      (isStageManager ? " is-wide is-stage-manager" : "") +
+      '">' +
       '<div class="stage-toolbar">' +
       '<div class="style-toggle-bar" role="group">' +
       '<button type="button" class="style-toggle-btn' +
@@ -1066,6 +1370,11 @@
       '" data-launcher-style="capture">' +
       escapeHtml(t("showcase.styleCapture")) +
       "</button>" +
+      '<button type="button" class="style-toggle-btn' +
+      (isStageManager ? " is-active" : "") +
+      '" data-launcher-style="stageManager">' +
+      escapeHtml(t("showcase.styleStageManager")) +
+      "</button>" +
       "</div>" +
       '<button type="button" class="group-toggle-btn' +
       (state.launcherGrouped ? " is-on" : "") +
@@ -1076,22 +1385,7 @@
       "</span>" +
       "</button>" +
       "</div>" +
-      '<div class="wintch-panel">' +
-      '<div class="launcher-input-bar">' +
-      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>' +
-      '<input id="demo-launcher-input" type="text" class="launcher-input" value="' +
-      escapeHtml(rawQuery) +
-      '" placeholder="' +
-      escapeHtml(t("showcase.searchPlaceholder")) +
-      '" aria-label="' +
-      escapeHtml(t("showcase.searchPlaceholder")) +
-      '" />' +
-      (rawQuery
-        ? '<button type="button" class="launcher-clear-btn" data-sample-query="" aria-label="Clear">×</button>'
-        : "") +
-      "</div>" +
-      listHtml +
-      "</div>" +
+      panelHtml +
       '<div class="demo-controls">' +
       '<span style="color:rgba(248,250,252,0.78);font-size:0.75rem;font-weight:600;">' +
       escapeHtml(t("showcase.sampleLabel")) +

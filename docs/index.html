@@ -210,6 +210,7 @@
             <a href="#switcher" class="anchor-pill" data-i18n="nav.switcher">Window Switcher</a>
             <a href="#drag-tab" class="anchor-pill" data-i18n="nav.dragTab">Drag &amp; Tab</a>
             <a href="#capture" class="anchor-pill" data-i18n="nav.capture">Display Styles</a>
+            <a href="#stage-manager" class="anchor-pill" data-i18n="nav.stageManager">Stage Manager</a>
             <a href="#launcher" class="anchor-pill" data-i18n="nav.launcher">Search Launcher</a>
             <a href="#close" class="anchor-pill" data-i18n="nav.close">Close Windows</a>
             <a href="#privacy" class="anchor-pill" data-i18n="nav.privacy">Native Design</a>
@@ -219,7 +220,7 @@
           <div class="hero-app-badge">
             <img src="./assets/app-icon.svg" alt="Wintch App Icon" width="84" height="84" class="hero-icon" />
             <span class="meta-pill">
-              <span data-version-text>v0.5.1</span>&nbsp;·&nbsp;<span data-i18n="hero.metaRest">macOS 14.0+ · MIT License</span>
+              <span data-version-text>v0.6.0</span>&nbsp;·&nbsp;<span data-i18n="hero.metaRest">macOS 14.0+ · MIT License</span>
             </span>
           </div>
 
@@ -255,7 +256,7 @@
                 <polyline points="7 10 12 15 17 10" />
                 <line x1="12" x2="12" y1="15" y2="3" />
               </svg>
-              <span data-download-label>Download (v0.5.1)</span>
+              <span data-download-label>Download (v0.6.0)</span>
             </a>
 
             <button
@@ -381,7 +382,7 @@
                 </li>
                 <li class="bullet-item">
                   <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
-                  <span data-i18n="switcher.bullet3">Choose from List, Icon, or Capture View styles and customize activation shortcuts with conflict prevention</span>
+                  <span data-i18n="switcher.bullet3">Choose from List, Icon, Capture View, or Stage Manager styles and customize activation shortcuts with conflict prevention</span>
                 </li>
               </ul>
             </div>
@@ -556,12 +557,12 @@
                 <span class="feature-title-accent" data-i18n="capture.titleAccent">or preview windows visually.</span>
               </h2>
               <p class="feature-desc" data-i18n="capture.desc">
-                Choose List, Icon, or opt-in Capture View for the Window Switcher—and List or Capture View independently for the Search Launcher. In Capture View, live window thumbnails make multiple windows of the same app recognizable at a glance.
+                Choose List, Icon, Capture View, or Stage Manager for the Window Switcher—and List, Capture View, or Stage Manager independently for the Search Launcher. Live window thumbnails make multiple windows of the same app recognizable at a glance.
               </p>
               <ul class="bullet-list">
                 <li class="bullet-item">
                   <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
-                  <span data-i18n="capture.bullet1">Zero-latency display: opens immediately with cached thumbnails or placeholders and refreshes asynchronously while open</span>
+                  <span data-i18n="capture.bullet1">Zero-latency display: opens immediately with cached thumbnails or macOS-style window skeletons and refreshes asynchronously while open</span>
                 </li>
                 <li class="bullet-item">
                   <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
@@ -569,7 +570,7 @@
                 </li>
                 <li class="bullet-item">
                   <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
-                  <span data-i18n="capture.bullet3">Screen Recording permission is strictly opt-in—List and Icon styles never request or use it</span>
+                  <span data-i18n="capture.bullet3">Screen Recording permission is strictly opt-in for Capture View and Stage Manager—List and Icon styles never request or use it</span>
                 </li>
               </ul>
             </div>
@@ -580,6 +581,7 @@
                   <span class="style-chip" data-i18n="capture.styleList">List</span>
                   <span class="style-chip" data-i18n="capture.styleIcon">Icon</span>
                   <span class="style-chip is-highlight" data-i18n="capture.styleCapture">Capture View (Opt-in)</span>
+                  <span class="style-chip is-highlight" data-i18n="capture.styleStageManager">Stage Manager (Opt-in)</span>
                 </div>
 
                 <div class="capture-preview-grid">
@@ -671,10 +673,147 @@
         </div>
       </section>
 
-      <!-- セクション 5: 検索ランチャー -->
-      <section id="launcher" class="feature-section">
+      <!-- セクション 5: ステージマネージャ型 -->
+      <section id="stage-manager" class="feature-section">
         <div class="container">
           <div class="feature-grid is-reverse">
+            <div class="feature-copy">
+              <span class="eyebrow">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect width="18" height="18" x="3" y="3" rx="2" />
+                  <path d="M9 3v18" />
+                </svg>
+                <span data-i18n="stageManager.eyebrow">Stage Manager Style (Opt-in)</span>
+              </span>
+              <h2 class="feature-title">
+                <span data-i18n="stageManager.titleLine1">Left-edge 3D strip,</span><br />
+                <span class="feature-title-accent" data-i18n="stageManager.titleAccent">for Switcher &amp; Launcher.</span>
+              </h2>
+              <p class="feature-desc" data-i18n="stageManager.desc">
+                Float live window thumbnails vertically along the left edge of your screen over a soft translucent gradient—available independently for both the Window Switcher and Search Launcher. Idle cards tilt in 3D perspective while the active window faces forward with an accent border and lower-left app icon overlay.
+              </p>
+              <ul class="bullet-list">
+                <li class="bullet-item">
+                  <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
+                  <span data-i18n="stageManager.bullet1">Borderless left-edge gradient backdrop with 3D-tilted window captures, front-facing lower-left app icons, and floating title capsules</span>
+                </li>
+                <li class="bullet-item">
+                  <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
+                  <span data-i18n="stageManager.bullet2">In Search Launcher mode, a floating translucent search bar anchors to the top-left while matching windows and Launch App cards stay aligned below</span>
+                </li>
+                <li class="bullet-item">
+                  <svg class="bullet-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/></svg>
+                  <span data-i18n="stageManager.bullet3">Supports translucent app grouping frames, hover response, and Reduce Motion—gracefully displaying macOS-style window skeletons if Screen Recording is off</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="feature-visual">
+              <div class="visual-card">
+                <div class="style-chips-row">
+                  <span class="style-chip is-highlight" data-i18n="stageManager.chipSwitcher">Window Switcher (⌥ + Tab)</span>
+                  <span class="style-chip is-highlight" data-i18n="stageManager.chipLauncher">Search Launcher (⌥ + Space)</span>
+                </div>
+
+                <div class="sm-feature-canvas" aria-label="Stage Manager style preview">
+                  <div class="sm-feature-strip">
+                    <div class="sm-mini-search" aria-hidden="true">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="11" cy="11" r="8" />
+                        <path d="m21 21-4.34-4.34" />
+                      </svg>
+                      <span data-i18n="stageManager.searchHint">Search…</span>
+                    </div>
+
+                    <div class="sm-preview-card">
+                      <div class="sm-preview-thumb-shell">
+                        <div class="capture-thumb-box sm-thumb-box">
+                          <div class="capture-thumb-header"><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span></div>
+                          <div class="capture-thumb-body thumb-terminal">
+                            <span class="thumb-bar-accent"></span>
+                            <span class="thumb-bar-wide"></span>
+                            <span class="thumb-bar-short"></span>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="sm-overlay-footer">
+                        <span class="demo-app-badge sm-overlay-badge badge-ghostty">G</span>
+                        <span class="sm-title-pill">~/dev/Wintch</span>
+                      </div>
+                    </div>
+
+                    <div class="sm-preview-group is-highlighted">
+                      <div class="sm-preview-card is-selected">
+                        <div class="sm-preview-thumb-shell">
+                          <div class="capture-thumb-box sm-thumb-box">
+                            <div class="capture-thumb-header"><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span></div>
+                            <div class="capture-thumb-body thumb-browser">
+                              <span class="thumb-bar-accent"></span>
+                              <span class="thumb-bar-wide"></span>
+                              <span class="thumb-bar-short"></span>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="sm-overlay-footer">
+                          <span class="demo-app-badge sm-overlay-badge badge-safari">S</span>
+                          <span class="sm-title-pill">Wintch — Releases</span>
+                        </div>
+                      </div>
+
+                      <div class="sm-preview-card">
+                        <div class="sm-preview-thumb-shell">
+                          <div class="capture-thumb-box sm-thumb-box">
+                            <div class="capture-thumb-header"><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span><span class="capture-thumb-dot"></span></div>
+                            <div class="capture-thumb-body thumb-browser">
+                              <span class="thumb-bar-accent"></span>
+                              <span class="thumb-bar-wide"></span>
+                              <span class="thumb-bar-short"></span>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="sm-overlay-footer">
+                          <span class="demo-app-badge sm-overlay-badge badge-safari">S</span>
+                          <span class="sm-title-pill">Apple Docs</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="sm-feature-desktop-window" aria-hidden="true">
+                    <div class="sm-desktop-win-bar">
+                      <span class="sm-win-dot is-red"></span>
+                      <span class="sm-win-dot is-yellow"></span>
+                      <span class="sm-win-dot is-green"></span>
+                      <span class="sm-desktop-win-title">SwitcherStageManagerView.swift</span>
+                    </div>
+                    <div class="sm-desktop-win-body">
+                      <span class="sm-code-line is-accent" style="width: 58%;"></span>
+                      <span class="sm-code-line" style="width: 82%;"></span>
+                      <span class="sm-code-line" style="width: 68%;"></span>
+                      <span class="sm-code-line" style="width: 74%;"></span>
+                      <span class="sm-code-line is-muted" style="width: 46%;"></span>
+                    </div>
+                    <div class="sm-desktop-caption" data-i18n="stageManager.desktopCaption">Active Desktop</div>
+                  </div>
+                </div>
+
+                <p class="safe-note">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                  <span data-i18n="stageManager.safeNote">Shares the same in-memory thumbnail cache as Capture View—automatically respecting left-side Docks.</span>
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- セクション 6: 検索ランチャー -->
+      <section id="launcher" class="feature-section section-alt">
+        <div class="container">
+          <div class="feature-grid">
             <div class="feature-copy">
               <span class="eyebrow">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -738,10 +877,10 @@
         </div>
       </section>
 
-      <!-- セクション 6: ウィンドウ／アプリ終了操作 -->
-      <section id="close" class="feature-section section-alt">
+      <!-- セクション 7: ウィンドウ／アプリ終了操作 -->
+      <section id="close" class="feature-section">
         <div class="container">
-          <div class="feature-grid">
+          <div class="feature-grid is-reverse">
             <div class="feature-copy">
               <span class="eyebrow">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -811,10 +950,10 @@
         </div>
       </section>
 
-      <!-- セクション 7: ネイティブ設計・プライバシー・多言語・自動更新 -->
-      <section id="privacy" class="feature-section">
+      <!-- セクション 8: ネイティブ設計・プライバシー・多言語・自動更新 -->
+      <section id="privacy" class="feature-section section-alt">
         <div class="container">
-          <div class="feature-grid is-reverse">
+          <div class="feature-grid">
             <div class="feature-copy">
               <span class="eyebrow">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -910,8 +1049,8 @@
         </div>
       </section>
 
-      <!-- セクション 8: キーボードショートカット一覧 -->
-      <section id="shortcuts" class="shortcuts-section section-alt">
+      <!-- セクション 9: キーボードショートカット一覧 -->
+      <section id="shortcuts" class="shortcuts-section">
         <div class="container">
           <div class="section-header">
             <span class="eyebrow" data-i18n="shortcuts.eyebrow">Keyboard Shortcuts</span>
@@ -945,7 +1084,7 @@
             <div class="shortcut-row">
               <div class="shortcut-key-cell"><kbd class="shortcut-kbd">↑ / ↓ / ← / → · Ctrl + N / P</kbd></div>
               <div class="shortcut-scope-cell"><span class="shortcut-scope-badge" data-i18n="shortcuts.scopeCommon">Common</span></div>
-              <div class="shortcut-desc-cell" data-i18n="shortcuts.descArrows">Navigate list items or icon/capture grids (⌥ + Tab also works in the Launcher)</div>
+              <div class="shortcut-desc-cell" data-i18n="shortcuts.descArrows">Navigate list/Stage Manager items or icon/capture grids (⌥ + Tab also works in the Launcher)</div>
             </div>
             <div class="shortcut-row">
               <div class="shortcut-key-cell"><kbd class="shortcut-kbd">⌥ + Q</kbd></div>
@@ -961,8 +1100,8 @@
         </div>
       </section>
 
-      <!-- セクション 9: インストール方法 -->
-      <section id="install" class="install-section">
+      <!-- セクション 10: インストール方法 -->
+      <section id="install" class="install-section section-alt">
         <div class="container">
           <div class="section-header">
             <span class="eyebrow" data-i18n="install.eyebrow">Installation</span>
@@ -1064,7 +1203,7 @@
               </svg>
               <div>
                 <div class="spec-label" data-i18n="specs.permLabel">Permissions</div>
-                <div class="spec-value" data-i18n="specs.permValue">Accessibility (Screen Recording optional for Capture View)</div>
+                <div class="spec-value" data-i18n="specs.permValue">Accessibility (Screen Recording optional for Capture / Stage Manager)</div>
               </div>
             </div>
             <div class="spec-item">
@@ -1080,7 +1219,7 @@
         </div>
       </section>
 
-      <!-- セクション 9: 下部 CTA -->
+      <!-- セクション 11: 下部 CTA -->
       <section class="bottom-cta-section">
         <div class="container bottom-cta-inner">
           <img src="./assets/app-icon.svg" alt="Wintch App Icon" width="68" height="68" class="bottom-cta-icon" />
@@ -1099,7 +1238,7 @@
                 <polyline points="7 10 12 15 17 10" />
                 <line x1="12" x2="12" y1="15" y2="3" />
               </svg>
-              <span data-download-label>Download (v0.5.1)</span>
+              <span data-download-label>Download (v0.6.0)</span>
             </a>
 
             <button

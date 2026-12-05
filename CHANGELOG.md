@@ -8,6 +8,28 @@
 ## [Unreleased]
 > **Status**: Unreleased（未タグ付け・未公開）
 
+## [v0.6.0] - 2026-12-05
+> **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.0) | Tag: `v0.6.0`）
+
+### Added
+- **ステージマネージャ型表示形式**: 通常スイッチャーおよび検索ランチャーの双方に、画面左端の透過グラデーション背景上へ 3D パース付きウィンドウキャプチャ・左下アプリアイコン重ね・タイトルカプセル（ランチャー時は独立フロート検索バーおよび起動候補カード）を縦 1 列で浮かせて表示するオプトインの「ステージマネージャ型」表示形式を追加（アプリグルーピング・ホバー反応・Reduce Motion・5 言語ローカライズ対応） ([PR #105](https://github.com/sawarame/Wintch/pull/105), [Issue #104](https://github.com/sawarame/Wintch/issues/104))
+- **フォーカス遷移ピンポイントキャプチャ更新**: キャプチャ系表示形式が有効な状態で、アクティブ通常ウィンドウの遷移（アクティブ化・離脱）を検知し、デバウンス集約（`WindowFocusCaptureAccumulator`）と `onScreenOnly` 保護付きで最大 2 枚のサムネイルをピンポイント最新化する機能を追加 ([PR #103](https://github.com/sawarame/Wintch/pull/103), [Issue #102](https://github.com/sawarame/Wintch/issues/102))
+
+### Changed
+- **キャプチャ未取得プレースホルダーの刷新**: キャプチャを使用する全表示形式（通常スイッチャー「キャプチャ表示型」、ステージマネージャ型、検索ランチャー「キャプチャ表示型」）において、サムネイル未取得・画面収録権限未許可時のプレースホルダーを共通の静止型 macOS ウィンドウ風スケルトンスクリーン（`WindowCaptureSkeletonView`、`.standard` / `.compact` 2 密度・ライト／ダーク両対応）へ刷新 ([PR #107](https://github.com/sawarame/Wintch/pull/107), [Issue #106](https://github.com/sawarame/Wintch/issues/106))
+
+## [v0.5.6] - 2026-12-04
+> **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.5.6) | Tag: `v0.5.6`）
+
+### Added
+- **アプリ通知バッジ表示**: 既存のアクセシビリティ権限のみで macOS Dock（`com.apple.dock`）からアプリ単位の通知バッジ（`AXStatusLabel`）を非同期取得し、通常スイッチャー（リスト型・アイコン型・キャプチャ表示型）および検索ランチャーへ表示する機能（設定画面「一般」での ON/OFF 切替・5 言語ローカライズ対応）と、Dock 風のサイズ・余白調整およびクランプ表示を追加 ([PR #98](https://github.com/sawarame/Wintch/pull/98), [PR #99](https://github.com/sawarame/Wintch/pull/99), [Issue #96](https://github.com/sawarame/Wintch/issues/96))
+
+### Fixed
+- **ウィンドウフィルタ（メール）**: macOS 標準の「メール」アプリ（`com.apple.mail`）で全ウィンドウを閉じた後も、画面外に残留する未表示の `420×632pt` 内部補助ウィンドウ等が「`(タイトルなし)`」のゴースト候補として通常スイッチャー・検索ランチャーに残る不具合を修正 ([PR #101](https://github.com/sawarame/Wintch/pull/101), [Issue #100](https://github.com/sawarame/Wintch/issues/100))
+
+## [v0.5.5] - 2026-12-04
+> **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.5.5) | Tag: `v0.5.5`）
+
 ### Fixed
 - **ウィンドウフィルタ／Electron アプリ対応**: Notion（`notion.id`）をはじめとする Electron 製アプリケーション全般で、ウィンドウ閉鎖後にオフスクリーン `CGWindow` が残留して通常スイッチャーおよび検索ランチャーから消えない問題を修正（`Electron Framework.framework` による自動識別・プロファイル統合、および同期 AX 再検証時の古いメニューキャッシュ利用抑止を導入） ([PR #95](https://github.com/sawarame/Wintch/pull/95), [Issue #84](https://github.com/sawarame/Wintch/issues/84))
 
@@ -214,7 +236,10 @@
 - **検索ランチャーとショートカットレコーダー**: トグル式のウィンドウ検索ランチャーモード（デフォルト `Option + Space`、スペース区切り AND ファジー検索）およびキャプチャ式ショートカット設定（双方向競合防止付き）を追加 ([PR #2](https://github.com/sawarame/Wintch/pull/2))
 - **Wintch MVP 初回実装**: macOS 14.0+ 向け軽量ウィンドウ単位スイッチャー（デフォルト `Option + Tab`、画面収録権限不要のリスト表示、複数スペース横断切り替え、MRU＋Z オーダーソート、メニューバー常駐、`scripts/build-app.sh`、ユニットテストおよびドキュメント）を実装 ([PR #1](https://github.com/sawarame/Wintch/pull/1))
 
-[Unreleased]: https://github.com/sawarame/Wintch/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/sawarame/Wintch/compare/v0.6.0...HEAD
+[v0.6.0]: https://github.com/sawarame/Wintch/compare/v0.5.6...v0.6.0
+[v0.5.6]: https://github.com/sawarame/Wintch/compare/v0.5.5...v0.5.6
+[v0.5.5]: https://github.com/sawarame/Wintch/compare/v0.5.4...v0.5.5
 [v0.5.4]: https://github.com/sawarame/Wintch/compare/v0.5.3...v0.5.4
 [v0.5.3]: https://github.com/sawarame/Wintch/compare/v0.5.2...v0.5.3
 [v0.5.2]: https://github.com/sawarame/Wintch/compare/v0.5.1...v0.5.2
