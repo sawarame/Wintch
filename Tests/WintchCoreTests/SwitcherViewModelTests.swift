@@ -4103,4 +4103,196 @@ struct SwitcherViewModelTests {
         #expect(viewModel.mode == .inactive)
         #expect(hotKeyMonitor.activeMode == .inactive)
     }
+
+    /// キャプチャ表示型（通常またはランチャーいずれか）＋画面収録権限許可済みの状態で、
+    /// パネル非表示中のフォーカス遷移によりデバウンス後に onScreenOnly == true でピンポイント更新されること、
+    /// および連続遷移が間引き統合されることを検証する
+    @Test("フォーカス遷移契機キャプチャはデバウンス統合と onScreenOnly 指定でアクティブ化・離脱ウィンドウを更新する")
+    @MainActor
+    func focusTransitionCaptureDebouncesAndCapturesOnScreenOnly() async {
+        let windowService = MockWindowService()
+        let hotKeyMonitor = MockHotKeyMonitor()
+        let permissionService = MockAccessibilityPermissionService()
+        permissionService.stubbedStatus = .granted
+        let screenRecordingService = MockScreenRecordingPermissionService()
+        screenRecordingService.stubbedStatus = .granted
+        let captureService = MockWindowCaptureService()
+        let imageA = NSImage(size: NSSize(width: 20, height: 12))
+        let imageC = NSImage(size: NSSize(width: 24, height: 14))
+        captureService.stubbedAsyncThumbnails = [
+            101: imageA,
+            303: imageC
+        ]
+
+        // ランチャーのみキャプチャ表示型でも動作する（通常スイッチャーはリスト型）
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: hotKeyMonitor,
+            permissionService: permissionService,
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: screenRecordingService,
+            windowCaptureService: captureService,
+            normalDisplayStyle: .list,
+            launcherDisplayStyle: .capture,
+            focusCaptureDebounceDuration: .milliseconds(40)
+        )
+
+        // 短時間に 101 → 202 → 303 と連続遷移させると、デバウンスにより [303, 101] の 1 回へ統合される
+        windowService.simulateActiveWindowChanged(previousCGWindowID: 101, currentCGWindowID: 202)
+        windowService.simulateActiveWindowChanged(previousCGWindowID: 202, currentCGWindowID: 303)
+
+        // デバウンス満了前は未実行
+        #expect(viewModel.mode == .inactive)
+        #expect(captureService.capturedRequestWindowIDs.isEmpty)
+
+        for _ in 0..<80 where captureService.capturedRequestWindowIDs.isEmpty {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(viewModel.mode == .inactive)
+        #expect(captureService.capturedRequestWindowIDs == [[303, 101]])
+        #expect(captureService.capturedRequestOnScreenOnlyFlags == [true])
+        #expect(captureService.cachedThumbnails[303] === imageC)
+        #expect(captureService.cachedThumbnails[101] === imageA)
+    }
+
+    /// 双方が非キャプチャ・画面収録権限未許可・アクセシビリティ権限未許可のときは
+    /// フォーカス遷移契機キャプチャも権限確認も実行されないこと、および待機中の非キャプチャ切替・stopCaptureWork でキャンセルされることを検証する
+    @Test("フォーカス遷移契機キャプチャはオプトイン原則・権限条件・停止時キャンセルを厳守する")
+    @MainActor
+    func focusTransitionCaptureRespectsOptInPermissionsAndCancellation() async {
+        let windowService = MockWindowService()
+        let hotKeyMonitor = MockHotKeyMonitor()
+        let permissionService = MockAccessibilityPermissionService()
+        permissionService.stubbedStatus = .granted
+        let screenRecordingService = MockScreenRecordingPermissionService()
+        screenRecordingService.stubbedStatus = .granted
+        let captureService = MockWindowCaptureService()
+
+        // 1. 双方が非キャプチャのときは権限チェックもキャプチャも一切呼ばれない
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: hotKeyMonitor,
+            permissionService: permissionService,
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: screenRecordingService,
+            windowCaptureService: captureService,
+            normalDisplayStyle: .list,
+            launcherDisplayStyle: .list,
+            focusCaptureDebounceDuration: .milliseconds(30)
+        )
+        windowService.simulateActiveWindowChanged(previousCGWindowID: 10, currentCGWindowID: 20)
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(captureService.capturedRequestWindowIDs.isEmpty)
+        #expect(screenRecordingService.currentStatusCallCount == 0)
+
+        // 2. キャプチャ表示型でも画面収録権限が未許可ならキャプチャを実行しない
+        viewModel.updateNormalDisplayStyle(.capture)
+        screenRecordingService.stubbedStatus = .denied
+        windowService.simulateActiveWindowChanged(previousCGWindowID: 10, currentCGWindowID: 20)
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(captureService.capturedRequestWindowIDs.isEmpty)
+
+        // 3. 画面収録権限が許可されていても、デバウンス待機中に双方非キャプチャへ戻すと即キャンセル＆キャッシュ破棄
+        screenRecordingService.stubbedStatus = .granted
+        captureService.cachedThumbnails[99] = NSImage(size: NSSize(width: 10, height: 10))
+        windowService.simulateActiveWindowChanged(previousCGWindowID: 10, currentCGWindowID: 20)
+        viewModel.updateNormalDisplayStyle(.list)
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(captureService.capturedRequestWindowIDs.isEmpty)
+        #expect(captureService.clearCacheCallCount >= 1)
+        #expect(captureService.cachedThumbnails.isEmpty)
+
+        // 4. 待機中に stopCaptureWork() を呼んだ場合もキャンセルされ実行されない
+        viewModel.updateNormalDisplayStyle(.capture)
+        windowService.simulateActiveWindowChanged(previousCGWindowID: 30, currentCGWindowID: 40)
+        viewModel.stopCaptureWork()
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(captureService.capturedRequestWindowIDs.isEmpty)
+
+        // 5. 実行中に画面収録権限失効を検知した場合はキャッシュが全破棄される
+        let clearCountBeforeRevoke = captureService.clearCacheCallCount
+        captureService.cachedThumbnails[50] = NSImage(size: NSSize(width: 10, height: 10))
+        captureService.captureWithAttemptHandler = { _, _, _ in
+            screenRecordingService.markAccessRevoked()
+        }
+        windowService.simulateActiveWindowChanged(previousCGWindowID: 50, currentCGWindowID: 60)
+        for _ in 0..<80 where captureService.clearCacheCallCount == clearCountBeforeRevoke {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(captureService.clearCacheCallCount > clearCountBeforeRevoke)
+        #expect(captureService.cachedThumbnails.isEmpty)
+    }
+
+    /// パネル表示中・パネル表示開始時および Issue #87 の別スペース切替待機中は
+    /// フォーカス遷移契機キャプチャが抑止・キャンセルされパネル由来の処理が優先されることを検証する
+    @Test("パネル表示中および別スペース切替待機中はフォーカス遷移契機キャプチャを抑止・キャンセルする")
+    @MainActor
+    func focusTransitionCaptureIsCancelledAndSuppressedDuringPanelAndPendingActivation() async {
+        let baseNow = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "w1", cgWindowID: 101, pid: 10, applicationName: "Editor", title: "Source", isOnScreen: true, lastActivatedAt: baseNow),
+            RawWindowCandidate(id: "w2", cgWindowID: 202, pid: 20, applicationName: "Browser", title: "OtherSpace", isOnScreen: false, lastActivatedAt: baseNow.addingTimeInterval(-10))
+        ]
+        let hotKeyMonitor = MockHotKeyMonitor()
+        let permissionService = MockAccessibilityPermissionService()
+        permissionService.stubbedStatus = .granted
+        let screenRecordingService = MockScreenRecordingPermissionService()
+        screenRecordingService.stubbedStatus = .granted
+        let captureService = MockWindowCaptureService()
+
+        var panelCaptureGate: CheckedContinuation<Void, Never>?
+        captureService.captureWithAttemptHandler = { ids, onCaptured, onAttemptFinished in
+            if ids.contains(101) && ids.contains(202) {
+                await withCheckedContinuation { continuation in
+                    panelCaptureGate = continuation
+                }
+                if !Task.isCancelled {
+                    onCaptured(101, NSImage(size: NSSize(width: 20, height: 12)))
+                    onAttemptFinished?(101)
+                }
+            }
+        }
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: hotKeyMonitor,
+            permissionService: permissionService,
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: screenRecordingService,
+            windowCaptureService: captureService,
+            normalDisplayStyle: .capture,
+            launcherDisplayStyle: .list,
+            isNormalSwitcherGroupedByApp: false,
+            sourceCaptureWaitTimeout: .milliseconds(120),
+            focusCaptureDebounceDuration: .milliseconds(40)
+        )
+
+        // 1. フォーカス遷移のデバウンス待機中にパネルを開くと、フォーカス遷移キャプチャは即キャンセルされパネル側のみ実行される
+        windowService.simulateActiveWindowChanged(previousCGWindowID: 500, currentCGWindowID: 600)
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        for _ in 0..<80 where panelCaptureGate == nil {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        // パネル表示中にフォーカス遷移が届いても抑止される
+        windowService.simulateActiveWindowChanged(previousCGWindowID: 600, currentCGWindowID: 700)
+
+        // 2. 別スペースウィンドウへ確定し Issue #87 の待機中にフォーカス遷移が届いても抑止される
+        viewModel.confirmSelection()
+        #expect(windowService.activatedWindows.isEmpty)
+        windowService.simulateActiveWindowChanged(previousCGWindowID: 700, currentCGWindowID: 800)
+
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(captureService.capturedRequestOnScreenOnlyFlags == [false])
+        #expect(captureService.capturedRequestWindowIDs == [[101, 202]])
+
+        // ゲートを解放すると Issue #87 の元ウィンドウ最新化→切り替えが正常に完了する
+        panelCaptureGate?.resume()
+        for _ in 0..<80 where windowService.activatedWindows.isEmpty {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(windowService.activatedWindows.map(\.id) == ["w2"])
+        #expect(captureService.capturedRequestOnScreenOnlyFlags == [false])
+    }
 }

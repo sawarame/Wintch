@@ -34,6 +34,11 @@ public enum WindowLifecycleEvent: Equatable, Sendable {
     /// アプリケーションプロセスの終了を検知した
     /// - Parameter pid: 終了したアプリケーションのプロセス ID
     case applicationTerminated(pid: Int32)
+    /// 最前面のアクティブ通常ウィンドウが変化した
+    /// - Parameters:
+    ///   - previousCGWindowID: 直前までアクティブだった通常ウィンドウの CoreGraphics ウィンドウ ID（初回検知時は nil）
+    ///   - currentCGWindowID: 新しくアクティブになった通常ウィンドウの CoreGraphics ウィンドウ ID
+    case activeWindowChanged(previousCGWindowID: UInt32?, currentCGWindowID: UInt32)
 }
 
 /// ウィンドウ情報の収集・監視・切り替え操作を提供するサービス契約
