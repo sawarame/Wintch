@@ -1,37 +1,100 @@
-# Wintch
+<p align="center">
+  <img src="docs/assets/app-icon.svg" alt="Wintch App Icon" width="96" height="96" />
+</p>
 
-**English** | [日本語](README.ja.md) | [Website (GitHub Pages)](https://sawarame.github.io/Wintch/)
+<h1 align="center">Wintch</h1>
 
-**Wintch** (Window + Switch) is a simple, lightweight **window-based switcher and launcher** designed for macOS 14.0 (Sonoma) and later.
+<p align="center">
+  <strong>Switch individual macOS windows across Spaces — without forcing Screen Recording permission.</strong><br />
+  A lightweight, native per-window switcher &amp; search launcher built with Swift 6.0 and SwiftUI.
+</p>
 
-While macOS's built-in `Command + Tab` switches between applications, Wintch lets you quickly switch to any specific window across Spaces (virtual desktops), including multiple windows of the same application.
+<p align="center">
+  <a href="https://github.com/sawarame/Wintch/releases/latest">
+    <img src="https://img.shields.io/github/v/release/sawarame/Wintch?display_name=tag&amp;style=flat-square" alt="Latest Release" />
+  </a>
+  <img src="https://img.shields.io/badge/macOS-14.0%2B-blue?style=flat-square" alt="macOS 14.0+" />
+  <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%2F%20Intel-black?style=flat-square" alt="Universal Binary" />
+  <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&amp;logo=swift&amp;logoColor=white" alt="Swift 6.0" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" />
+  </a>
+</p>
+
+<p align="center">
+  <strong>English</strong> | <a href="README.ja.md">日本語</a> | <a href="https://wintch.sawara.me/">Website &amp; Interactive Preview</a> | <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+---
+
+**Wintch** (*Window + Switch*) solves what macOS's built-in `Command + Tab` cannot: jumping straight to any individual window across Spaces (virtual desktops) and displays, even when an app has multiple windows open.
+
+Unlike many macOS window switchers, **Wintch never requires Screen Recording permission by default**. List, Icon, and Search Launcher modes run strictly on the Accessibility API (`AXUIElement`) and window metadata—and visual thumbnail previews (Capture View & Stage Manager) are **strictly opt-in** with an in-memory temporary cache only.
+
+```bash
+brew install --cask sawarame/tap/wintch
+```
+
+> **Try it in your browser:** Explore all 4 Switcher styles, the Search Launcher, and Settings interactively at **[wintch.sawara.me](https://wintch.sawara.me/)**.
+
+---
+
+## Why Wintch?
+
+| Highlight | What makes Wintch different |
+| --- | --- |
+| **Least Privilege & Opt-In Privacy** | Zero Screen Recording permission in default List, Icon, and Search Launcher modes. Opt-in thumbnails (`ScreenCaptureKit`) stay strictly in memory—never written to disk or sent anywhere. |
+| **4 Switcher Styles & 3 Launcher Styles** | Choose **List**, **Icon**, **Capture View**, or **Stage Manager** (left-edge 3D-tilted strip) independently for the Switcher and Search Launcher. |
+| **File Drag + `Tab` Key** | Holding a file with your mouse or trackpad? Just tap `Tab`—no modifier combo needed—to switch to the destination window and drop without letting go. |
+| **Search Windows & Launch Apps Together** | Space-separated AND fuzzy matching across app names and titles with live match highlights, full CJK IME support, and installed app launch candidates below. |
+| **Notification Badges & App Grouping** | Displays Dock notification badges (via Accessibility only) and optional per-app grouping frames so multi-window apps stay organized. |
+| **Pure Native, Signed & Notarized** | Swift 6.0 + SwiftUI Universal Binary (Apple Silicon & Intel), **zero third-party dependencies**, **zero private APIs**, Developer ID-signed and Apple-notarized. |
+
+---
+
+## Display Styles
+
+Switch styles and per-app grouping independently for the Window Switcher and Search Launcher from Settings (`⌘ + ,`) or the menu bar.
+
+| Style | Window Switcher (`⌥ + Tab`) | Search Launcher (`⌥ + Space`) | Screen Recording Permission | Description |
+| --- | :---: | :---: | :---: | --- |
+| **List** *(default)* | Yes | Yes | Not required | Fast vertical list with app icons, window titles, notification badges, and optional app section headers. |
+| **Icon** | Yes | — | Not required | Compact macOS `⌘ + Tab`-style icon grid with one tile per window and translucent multi-window group frames. |
+| **Capture View** *(opt-in)* | Yes | Yes | Optional | Live window thumbnail previews (`Alt + Tab`-style card grid for Switcher; compact `80×50pt` thumbnails for Launcher). |
+| **Stage Manager** *(opt-in)* | Yes | Yes | Optional | Left-edge translucent gradient strip with 3D-tilted window thumbnails, lower-left app icon overlays, floating title capsules, and (in Launcher mode) a floating glass search bar. |
+
+*If Screen Recording permission is not granted (or revoked) while using Capture View or Stage Manager, Wintch gracefully renders static macOS-style window skeletons so switching and searching continue without interruption.*
 
 ---
 
 ## Key Features
 
-* **Least Privilege & Opt-In (Privacy by Design)**
-  The default **List Switcher**, **Icon Switcher**, and **Search Launcher** do not use Screen Recording permission at all—they operate solely using the Accessibility API (`AXUIElement`) and window metadata (`CGWindowListCopyWindowInfo`). Only when you explicitly opt into the **Capture Preview** style in Settings or the menu bar does Wintch use `ScreenCaptureKit` to display in-memory thumbnail previews.
-* **Window Switcher (Default: `Option + Tab`)**
-  Displays standard windows across all Spaces in Most Recently Used (MRU) order. Hold the modifier key and press the trigger key (with `Shift` for reverse order) or arrow keys to move the selection, then release the modifier key to switch (press `Esc` to cancel).
-* **Search Launcher & App Launching (Default: `Option + Space`)**
-  Opens a toggleable search panel to filter by application name and window title using space-separated AND fuzzy matching with match highlights. When typing a query, installed applications not already shown in the window list appear below as launch candidates—allowing it to act as an app launcher even when zero windows are open.
-* **Close Selected Window / Quit App (Switcher Modifier + `Q`)**
-  Close unwanted windows directly from the switcher or launcher (if it is the last window of that app, Wintch gracefully quits the application).
-* **Menu Bar Resident, Secure Input Support & Customization**
-  Runs as a background menu bar app (`LSUIElement`) without a Dock icon, and continues to work even under Secure Input protection (e.g., password fields). Customize shortcuts (with bidirectional conflict prevention), switch display styles, and configure Launch at Login from Settings.
-* **Zero External Dependencies & Standard Apple Frameworks Only**
-  Built with Swift 6.0 / SwiftUI (using `NSPanel` solely for floating panel control) and an `@Observable` MVVM + Services architecture, with no third-party dependencies or private APIs (such as `CGS*`).
+* **Window Switcher (`Option + Tab`)**
+  Lists every standard window across all Spaces and displays in Most Recently Used (MRU) order—pre-selecting your previous window so a quick tap jumps straight back. Supports app grouping (enabled by default), Dock notification badges, and arrow/click navigation.
+* **File Drag + `Tab` Switching**
+  While dragging files from Finder or other apps, simply tap `Tab` (or `Shift + Tab`) to open the switcher, choose a target window, and confirm with `Space` or `Return` without breaking the drag session. Never interferes with text selection drags or normal `Tab` input.
+* **Search Launcher & App Launcher (`Option + Space`)**
+  Toggle a fuzzy-search panel that matches app names, window titles, and localized/English app aliases (e.g., `メモ` / `Notes`) with space-separated AND tokens and live character highlights. Works even with zero open windows to launch installed apps directly.
+* **Close Window / Quit App in Place (`Option + Q`)**
+  Press your switcher modifier + `Q` directly inside the Switcher or Launcher to close the selected window (with an inline loading spinner)—or gracefully quit the app when closing its last window, always respecting unsaved-changes dialogs.
+* **Menu Bar Resident, Secure Input & 5 Languages**
+  Lives unobtrusively in the menu bar (`LSUIElement`, no Dock icon), stays responsive inside password fields (Secure Input via Carbon hotkey fallback), supports instant switching across **5 languages** (English, Japanese, Simplified Chinese, Traditional Chinese, Korean), and includes opt-in signature-verified in-app updates.
 
 ---
 
-## Requirements
+## Default Shortcuts
 
-* **OS**: macOS 14.0 (Sonoma) or later
-* **Developer Tools**: Swift 6.0 or later (Xcode or Apple Command Line Tools)
-* **Required Permission**: macOS **Accessibility** permission
-  * On first launch or when ungranted, an onboarding prompt guides you to grant access in **System Settings > Privacy & Security > Accessibility**.
-* **Optional Permission**: macOS **Screen Recording** permission (only required if you select the **Capture Preview** style in the Window Switcher)
+All activation shortcuts can be customized in Settings (`⌘ + ,`) with bidirectional conflict prevention.
+
+| Shortcut | Scope | Action |
+| --- | --- | --- |
+| `⌥ + Tab` | Switcher | Hold to open switcher and cycle to the next window (release modifier to confirm) |
+| `⌥ + ⇧ + Tab` | Switcher | Cycle backward to the previous window |
+| `Tab` / `⇧ + Tab` | File Drag | Open switcher while dragging files; press `Space` / `Return` to bring target forward (`Esc` or drop to cancel) |
+| `⌥ + Space` | Launcher | Toggle the Search Launcher open or closed |
+| `↑` / `↓` / `←` / `→` · `Ctrl + N` / `P` | Common | Navigate lists, Stage Manager strips, or grids (`⌥ + Tab` also works inside the Launcher) |
+| `⌥ + Q` | Common | Close the selected window (or gracefully quit the app on its last window) |
+| `Enter` / `Esc` | Common | Confirm selection / cancel without switching |
 
 ---
 
@@ -49,16 +112,27 @@ To update or uninstall:
 # Update to the latest version
 brew upgrade --cask wintch
 
-# Uninstall (add --zap to also remove preference files)
+# Uninstall (add --zap to also remove preferences and caches)
 brew uninstall --cask wintch
 ```
 
 ### Manual Installation from GitHub Releases
 
-1. Download the latest `Wintch-vX.Y.Z.dmg` (or `Wintch-vX.Y.Z.zip`) from the [Releases](https://github.com/sawarame/Wintch/releases) page.
-2. Open `Wintch-vX.Y.Z.dmg`, drag and drop `Wintch.app` into the `Applications` folder, and launch it (if you downloaded `.zip`, extract it and move `Wintch.app` to `/Applications`).
+1. Download the latest `Wintch-vX.Y.Z.dmg` (or `Wintch-vX.Y.Z.zip`) from the [GitHub Releases](https://github.com/sawarame/Wintch/releases/latest) page.
+2. Open the DMG and drag `Wintch.app` into `Applications` (or extract the ZIP and move `Wintch.app` to `/Applications`), then launch it.
 
-*(Distributed builds (`.app` and `.dmg`) are signed with a Developer ID certificate and notarized by Apple, so Gatekeeper warnings will not appear on launch. Follow the prompt on first launch to grant Accessibility permission.)*
+*(Distributed `.app` and `.dmg` builds are Developer ID-signed and Apple-notarized, so no Gatekeeper warnings appear on launch.)*
+
+---
+
+## Requirements & Permissions
+
+* **OS**: macOS 14.0 (Sonoma) or later (Apple Silicon & Intel Universal Binary)
+* **Required Permission**: macOS **Accessibility** permission
+  * On first launch, Wintch guides you to enable access in **System Settings > Privacy & Security > Accessibility**.
+* **Optional Permission**: macOS **Screen Recording** permission
+  * Only used if you opt into **Capture View** or **Stage Manager** in the Window Switcher or Search Launcher. Never requested in List or Icon modes.
+* **For Building from Source**: Swift 6.0 or later (Xcode or Apple Command Line Tools)
 
 ---
 
@@ -66,46 +140,33 @@ brew uninstall --cask wintch
 
 ```text
 .
-├── Package.swift                   # Swift Package definition (no external dependencies)
+├── Package.swift                   # Swift Package definition (zero external dependencies)
 ├── VERSION                         # App version definition (Semantic Versioning)
+├── CHANGELOG.md                    # Keep a Changelog history with PR/Issue links
 ├── AGENTS.md                       # Project guide for AI agents and developers
-├── README.md                       # Project overview, installation, and local development (English)
-├── README.ja.md                    # Project overview, installation, and local development (Japanese)
-├── .context/                       # Core documentation, canonical specifications, and constitution
-│   ├── constitution.md             # Project constitution (design principles and constraints)
+├── README.md / README.ja.md        # Project overview, installation & development (EN / JA)
+├── .context/                       # Canonical specifications, constitution & dev guides
+│   ├── constitution.md             # Project constitution (design principles & constraints)
 │   ├── spec.md                     # Canonical specification for all features
 │   ├── tech_stack.md               # Tech stack and directory structure
 │   ├── development.md              # Development, build, and release workflow
 │   └── swift.md                    # Swift 6.0 coding conventions
-├── .github/
-│   └── workflows/
-│       └── release.yml             # Automated testing, signing, notarization, ZIP/DMG release & Homebrew Tap update
-├── docs/                           # Static landing page for GitHub Pages (zero external dependencies, 5 languages)
-│   ├── index.html                  # Standalone app overview & interactive showcase
-│   ├── styles.css                  # Light/dark responsive stylesheet
-│   ├── i18n.js                     # 5-language localization dictionary & resolver
-│   ├── app.js                      # Interactive showcase, theme toggle, copy & dynamic release version loader
-│   └── assets/                     # SVG app icon, menu bar icon & OGP image
-├── Resources/
-│   ├── Info.plist                  # Bundle configuration (LSUIElement / CFBundleIconFile, etc.)
-│   └── Icons/
-│       ├── AppIcon.svg             # App icon source artwork (1024x1024)
-│       └── MenuBarIcon.svg         # Menu bar template icon (18x18)
+├── .github/workflows/release.yml   # Automated tests, signing, notarization, DMG/ZIP & Tap update
+├── docs/                           # Static landing page & interactive showcase (wintch.sawara.me)
+├── Resources/                      # Info.plist & SVG icon assets (AppIcon / MenuBarIcon)
 ├── Sources/
-│   ├── Wintch/
-│   │   └── WintchApp.swift         # App entry point & MenuBarExtra
+│   ├── Wintch/                     # App entry point & MenuBarExtra
 │   └── WintchCore/
 │       ├── App/                    # AppCoordinator (screen & service coordination)
-│       ├── Domain/                 # Pure business logic (filtering, sorting, search, selection, profiles, etc.)
-│       ├── Services/               # OS API isolation layer (AX / CGWindow / CGEventTap / Carbon / ScreenCaptureKit, etc.)
+│       ├── Domain/                 # Pure logic (filtering, sorting, fuzzy search, layouts, badges)
+│       ├── Services/               # OS API isolation layer (AX / CGWindow / CGEventTap / SCK)
 │       │   └── Protocols/          # Protocols for mock injection in tests
 │       ├── ViewModels/             # @Observable ViewModels
 │       └── Views/                  # SwiftUI views & SwitcherPanel (NSPanel)
-├── Tests/
-│   └── WintchCoreTests/            # Swift Testing unit tests
+├── Tests/WintchCoreTests/          # Swift Testing unit tests
 └── scripts/
-    ├── build-app.sh                # Script to assemble .app bundle, inject version, generate icons, and sign
-    └── build-dmg.sh                # Script to create and sign a DMG containing the .app bundle and /Applications symlink
+    ├── build-app.sh                # Build .app bundle, inject version, generate icons & sign
+    └── build-dmg.sh                # Create and sign DMG with .app and /Applications symlink
 ```
 
 See [constitution.md](.context/constitution.md) and [spec.md](.context/spec.md) for detailed design specifications and project principles.
@@ -117,13 +178,13 @@ See [constitution.md](.context/constitution.md) and [spec.md](.context/spec.md) 
 ### 1. Clone the Repository
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/sawarame/Wintch.git
 cd Wintch
 ```
 
 ### 2. Run Tests
 
-Unit tests for domain logic and ViewModels are written with Swift Testing.
+Unit tests for domain logic, views, and ViewModels are written with Swift Testing.
 
 ```bash
 swift test
@@ -140,7 +201,7 @@ swift test
 
 ### 3. Build and Launch the `.app` Bundle
 
-Scripts are provided to compile the binary with `swift build`, generate `.icns` from `AppIcon.svg`, bundle resources, and code-sign the app. Local development (Debug) builds are output as `Wintch_dev.app` to avoid conflicts with the distributed version.
+Local development (Debug) builds are output as `Wintch_dev.app` (`dev.wintch.Wintch.dev`) so they can coexist safely with the installed release version.
 
 ```bash
 # Debug build (generates .build/Wintch_dev.app)
@@ -159,14 +220,14 @@ open .build/Wintch_dev.app
 ./scripts/build-dmg.sh
 ```
 
-*(Since running `swift run` directly does not construct an `.app` bundle or `Info.plist`, we recommend launching `.build/Wintch_dev.app` via `./scripts/build-app.sh` for verification.)*
+*(Because running `swift run` directly does not construct an `.app` bundle or `Info.plist`, launch `.build/Wintch_dev.app` via `./scripts/build-app.sh` for verification.)*
 
 ### 4. Versioning and Automated Releases (GitHub Actions)
 
-The app version is centrally managed in the [`VERSION`](VERSION) file at the repository root using Semantic Versioning (e.g., `0.1.0`, `0.2.0-beta.1`).
+The app version is centrally managed in [`VERSION`](VERSION) using Semantic Versioning (e.g., `0.6.0`, `0.7.0-beta.1`).
 
-* Running `./scripts/build-app.sh` automatically injects the `VERSION` value and Git commit count into `Info.plist` (`CFBundleShortVersionString` / `CFBundleVersion`) inside the bundle.
-* Updating `VERSION` and pushing to the `main` branch triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs tests, creates a `v<VERSION>` tag, builds a Universal Binary `.app`, signs, notarizes, and staples both `Wintch-v<VERSION>.zip` and `Wintch-v<VERSION>.dmg` (containing `Wintch.app` and an `/Applications` symlink), publishes them to GitHub Releases, and—for stable releases—automatically updates the Homebrew Tap (`sawarame/homebrew-tap`). (Manual `v*` tag pushes, GitHub Release publishing, and `workflow_dispatch` are also supported.)
+* Running `./scripts/build-app.sh` automatically injects `VERSION` and the Git commit count into `Info.plist` (`CFBundleShortVersionString` / `CFBundleVersion`).
+* Updating `VERSION` and pushing to `main` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which runs tests, tags `v<VERSION>`, builds a Universal Binary `.app`, signs, notarizes, and staples both `Wintch-v<VERSION>.zip` and `Wintch-v<VERSION>.dmg`, publishes them to GitHub Releases, and—for stable releases—automatically updates `sawarame/homebrew-tap`.
 
 ### 5. Note on Accessibility Permissions When Rebuilding
 
