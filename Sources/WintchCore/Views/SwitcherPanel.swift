@@ -264,7 +264,9 @@ public final class SwitcherPanel: NSPanel {
         )
         appliedResizeCountForTesting += 1
         // リサイズ後の角丸形状に合わせて OS 側のウィンドウシャドウを再計算する
-        invalidateShadow()
+        if hasShadow {
+            invalidateShadow()
+        }
     }
 
     /// パネル内のクリックやテキスト入力のためにキーウィンドウになれることを許可する
@@ -295,6 +297,7 @@ public final class SwitcherPanel: NSPanel {
     ) {
         currentMode = mode
         currentPlacement = verticalPlacement
+        applyPanelChromeStyle(for: verticalPlacement)
         resizeSessionToken &+= 1
         pendingTargetSize = nil
         hasScheduledSizeUpdate = false
@@ -361,7 +364,24 @@ public final class SwitcherPanel: NSPanel {
         }
 
         // 表示時のコンテンツサイズに合わせて OS 側のウィンドウシャドウを再計算する
-        invalidateShadow()
+        if hasShadow {
+            invalidateShadow()
+        }
+    }
+
+    /// 配置スタイルに応じてパネル外枠のシャドウおよび角丸クリッピングを切り替える
+    /// ステージマネージャ型（背景透過）では外枠シャドウとクリップを外し、各カード独自の 3D 影・アイコン重ねを自然に描画する
+    /// - Parameter placement: 適用するパネル配置スタイル
+    private func applyPanelChromeStyle(for placement: SwitcherPanelVerticalPlacement) {
+        if placement.isLeftAnchored {
+            hasShadow = false
+            hostingView.layer?.cornerRadius = 0
+            hostingView.layer?.masksToBounds = false
+        } else {
+            hasShadow = true
+            hostingView.layer?.cornerRadius = 14
+            hostingView.layer?.masksToBounds = true
+        }
     }
 
     /// 通常スイッチャー用の従来互換メソッド（画面中央表示）

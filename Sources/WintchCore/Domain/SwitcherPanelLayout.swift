@@ -66,14 +66,14 @@ public enum SwitcherPanelLayout {
     /// 従来の中央配置キャプチャ表示型グリッドにおける最大スクロール高さ上限（ポイント）
     public static let centeredCaptureGridMaxScrollHeight: CGFloat = 560
 
-    /// ステージマネージャ型サイドパネルの標準横幅（ポイント）
-    public static let stageManagerPanelWidth: CGFloat = 268
+    /// ステージマネージャ型サイドパネルの標準横幅（ポイント：左余白＋カード列＋右端フェード余白）
+    public static let stageManagerPanelWidth: CGFloat = 296
 
     /// 極小ディスプレイ時でもステージマネージャ型パネルが破綻しない最小横幅（ポイント）
     public static let absoluteMinStageManagerPanelWidth: CGFloat = 220
 
-    /// ステージマネージャ型サイドパネルのディスプレイ有効領域左端からの余白（ポイント）
-    public static let stageManagerLeftMargin: CGFloat = 16
+    /// ステージマネージャ型サイドパネルのディスプレイ有効領域左端からの余白（ポイント・背景グラデーションを左端へ密着させるため 0）
+    public static let stageManagerLeftMargin: CGFloat = 0
 
     /// ステージマネージャ型サイドパネルの上下安全余白の基準値（ポイント）
     public static let stageManagerVerticalMargin: CGFloat = 24

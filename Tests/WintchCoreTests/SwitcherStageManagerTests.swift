@@ -116,17 +116,17 @@ struct SwitcherStageManagerTests {
         #expect(SwitcherPanelVerticalPlacement.upperAnchored.isLeftAnchored == false)
         #expect(SwitcherPanelVerticalPlacement.centered.isLeftAnchored == false)
 
-        // 横幅計算（標準 268pt・狭幅 85% クランプ・極小画面保護・異常値フォールバック）
-        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 1440) == 268)
-        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 2560) == 268)
+        // 横幅計算（標準 296pt・狭幅 85% クランプ・極小画面保護・異常値フォールバック）
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 1440) == 296)
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 2560) == 296)
         #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 280) == 238)
         #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 200) == 200)
-        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 0) == 268)
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 0) == 296)
 
         // 左配置 Dock があるディスプレイ領域（minX = 70）での原点算出
         let visibleFrame = CGRect(x: 70, y: 20, width: 1370, height: 860)
-        let smallPanel = CGSize(width: 268, height: 320)
-        let tallPanel = CGSize(width: 268, height: 640)
+        let smallPanel = CGSize(width: 296, height: 320)
+        let tallPanel = CGSize(width: 296, height: 640)
 
         let normalOrigin = SwitcherPanelLayout.panelOrigin(
             panelSize: smallPanel,
@@ -477,6 +477,9 @@ struct SwitcherStageManagerTests {
         )
         defer { panel.hidePanel(restorePreviousApp: false) }
 
+        // ステージマネージャ型は背景透過のためパネル外枠シャドウが無効化されること
+        #expect(panel.hasShadow == false)
+
         let initialLeftX = panel.frame.minX.rounded()
         let initialTopY = panel.frame.maxY.rounded()
 
@@ -488,6 +491,15 @@ struct SwitcherStageManagerTests {
         #expect(panel.frame.maxY.rounded() == initialTopY)
         #expect(panel.frame.width.rounded() == 240)
         #expect(panel.frame.height.rounded() == 220)
+
+        // 通常の上寄せ配置へ戻した際は外枠シャドウが復帰すること
+        panel.show(
+            mode: .launcher,
+            activateApp: false,
+            makeKeyWindow: false,
+            verticalPlacement: .upperAnchored
+        )
+        #expect(panel.hasShadow == true)
     }
 
     /// SwitcherStageManagerView / SettingsView が通常・ランチャー・グルーピング ON/OFF・権限未許可・終了スピナー状態で安全にレイアウト計測できることを検証する

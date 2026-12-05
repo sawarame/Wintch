@@ -49,47 +49,47 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
                 return SwitcherStageManagerCardVisualState(
                     rotationDegrees: 0,
                     scale: 1.0,
-                    shadowRadius: 8,
-                    shadowYOffset: 3
+                    shadowRadius: 12,
+                    shadowYOffset: 4
                 )
             }
             if isHovered {
                 return SwitcherStageManagerCardVisualState(
-                    rotationDegrees: 3,
+                    rotationDegrees: 8,
                     scale: 1.0,
-                    shadowRadius: 5,
-                    shadowYOffset: 2
+                    shadowRadius: 9,
+                    shadowYOffset: 4
                 )
             }
             return SwitcherStageManagerCardVisualState(
-                rotationDegrees: 6,
+                rotationDegrees: 14,
                 scale: 1.0,
-                shadowRadius: 4,
-                shadowYOffset: 2
+                shadowRadius: 8,
+                shadowYOffset: 4
             )
         }
 
         if isSelected {
             return SwitcherStageManagerCardVisualState(
                 rotationDegrees: 0,
-                scale: 1.02,
-                shadowRadius: 10,
-                shadowYOffset: 4
+                scale: 1.04,
+                shadowRadius: 14,
+                shadowYOffset: 6
             )
         }
         if isHovered {
             return SwitcherStageManagerCardVisualState(
-                rotationDegrees: 5,
-                scale: 1.01,
-                shadowRadius: 7,
-                shadowYOffset: 3
+                rotationDegrees: 12,
+                scale: 1.02,
+                shadowRadius: 12,
+                shadowYOffset: 5
             )
         }
         return SwitcherStageManagerCardVisualState(
-            rotationDegrees: 12,
+            rotationDegrees: 22,
             scale: 1.0,
-            shadowRadius: 5,
-            shadowYOffset: 2
+            shadowRadius: 10,
+            shadowYOffset: 5
         )
     }
 }
@@ -172,45 +172,45 @@ public struct SwitcherStageManagerSection: Identifiable, Equatable, Sendable {
 /// ステージマネージャ型表示のセクション構築・スクロール先解決・高さ推定を行う純粋ビジネスロジック群
 public enum SwitcherStageManagerLayout {
     /// カード内プレビュー領域の固定高さ（ポイント）
-    public static let previewHeight: CGFloat = 122
+    public static let previewHeight: CGFloat = 134
 
-    /// カード下部ウィンドウタイトル行の固定高さ（ポイント）
-    public static let cardTitleHeight: CGFloat = 16
+    /// サムネイル左下に重ねるアプリアイコンのサイズ（ポイント）
+    public static let overlayAppIconSize: CGFloat = 38
 
-    /// カード内の上下パディング合計（上 6pt + 下 6pt = 12pt）
-    public static let cardVerticalPadding: CGFloat = 12
+    /// カード下部タイトルカプセルの目安高さ（ポイント）
+    public static let cardTitleHeight: CGFloat = 20
 
-    /// プレビュー領域とタイトル行の垂直間隔（ポイント）
-    public static let cardInternalSpacing: CGFloat = 5
+    /// プレビュー領域とタイトル領域の重なり・余白を含む下部オーバーハング高さ（ポイント）
+    public static let cardBottomOverhang: CGFloat = 12
 
-    /// 選択カード本体の固定高さ（プレビュー + 間隔 + タイトル + 上下余白 = 155pt）
+    /// 1 ウィンドウカードあたりの基本高さ（プレビュー + 下部オーバーハング = 146pt）
     public static var cardBodyHeight: CGFloat {
-        previewHeight + cardInternalSpacing + cardTitleHeight + cardVerticalPadding
+        previewHeight + cardBottomOverhang
     }
 
-    /// カード／グループ上部のアプリ見出し行の固定高さ（ポイント）
-    public static let headerHeight: CGFloat = 20
-
-    /// 見出し行とカード本体の垂直間隔（ポイント）
-    public static let headerToCardSpacing: CGFloat = 4
-
     /// セクション間の垂直間隔（ポイント）
-    public static let sectionSpacing: CGFloat = 10
+    public static let sectionSpacing: CGFloat = 16
 
     /// 複数ウィンドウグループ内のカード間垂直間隔（ポイント）
-    public static let groupCardSpacing: CGFloat = 8
+    public static let groupCardSpacing: CGFloat = 12
 
     /// 複数ウィンドウグループ背面枠の内側パディング（ポイント）
-    public static let groupInnerPadding: CGFloat = 7
+    public static let groupInnerPadding: CGFloat = 8
 
-    /// スクロールコンテンツの左右余白（ポイント・3D 回転時のクリップ防止を含む）
-    public static let scrollHorizontalPadding: CGFloat = 12
+    /// スクロールコンテンツの左余白（ポイント・画面左端からの視覚的余白および左下アイコン重ね・影のクリップ防止）
+    public static let scrollLeadingPadding: CGFloat = 18
 
-    /// スクロールコンテンツの上部・下部余白（各 10pt）
-    public static let scrollVerticalPadding: CGFloat = 10
+    /// スクロールコンテンツの右余白（ポイント・背景グラデーションが透明へ滑らかに溶けるフェード領域）
+    public static let scrollTrailingPadding: CGFloat = 38
+
+    /// スクロールコンテンツの基準水平余白（互換用）
+    public static let scrollHorizontalPadding: CGFloat = scrollLeadingPadding
+
+    /// スクロールコンテンツの上部・下部余白（各 18pt・背景の上下ソフトフェード領域を含む）
+    public static let scrollVerticalPadding: CGFloat = 18
 
     /// 3D 回転時の透視投影の強さ（perspective）
-    public static let cardPerspective: CGFloat = 0.45
+    public static let cardPerspective: CGFloat = 0.65
 
     /// ウィンドウ検索結果 ID からステージマネージャ用スクロール識別子を生成する
     /// - Parameter windowID: ウィンドウ検索結果の一意識別子
@@ -313,11 +313,10 @@ public enum SwitcherStageManagerLayout {
         for section in sections {
             let cardsHeight = CGFloat(section.items.count) * cardBodyHeight
                 + CGFloat(max(section.items.count - 1, 0)) * groupCardSpacing
-            let headerAndGap = headerHeight + headerToCardSpacing
             if section.isMultiWindowGroup {
-                totalHeight += headerAndGap + cardsHeight + groupInnerPadding * 2
+                totalHeight += cardsHeight + groupInnerPadding * 2
             } else {
-                totalHeight += headerAndGap + cardsHeight
+                totalHeight += cardsHeight
             }
         }
 
