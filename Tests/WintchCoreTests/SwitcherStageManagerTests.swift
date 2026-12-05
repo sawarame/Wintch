@@ -563,4 +563,249 @@ struct SwitcherStageManagerTests {
             #expect(settingsHosting.fittingSize.width > 0)
         }
     }
+
+    /// グルーピング ON/OFF・複数枚数（3 枚・2 枚・単体）でのグループアイコン集約判定・末尾カード回避・縦ライン座標整合性を検証する
+    @Test("ステージマネージャ型の複数ウィンドウグループでアイコンがグループ左下へ 1 つ集約され、末尾カードのみタイトル位置を回避する")
+    func stageManagerGroupIconAggregationPresentationLogic() {
+        let safari1 = WindowSearchResult(entry: Self.makeEntry(id: "s1", cgWindowID: 1, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 1"))
+        let safari2 = WindowSearchResult(entry: Self.makeEntry(id: "s2", cgWindowID: 2, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 2"))
+        let safari3 = WindowSearchResult(entry: Self.makeEntry(id: "s3", cgWindowID: 3, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 3"))
+        let term1 = WindowSearchResult(entry: Self.makeEntry(id: "t1", cgWindowID: 4, pid: 20, bundleIdentifier: "com.apple.Terminal", appName: "Terminal", title: "zsh 1"))
+        let term2 = WindowSearchResult(entry: Self.makeEntry(id: "t2", cgWindowID: 5, pid: 20, bundleIdentifier: "com.apple.Terminal", appName: "Terminal", title: "zsh 2"))
+        let xcode1 = WindowSearchResult(entry: Self.makeEntry(id: "x1", cgWindowID: 6, pid: 30, bundleIdentifier: "com.apple.dt.Xcode", appName: "Xcode", title: "Wintch"))
+
+        let results = [safari1, safari2, safari3, term1, term2, xcode1]
+        let groups = WindowAppGrouping.group(results)
+
+        // グルーピング ON: 3 枚グループ + 2 枚グループ + 単体 1 枚
+        let groupedSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: results,
+            windowGroups: groups
+        )
+        #expect(groupedSections.count == 3)
+
+        // 3 枚グループ（Safari）: グループ枠左下アイコンを 1 つ表示し、各カードは個別アイコン非表示・末尾のみタイトル回避
+        let safariSection = groupedSections[0]
+        #expect(safariSection.isMultiWindowGroup == true)
+        #expect(safariSection.showsGroupOverlayAppIcon == true)
+        let safariCard0 = SwitcherStageManagerLayout.cardPresentation(in: safariSection, itemOffset: 0)
+        let safariCard1 = SwitcherStageManagerLayout.cardPresentation(in: safariSection, itemOffset: 1)
+        let safariCard2 = SwitcherStageManagerLayout.cardPresentation(in: safariSection, itemOffset: 2)
+
+        for nonTail in [safariCard0, safariCard1] {
+            #expect(nonTail.showsOverlayAppIcon == false)
+            #expect(nonTail.showsOverlayBadge == false)
+            #expect(nonTail.thumbnailLeadingPadding == 0)
+            #expect(nonTail.titlePillLeadingInset == 0)
+            #expect(nonTail.avoidsGroupOverlayIcon == false)
+        }
+        #expect(safariCard2.showsOverlayAppIcon == false)
+        #expect(safariCard2.showsOverlayBadge == false)
+        #expect(safariCard2.thumbnailLeadingPadding == 0)
+        #expect(safariCard2.titlePillLeadingInset == SwitcherStageManagerLayout.groupedTailTitleLeadingInset)
+        #expect(safariCard2.avoidsGroupOverlayIcon == true)
+
+        // 2 枚グループ（Terminal）: 先頭は非回避・末尾のみ回避
+        let termSection = groupedSections[1]
+        #expect(termSection.showsGroupOverlayAppIcon == true)
+        let termCard0 = SwitcherStageManagerLayout.cardPresentation(in: termSection, itemOffset: 0)
+        let termCard1 = SwitcherStageManagerLayout.cardPresentation(in: termSection, itemOffset: 1)
+        #expect(termCard0.avoidsGroupOverlayIcon == false)
+        #expect(termCard0.titlePillLeadingInset == 0)
+        #expect(termCard1.avoidsGroupOverlayIcon == true)
+        #expect(termCard1.titlePillLeadingInset == SwitcherStageManagerLayout.groupedTailTitleLeadingInset)
+
+        // 単体アプリ（Xcode）: グループアイコンなし・カード自身のアイコン＋通知バッジを表示
+        let xcodeSection = groupedSections[2]
+        #expect(xcodeSection.isMultiWindowGroup == false)
+        #expect(xcodeSection.showsGroupOverlayAppIcon == false)
+        let xcodeCard = SwitcherStageManagerLayout.cardPresentation(in: xcodeSection, itemOffset: 0)
+        #expect(xcodeCard == .standalone)
+        #expect(xcodeCard.showsOverlayAppIcon == true)
+        #expect(xcodeCard.showsOverlayBadge == true)
+        #expect(xcodeCard.thumbnailLeadingPadding == SwitcherStageManagerLayout.standaloneThumbnailLeadingPadding)
+        #expect(xcodeCard.titlePillLeadingInset == 0)
+        #expect(xcodeCard.avoidsGroupOverlayIcon == false)
+
+        // 単体カードとグループ内カードの縦ライン座標（サムネイル左端 8pt・タイトル開始位置 44pt）が一致すること
+        let standaloneThumbnailLeftX = xcodeCard.thumbnailLeadingPadding
+        let groupedThumbnailLeftX = SwitcherStageManagerLayout.groupInnerPadding + safariCard0.thumbnailLeadingPadding
+        #expect(groupedThumbnailLeftX == standaloneThumbnailLeftX)
+
+        let standaloneTitleLeftX = SwitcherStageManagerLayout.overlayAppIconSize
+            + SwitcherStageManagerLayout.overlayIconTitleSpacing
+        let groupedTailTitleLeftX = SwitcherStageManagerLayout.groupInnerPadding + safariCard2.titlePillLeadingInset
+        #expect(groupedTailTitleLeftX == standaloneTitleLeftX)
+
+        // グルーピング OFF: 全ウィンドウが単体ロールとして各カード左下にアイコンを表示
+        let flatSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: results,
+            windowGroups: nil
+        )
+        #expect(flatSections.count == 6)
+        for section in flatSections {
+            #expect(section.showsGroupOverlayAppIcon == false)
+            #expect(SwitcherStageManagerLayout.cardPresentation(in: section, itemOffset: 0) == .standalone)
+        }
+    }
+
+    /// リアルタイムウィンドウ終了（修飾キー + Q）による 3 枚→2 枚→1 枚遷移でグループアイコン集約と末尾カード回避が自動追従することを検証する
+    @Test("ステージマネージャ型のウィンドウ終了で 3 枚→2 枚→1 枚へ遷移した際にグループアイコン集約と末尾回避が自動追従する")
+    @MainActor
+    func stageManagerRealtimeCloseUpdatesGroupIconAndTailAvoidance() async {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "s1", cgWindowID: 401, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "First", lastActivatedAt: now),
+            RawWindowCandidate(id: "s2", cgWindowID: 402, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Second", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "s3", cgWindowID: 403, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Third", lastActivatedAt: now.addingTimeInterval(-2))
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: true,
+            isLauncherGroupedByApp: true
+        )
+
+        // 検索ランチャー起動（初期選択は先頭 index 0）→ 末尾（index 2）へ移動して閉じる
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        let stageView = SwitcherStageManagerView(viewModel: viewModel)
+
+        // 3 枚状態: グループアイコン 1 つ、index 2 のみ末尾回避
+        #expect(stageView.sections.count == 1)
+        #expect(stageView.sections[0].showsGroupOverlayAppIcon == true)
+        #expect(stageView.sections[0].items.count == 3)
+        #expect(SwitcherStageManagerLayout.cardPresentation(in: stageView.sections[0], itemOffset: 1).avoidsGroupOverlayIcon == false)
+        #expect(SwitcherStageManagerLayout.cardPresentation(in: stageView.sections[0], itemOffset: 2).avoidsGroupOverlayIcon == true)
+
+        // 末尾ウィンドウ（s3）を閉じる → 2 枚グループへ遷移し、新しい末尾（index 1: s2）が回避対象になる
+        viewModel.moveSelection(.down)
+        viewModel.moveSelection(.down)
+        #expect(viewModel.selectedIndex == 2)
+        viewModel.handleHotKeyEvent(.closeSelectedWindowPressed)
+        try? await Task.sleep(for: .milliseconds(50))
+
+        #expect(stageView.sections.count == 1)
+        #expect(stageView.sections[0].showsGroupOverlayAppIcon == true)
+        #expect(stageView.sections[0].items.count == 2)
+        #expect(SwitcherStageManagerLayout.cardPresentation(in: stageView.sections[0], itemOffset: 0).avoidsGroupOverlayIcon == false)
+        #expect(SwitcherStageManagerLayout.cardPresentation(in: stageView.sections[0], itemOffset: 1).avoidsGroupOverlayIcon == true)
+
+        // さらに 1 枚閉じる → 1 枚になり単体カード表示（グループアイコン解除＋個別アイコン復帰）へ自動遷移する
+        viewModel.handleHotKeyEvent(.closeSelectedWindowPressed)
+        try? await Task.sleep(for: .milliseconds(50))
+
+        #expect(stageView.sections.count == 1)
+        #expect(stageView.sections[0].isMultiWindowGroup == false)
+        #expect(stageView.sections[0].showsGroupOverlayAppIcon == false)
+        #expect(stageView.sections[0].items.count == 1)
+        #expect(SwitcherStageManagerLayout.cardPresentation(in: stageView.sections[0], itemOffset: 0) == .standalone)
+    }
+
+    /// グループ内カードでは個別アプリアイコンビューが描画されず、単体カードおよびグルーピング有効時の通常・ランチャー双方で安全にレイアウトされることを検証する
+    @Test("StageManagerWindowCardView が表示ロールに応じて個別アイコンを出し分け、グルーピング ON 時の通常・ランチャー双方で安全に描画される")
+    @MainActor
+    func stageManagerCardOverlayIconRenderingAndGroupedLayout() {
+        /// SwiftUI ビュー階層に含まれる `StageManagerOverlayAppIconView` 実体数を再帰カウントするローカルヘルパー
+        func countOverlayAppIcons(_ value: Any, depth: Int = 0) -> Int {
+            guard depth < 24 else { return 0 }
+            if value is StageManagerOverlayAppIconView {
+                return 1
+            }
+            var total = 0
+            for child in Mirror(reflecting: value).children {
+                total += countOverlayAppIcons(child.value, depth: depth + 1)
+            }
+            return total
+        }
+
+        let entry = Self.makeEntry(
+            id: "s1",
+            cgWindowID: 501,
+            pid: 10,
+            bundleIdentifier: "com.apple.Safari",
+            appName: "Safari",
+            title: "Docs"
+        )
+        let result = WindowSearchResult(entry: entry)
+        let appIcon = NSImage(size: NSSize(width: 32, height: 32))
+
+        // 単体ロール: カード下部行に StageManagerOverlayAppIconView がちょうど 1 つ含まれる
+        let standaloneCard = StageManagerWindowCardView(
+            result: result,
+            thumbnail: nil,
+            icon: appIcon,
+            badgeLabel: "3",
+            presentation: .standalone,
+            isSelected: false,
+            isHovered: false,
+            isClosing: false,
+            showsAppNameHighlight: false,
+            titleTruncationMode: .middle,
+            language: .japanese,
+            onHoverChanged: { _ in }
+        )
+        #expect(countOverlayAppIcons(standaloneCard.bottomOverlayRow) == 1)
+
+        // グループ末尾ロール: カード下部行に StageManagerOverlayAppIconView が含まれない
+        let groupedTailPresentation = SwitcherStageManagerCardPresentation(
+            showsOverlayAppIcon: false,
+            showsOverlayBadge: false,
+            thumbnailLeadingPadding: 0,
+            titlePillLeadingInset: SwitcherStageManagerLayout.groupedTailTitleLeadingInset,
+            avoidsGroupOverlayIcon: true
+        )
+        let groupedTailCard = StageManagerWindowCardView(
+            result: result,
+            thumbnail: nil,
+            icon: nil,
+            badgeLabel: nil,
+            presentation: groupedTailPresentation,
+            isSelected: true,
+            isHovered: false,
+            isClosing: false,
+            showsAppNameHighlight: true,
+            titleTruncationMode: .tail,
+            language: .japanese,
+            onHoverChanged: { _ in }
+        )
+        #expect(countOverlayAppIcons(groupedTailCard.bottomOverlayRow) == 0)
+
+        // 検索ランチャー（グルーピング ON・アプリ名一致ハイライト＋複数グループ＋単体混在）で期待幅に安全にレイアウトされること
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "s1", cgWindowID: 601, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Alpha", lastActivatedAt: now),
+            RawWindowCandidate(id: "s2", cgWindowID: 602, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Beta", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "s3", cgWindowID: 603, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Gamma", lastActivatedAt: now.addingTimeInterval(-2)),
+            RawWindowCandidate(id: "x1", cgWindowID: 604, pid: 20, bundleIdentifier: "com.apple.dt.Xcode", applicationName: "Xcode", title: "Project", lastActivatedAt: now.addingTimeInterval(-3))
+        ]
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: true,
+            isLauncherGroupedByApp: true
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        viewModel.updateSearchQuery("Safari")
+
+        let hostingView = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
+        hostingView.layoutSubtreeIfNeeded()
+        #expect(hostingView.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
+        #expect(hostingView.fittingSize.height > 200)
+    }
 }

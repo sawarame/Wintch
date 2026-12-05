@@ -117,6 +117,54 @@ public struct SwitcherStageManagerCardItem: Identifiable, Equatable, Sendable {
     }
 }
 
+/// ステージマネージャ型一覧内の個別ウィンドウカードにおけるアイコン・タイトル配置ロールを表す値型
+public struct SwitcherStageManagerCardPresentation: Equatable, Sendable {
+    /// カード自身の左下にアプリアイコンを重ねて表示するかどうか（単体カード時のみ true）
+    public let showsOverlayAppIcon: Bool
+
+    /// カード自身の左下アプリアイコン右上に通知バッジを表示するかどうか（単体カード時のみ true）
+    public let showsOverlayBadge: Bool
+
+    /// カード内サムネイルの左余白（ポイント・単体カードは 8pt、グループ内カードは背面枠パディングと揃えるため 0pt）
+    public let thumbnailLeadingPadding: CGFloat
+
+    /// タイトルカプセルのカード内左インセット（ポイント・グループ末尾カードのみグループ左下アイコン回避分を確保）
+    public let titlePillLeadingInset: CGFloat
+
+    /// グループ枠左下角に集約された代表アプリアイコンを回避する末尾カードロールかどうか
+    public let avoidsGroupOverlayIcon: Bool
+
+    /// 単体ウィンドウカード（グルーピング OFF または 1 枚のみのアプリ）向けの基本表示ロール
+    public static let standalone = SwitcherStageManagerCardPresentation(
+        showsOverlayAppIcon: true,
+        showsOverlayBadge: true,
+        thumbnailLeadingPadding: SwitcherStageManagerLayout.standaloneThumbnailLeadingPadding,
+        titlePillLeadingInset: 0,
+        avoidsGroupOverlayIcon: false
+    )
+
+    /// カード表示ロールを初期化する
+    /// - Parameters:
+    ///   - showsOverlayAppIcon: カード自身の左下アプリアイコンを表示する場合は true
+    ///   - showsOverlayBadge: カード自身の左下アプリアイコン右上に通知バッジを表示する場合は true
+    ///   - thumbnailLeadingPadding: カード内サムネイルの左余白（ポイント）
+    ///   - titlePillLeadingInset: タイトルカプセルのカード内左インセット（ポイント）
+    ///   - avoidsGroupOverlayIcon: グループ枠左下アイコンを回避する末尾カードの場合は true
+    public init(
+        showsOverlayAppIcon: Bool,
+        showsOverlayBadge: Bool,
+        thumbnailLeadingPadding: CGFloat,
+        titlePillLeadingInset: CGFloat,
+        avoidsGroupOverlayIcon: Bool
+    ) {
+        self.showsOverlayAppIcon = showsOverlayAppIcon
+        self.showsOverlayBadge = showsOverlayBadge
+        self.thumbnailLeadingPadding = thumbnailLeadingPadding
+        self.titlePillLeadingInset = titlePillLeadingInset
+        self.avoidsGroupOverlayIcon = avoidsGroupOverlayIcon
+    }
+}
+
 /// ステージマネージャ型一覧の 1 表示セクション（単体ウィンドウまたは複数ウィンドウを持つアプリグループ）
 public struct SwitcherStageManagerSection: Identifiable, Equatable, Sendable {
     /// セクションの一意識別子
@@ -134,8 +182,13 @@ public struct SwitcherStageManagerSection: Identifiable, Equatable, Sendable {
     /// このセクションに属するウィンドウカード一覧（縦 1 列に並べる）
     public let items: [SwitcherStageManagerCardItem]
 
-    /// グルーピング ON かつ同一アプリに 2 枚以上ウィンドウがあるため背面枠＋共通見出しでまとめるかどうか
+    /// グルーピング ON かつ同一アプリに 2 枚以上ウィンドウがあるため透過背面枠＋集約アイコンでまとめるかどうか
     public let isMultiWindowGroup: Bool
+
+    /// グループ枠の左下角へ代表アプリアイコン（＋通知バッジ）を 1 つ集約表示するかどうか
+    public var showsGroupOverlayAppIcon: Bool {
+        isMultiWindowGroup
+    }
 
     /// ステージマネージャセクションを初期化する
     /// - Parameters:
@@ -144,7 +197,7 @@ public struct SwitcherStageManagerSection: Identifiable, Equatable, Sendable {
     ///   - representativeEntry: アイコン・バッジ参照用の代表ウィンドウ項目
     ///   - matchedAppNameRanges: 検索一致時のアプリ名ハイライト範囲
     ///   - items: セクションに属するウィンドウカード一覧
-    ///   - isMultiWindowGroup: 背面枠＋共通見出しで複数ウィンドウをまとめる場合は true
+    ///   - isMultiWindowGroup: 透過背面枠＋集約アイコンで複数ウィンドウをまとめる場合は true
     public init(
         id: String,
         applicationName: String,
@@ -176,6 +229,18 @@ public enum SwitcherStageManagerLayout {
 
     /// サムネイル左下に重ねるアプリアイコンのサイズ（ポイント）
     public static let overlayAppIconSize: CGFloat = 38
+
+    /// 単体カードでサムネイル左下にアイコンを重ねるためのサムネイル左余白（ポイント）
+    public static let standaloneThumbnailLeadingPadding: CGFloat = 8
+
+    /// 左下アプリアイコンとタイトルカプセルの水平間隔（ポイント）
+    public static let overlayIconTitleSpacing: CGFloat = 6
+
+    /// 複数ウィンドウグループの末尾カードでグループ左下アイコンを回避するためのタイトル左インセット（ポイント）
+    /// グループ背面枠の左パディング（8pt）と合わせて単体カードのタイトル開始位置（38 + 6 = 44pt）と縦ラインを揃える
+    public static var groupedTailTitleLeadingInset: CGFloat {
+        max(overlayAppIconSize + overlayIconTitleSpacing - groupInnerPadding, 0)
+    }
 
     /// カード下部タイトルカプセルの目安高さ（ポイント）
     public static let cardTitleHeight: CGFloat = 20
@@ -267,6 +332,31 @@ public enum SwitcherStageManagerLayout {
                 isMultiWindowGroup: false
             )
         }
+    }
+
+    /// セクション種別とセクション内位置から個別カードの表示ロール（個別アイコン有無・サムネイル左余白・タイトル回避インセット）を決定する
+    /// - Parameters:
+    ///   - section: 対象カードが属するステージマネージャセクション
+    ///   - itemOffset: セクション内での 0 始まりインデックス
+    /// - Returns: 個別カードに適用する表示ロール
+    public static func cardPresentation(
+        in section: SwitcherStageManagerSection,
+        itemOffset: Int
+    ) -> SwitcherStageManagerCardPresentation {
+        guard section.isMultiWindowGroup else {
+            // 単体ウィンドウおよびグルーピング OFF 時は各カード左下にアイコン＋通知バッジを表示する
+            return .standalone
+        }
+
+        // 複数ウィンドウグループでは個別アイコンを省略し、グループ枠左下角の代表アイコンと重なる末尾カードのみタイトル開始位置を右へ避ける
+        let isTailCard = itemOffset == section.items.count - 1
+        return SwitcherStageManagerCardPresentation(
+            showsOverlayAppIcon: false,
+            showsOverlayBadge: false,
+            thumbnailLeadingPadding: 0,
+            titlePillLeadingInset: isTailCard ? groupedTailTitleLeadingInset : 0,
+            avoidsGroupOverlayIcon: isTailCard
+        )
     }
 
     /// 統一選択インデックスに対応するスクロール先識別子を返す

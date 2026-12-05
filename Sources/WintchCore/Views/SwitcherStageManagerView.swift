@@ -331,52 +331,72 @@ public struct SwitcherStageManagerView: View {
     private func sectionView(for section: SwitcherStageManagerSection) -> some View {
         if section.isMultiWindowGroup {
             let isGroupHighlighted = section.containsSelectedIndex(viewModel.selectedIndex)
-            VStack(spacing: SwitcherStageManagerLayout.groupCardSpacing) {
-                ForEach(Array(section.items.enumerated()), id: \.element.id) { offset, item in
-                    // 通知バッジはアプリ単位のため、グループ内では先頭カードの左下アイコン右上へ 1 つに集約する
-                    windowCard(for: item, showsOverlayBadge: offset == 0)
+            ZStack(alignment: .bottomLeading) {
+                VStack(spacing: SwitcherStageManagerLayout.groupCardSpacing) {
+                    ForEach(Array(section.items.enumerated()), id: \.element.id) { offset, item in
+                        let presentation = SwitcherStageManagerLayout.cardPresentation(
+                            in: section,
+                            itemOffset: offset
+                        )
+                        windowCard(for: item, presentation: presentation)
+                    }
+                }
+                .padding(SwitcherStageManagerLayout.groupInnerPadding)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(
+                            isGroupHighlighted
+                                ? Color.accentColor.opacity(0.16)
+                                : Color.black.opacity(0.18)
+                        )
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(
+                            isGroupHighlighted
+                                ? Color.accentColor.opacity(0.65)
+                                : Color.white.opacity(0.20),
+                            lineWidth: isGroupHighlighted ? 1.5 : 1.0
+                        )
+                }
+
+                if section.showsGroupOverlayAppIcon {
+                    // 複数ウィンドウグループでは代表アプリアイコン（および通知バッジ）をグループ枠左下角へ 1 つだけ正面向きで重ねる
+                    StageManagerOverlayAppIconView(
+                        icon: viewModel.icon(for: section.representativeEntry.pid),
+                        badgeLabel: viewModel.badgeLabel(for: section.representativeEntry)
+                    )
+                    .padding(.bottom, 2)
+                    .allowsHitTesting(false)
                 }
             }
-            .padding(SwitcherStageManagerLayout.groupInnerPadding)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(
-                        isGroupHighlighted
-                            ? Color.accentColor.opacity(0.16)
-                            : Color.black.opacity(0.18)
-                    )
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(
-                        isGroupHighlighted
-                            ? Color.accentColor.opacity(0.65)
-                            : Color.white.opacity(0.20),
-                        lineWidth: isGroupHighlighted ? 1.5 : 1.0
-                    )
-            }
         } else if let item = section.items.first {
+            let presentation = SwitcherStageManagerLayout.cardPresentation(
+                in: section,
+                itemOffset: 0
+            )
             // 単体ウィンドウおよびグルーピング OFF 時は外枠背景を一切持たず、3D キャプチャ＋左下アイコンのみを浮かせる
-            windowCard(for: item, showsOverlayBadge: true)
+            windowCard(for: item, presentation: presentation)
         }
     }
 
     /// 個別ウィンドウカードを生成してタップ・ホバー操作を接続する
     /// - Parameters:
     ///   - item: 描画対象のウィンドウカード項目
-    ///   - showsOverlayBadge: 左下オーバーレイアイコン右上に通知バッジを表示するかどうか（複数ウィンドウグループでは上部見出しに集約）
+    ///   - presentation: セクション内位置に応じた個別アイコン表示有無・余白・タイトル回避インセット定義
     /// - Returns: インタラクション接続済みのステージマネージャカードビュー
     private func windowCard(
         for item: SwitcherStageManagerCardItem,
-        showsOverlayBadge: Bool
+        presentation: SwitcherStageManagerCardPresentation
     ) -> some View {
         StageManagerWindowCardView(
             result: item.result,
             thumbnail: viewModel.isCaptureActiveForCurrentMode
                 ? viewModel.thumbnail(for: item.result.entry)
                 : nil,
-            icon: viewModel.icon(for: item.result.entry.pid),
-            badgeLabel: showsOverlayBadge ? viewModel.badgeLabel(for: item.result.entry) : nil,
+            icon: presentation.showsOverlayAppIcon ? viewModel.icon(for: item.result.entry.pid) : nil,
+            badgeLabel: presentation.showsOverlayBadge ? viewModel.badgeLabel(for: item.result.entry) : nil,
+            presentation: presentation,
             isSelected: item.index == viewModel.selectedIndex,
             isHovered: viewModel.hoveredWindowID == item.result.entry.id,
             isClosing: viewModel.isClosingWindow(id: item.result.entry.id),
@@ -454,8 +474,51 @@ public struct SwitcherStageManagerView: View {
     }
 }
 
+/// ステージマネージャ型の単体カード左下および複数ウィンドウグループ枠左下に重ねて表示する正面向きアプリアイコンビュー
+internal struct StageManagerOverlayAppIconView: View {
+    /// 表示対象のアプリケーションアイコン画像（未取得時は macwindow シンボルをフォールバック表示）
+    let icon: NSImage?
+    /// アイコン右上に重ねる通知バッジ文字列（表示不要時は nil）
+    let badgeLabel: String?
+
+    /// オーバーレイアプリアイコンビューの本体構築
+    var body: some View {
+        let iconSize = SwitcherStageManagerLayout.overlayAppIconSize
+        Group {
+            if let icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: iconSize, height: iconSize)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    Image(systemName: "macwindow")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 22, height: 22)
+                        .foregroundStyle(.primary)
+                }
+                .frame(width: iconSize, height: iconSize)
+            }
+        }
+        .shadow(color: .black.opacity(0.34), radius: 5, x: 0, y: 2)
+        .overlay(alignment: .topTrailing) {
+            if let badgeLabel {
+                NotificationBadgeView(
+                    label: badgeLabel,
+                    style: .compactInline,
+                    isOnSelectedBackground: true
+                )
+                .offset(x: 4, y: -4)
+            }
+        }
+    }
+}
+
 /// ステージマネージャ型の 1 ウィンドウ分カード
-/// 外枠背景を持たず、ウィンドウキャプチャ自体を 3D パース表示し、左下角に正面向きのアプリアイコンを重ねて表示する
+/// 外枠背景を持たず、ウィンドウキャプチャ自体を 3D パース表示し、単体時は左下角に正面向きのアプリアイコンを重ねて表示する
 internal struct StageManagerWindowCardView: View {
     /// OS の「視差効果を減らす」アクセシビリティ設定
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -464,10 +527,12 @@ internal struct StageManagerWindowCardView: View {
     let result: WindowSearchResult
     /// メモリ上のキャプチャサムネイル（未取得・取得不能時は nil）
     let thumbnail: NSImage?
-    /// 所有アプリアイコン（左下オーバーレイに使用）
+    /// 所有アプリアイコン（単体カードの左下オーバーレイに使用、複数ウィンドウグループ内では nil）
     let icon: NSImage?
-    /// 所有アプリの通知バッジ文字列（左下オーバーレイアイコン右上に表示、不要時は nil）
+    /// 所有アプリの通知バッジ文字列（単体カードの左下オーバーレイアイコン右上に表示、不要時は nil）
     let badgeLabel: String?
+    /// セクション内位置に応じた個別アイコン表示有無・余白・タイトル回避インセット定義
+    let presentation: SwitcherStageManagerCardPresentation
     /// 現在選択状態として強調表示するか
     let isSelected: Bool
     /// マウスカーソルがカード上にあるかどうか（`@Observable` な ViewModel 側で管理）
@@ -483,6 +548,48 @@ internal struct StageManagerWindowCardView: View {
     /// ホバー状態変化時の通知コールバック
     let onHoverChanged: (Bool) -> Void
 
+    /// ステージマネージャ型の個別ウィンドウカードを初期化する
+    /// - Parameters:
+    ///   - result: 表示対象のウィンドウ検索結果
+    ///   - thumbnail: メモリ上のキャプチャサムネイル（未取得時は nil）
+    ///   - icon: 所有アプリアイコン（単体カード時に表示、グループ内カード時は nil）
+    ///   - badgeLabel: 所有アプリの通知バッジ文字列（表示不要時は nil）
+    ///   - presentation: セクション内位置に応じた表示ロール（既定は単体カード）
+    ///   - isSelected: 現在選択状態として強調表示する場合は true
+    ///   - isHovered: マウスカーソルがカード上にある場合は true
+    ///   - isClosing: 現在クローズ／終了処理を実行中の場合は true
+    ///   - showsAppNameHighlight: 検索ランチャーでアプリ名一致ハイライトを併記する場合は true
+    ///   - titleTruncationMode: ウィンドウタイトルに適用する省略位置モード
+    ///   - language: 補助表示テキストに使用する解決済み言語
+    ///   - onHoverChanged: ホバー状態変化時の通知コールバック
+    init(
+        result: WindowSearchResult,
+        thumbnail: NSImage?,
+        icon: NSImage?,
+        badgeLabel: String?,
+        presentation: SwitcherStageManagerCardPresentation = .standalone,
+        isSelected: Bool,
+        isHovered: Bool,
+        isClosing: Bool,
+        showsAppNameHighlight: Bool,
+        titleTruncationMode: Text.TruncationMode,
+        language: ResolvedAppLanguage,
+        onHoverChanged: @escaping (Bool) -> Void
+    ) {
+        self.result = result
+        self.thumbnail = thumbnail
+        self.icon = icon
+        self.badgeLabel = badgeLabel
+        self.presentation = presentation
+        self.isSelected = isSelected
+        self.isHovered = isHovered
+        self.isClosing = isClosing
+        self.showsAppNameHighlight = showsAppNameHighlight
+        self.titleTruncationMode = titleTruncationMode
+        self.language = language
+        self.onHoverChanged = onHoverChanged
+    }
+
     /// 現在の状態に応じた 3D 傾き・拡大率・影パラメータ
     private var visualState: SwitcherStageManagerCardVisualState {
         SwitcherStageManagerCardVisualState.resolve(
@@ -497,16 +604,11 @@ internal struct StageManagerWindowCardView: View {
         ZStack(alignment: .bottomLeading) {
             // レイヤー 1: ウィンドウキャプチャ自体を左辺軸の 3D パースで描画（余計な外枠ボックスなし）
             perspectiveThumbnailLayer
-                .padding(.leading, 8)
+                .padding(.leading, presentation.thumbnailLeadingPadding)
                 .padding(.bottom, SwitcherStageManagerLayout.cardBottomOverhang)
 
-            // レイヤー 2: 左下角に正面向きで重なるアプリアイコン（本家ステージマネージャ風）＋右下タイトルカプセル
-            HStack(alignment: .bottom, spacing: 6) {
-                overlayAppIconView
-                floatingTitlePill
-                Spacer(minLength: 0)
-            }
-            .padding(.bottom, 2)
+            // レイヤー 2: 単体時は左下アプリアイコン＋右隣タイトルカプセル、グループ内はタイトルカプセルのみ（末尾はグループ左下アイコンを回避）
+            bottomOverlayRow
         }
         .frame(
             maxWidth: .infinity,
@@ -518,6 +620,22 @@ internal struct StageManagerWindowCardView: View {
         .onHover { hovering in
             onHoverChanged(hovering)
         }
+    }
+
+    /// 単体時は左下アプリアイコン＋右隣タイトルカプセル、グループ内はタイトルカプセルのみを表示する下部オーバーレイ行
+    internal var bottomOverlayRow: some View {
+        HStack(alignment: .bottom, spacing: SwitcherStageManagerLayout.overlayIconTitleSpacing) {
+            if presentation.showsOverlayAppIcon {
+                StageManagerOverlayAppIconView(
+                    icon: icon,
+                    badgeLabel: badgeLabel
+                )
+            }
+            floatingTitlePill
+                .padding(.leading, presentation.titlePillLeadingInset)
+            Spacer(minLength: 0)
+        }
+        .padding(.bottom, 2)
     }
 
     /// 3D パースおよび選択強調枠を適用したウィンドウキャプチャ本体
@@ -605,42 +723,7 @@ internal struct StageManagerWindowCardView: View {
         }
     }
 
-    /// サムネイルの左下角に重なって表示される正面向きのアプリアイコン（通知バッジ付き）
-    private var overlayAppIconView: some View {
-        let iconSize = SwitcherStageManagerLayout.overlayAppIconSize
-        return Group {
-            if let icon {
-                Image(nsImage: icon)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: iconSize, height: iconSize)
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                    Image(systemName: "macwindow")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 22, height: 22)
-                        .foregroundStyle(.primary)
-                }
-                .frame(width: iconSize, height: iconSize)
-            }
-        }
-        .shadow(color: .black.opacity(0.34), radius: 5, x: 0, y: 2)
-        .overlay(alignment: .topTrailing) {
-            if let badgeLabel {
-                NotificationBadgeView(
-                    label: badgeLabel,
-                    style: .compactInline,
-                    isOnSelectedBackground: true
-                )
-                .offset(x: 4, y: -4)
-            }
-        }
-    }
-
-    /// 左下アプリアイコンの右隣に配置する背景透過でも視認しやすいコンパクトなタイトルカプセル
+    /// 左下アプリアイコンの右隣（またはグループ内カード左下）に配置する背景透過でも視認しやすいコンパクトなタイトルカプセル
     private var floatingTitlePill: some View {
         HStack(spacing: 4) {
             if showsAppNameHighlight {
