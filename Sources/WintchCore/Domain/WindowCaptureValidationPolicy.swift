@@ -56,6 +56,21 @@ public enum WindowCaptureValidationPolicy {
     /// ステージマネージャ傾き（台形）判定で中央列高さの単調性チェックに許容する誤差（ピクセル）
     public static let stageManagerCenterMonotonicTolerancePixels: Int = 2
 
+    /// ステージマネージャ左側サムネイル枠として認識する矩形の最大辺上限（ポイント）
+    public static let stageManagerMaxThumbnailFrameDimension: CGFloat = 400
+
+    /// `WindowManager` サムネイル枠と対象ウィンドウ矩形が一致したとみなす座標・サイズ許容誤差（ポイント）
+    public static let stageManagerFrameMatchTolerance: CGFloat = 8
+
+    /// `WindowManager` サムネイル枠と対象ウィンドウ矩形の重複一致とみなす最小 IoU 比率
+    public static let stageManagerMinimumFrameOverlapIoU: Double = 0.70
+
+    /// ステージマネージャ ON 時にディスプレイ可視領域内にあるとみなす最小交差面積比
+    public static let stageManagerMinimumVisibleDisplayOverlapRatio: Double = 0.50
+
+    /// 既知の正常ウィンドウサイズから左側サムネイルへ極端縮小されたとみなす幅・高さ比率上限
+    public static let stageManagerExtremeShrinkRatio: Double = 0.50
+
     /// 視覚効果あり環境で操作スペース切り替え後にフォーカス遷移契機キャプチャを待機する既定クールダウン時間
     public static let defaultSpaceChangeCooldownDuration: Duration = .milliseconds(600)
 
@@ -275,5 +290,107 @@ public enum WindowCaptureValidationPolicy {
         }
 
         return true
+    }
+
+    /// 矩形が macOS の `WindowManager` サムネイル枠として照合対象にすべきサイズ範囲かを判定する
+    /// - Parameter frame: `WindowManager` 所有ウィンドウの矩形（ポイント）
+    /// - Returns: サムネイル枠サイズ範囲（1pt 超かつ最大辺 400pt 以下）であれば true
+    public static func isStageManagerWindowManagerThumbnailFrame(_ frame: CGRect) -> Bool {
+        frame.width > 1
+            && frame.height > 1
+            && frame.width.isFinite
+            && frame.height.isFinite
+            && frame.origin.x.isFinite
+            && frame.origin.y.isFinite
+            && frame.width <= stageManagerMaxThumbnailFrameDimension
+            && frame.height <= stageManagerMaxThumbnailFrameDimension
+    }
+
+    /// macOS ステージマネージャ ON 環境において、対象ウィンドウの `SCWindow.frame` が
+    /// 左側サムネイル列（シェルフ）へ退避・縮小された状態かどうかを撮影前に判定する
+    ///
+    /// 以下のいずれかに該当する場合は左側サムネイル退避中とみなす：
+    /// 1. `WindowManager` のサムネイル枠矩形と位置・サイズが一致（許容誤差以内）または高重複（IoU >= 0.70）する
+    /// 2. 接続中のいずれのディスプレイ矩形とも面積比 50% 以上交差していない（自動非表示時の画面左外退避等）
+    /// 3. 過去に正常撮影できたウィンドウサイズと比べて幅・高さともに半分以下に縮小され、最大辺もサムネイル枠上限以下である
+    ///
+    /// - Parameters:
+    ///   - windowFrame: 判定対象ウィンドウの `SCWindow.frame`（ポイント）
+    ///   - windowManagerThumbnailFrames: `com.apple.WindowManager` のサムネイル枠矩形一覧
+    ///   - displayFrames: 接続中ディスプレイの矩形一覧（`SCDisplay.frame` 等）
+    ///   - lastKnownNormalFrameSize: 当該ウィンドウを過去に正常撮影できた際の `SCWindow.frame.size`（未記録時は nil）
+    /// - Returns: ステージマネージャ左側サムネイル列に退避中と判定した場合は true
+    public static func isStageManagerShelfWindowFrame(
+        windowFrame: CGRect,
+        windowManagerThumbnailFrames: [CGRect],
+        displayFrames: [CGRect],
+        lastKnownNormalFrameSize: CGSize? = nil
+    ) -> Bool {
+        guard windowFrame.width > 1,
+              windowFrame.height > 1,
+              windowFrame.width.isFinite,
+              windowFrame.height.isFinite,
+              windowFrame.origin.x.isFinite,
+              windowFrame.origin.y.isFinite else {
+            return false
+        }
+
+        // 1. WindowManager のサムネイル枠矩形と位置・サイズが一致または高重複していれば左列サムネイルと確定
+        for wmFrame in windowManagerThumbnailFrames where isStageManagerWindowManagerThumbnailFrame(wmFrame) {
+            let isNearlyEqual =
+                abs(windowFrame.origin.x - wmFrame.origin.x) <= stageManagerFrameMatchTolerance
+                && abs(windowFrame.origin.y - wmFrame.origin.y) <= stageManagerFrameMatchTolerance
+                && abs(windowFrame.width - wmFrame.width) <= stageManagerFrameMatchTolerance
+                && abs(windowFrame.height - wmFrame.height) <= stageManagerFrameMatchTolerance
+            if isNearlyEqual {
+                return true
+            }
+
+            let intersection = windowFrame.intersection(wmFrame)
+            if !intersection.isNull, intersection.width > 0, intersection.height > 0 {
+                let intersectionArea = Double(intersection.width * intersection.height)
+                let windowArea = Double(windowFrame.width * windowFrame.height)
+                let wmArea = Double(wmFrame.width * wmFrame.height)
+                let unionArea = windowArea + wmArea - intersectionArea
+                if unionArea > 0, (intersectionArea / unionArea) >= stageManagerMinimumFrameOverlapIoU {
+                    return true
+                }
+            }
+        }
+
+        // 2. いずれのディスプレイ可視領域とも 50% 以上交差していなければ画面左外等へ退避中と判定
+        if !displayFrames.isEmpty {
+            let windowArea = Double(windowFrame.width * windowFrame.height)
+            if windowArea > 0 {
+                var maxOverlapRatio = 0.0
+                for displayFrame in displayFrames where displayFrame.width > 0 && displayFrame.height > 0 {
+                    let intersection = windowFrame.intersection(displayFrame)
+                    if !intersection.isNull, intersection.width > 0, intersection.height > 0 {
+                        let ratio = Double(intersection.width * intersection.height) / windowArea
+                        if ratio > maxOverlapRatio {
+                            maxOverlapRatio = ratio
+                        }
+                    }
+                }
+                if maxOverlapRatio < stageManagerMinimumVisibleDisplayOverlapRatio {
+                    return true
+                }
+            }
+        }
+
+        // 3. 前回正常撮影時のサイズから幅・高さともに極端に縮小され、サムネイル枠上限以下に収まっている場合は左列退避と判定
+        if let lastKnownNormalFrameSize,
+           lastKnownNormalFrameSize.width > 1,
+           lastKnownNormalFrameSize.height > 1,
+           windowFrame.width <= stageManagerMaxThumbnailFrameDimension,
+           windowFrame.height <= stageManagerMaxThumbnailFrameDimension {
+            let widthRatio = Double(windowFrame.width) / Double(lastKnownNormalFrameSize.width)
+            let heightRatio = Double(windowFrame.height) / Double(lastKnownNormalFrameSize.height)
+            if widthRatio <= stageManagerExtremeShrinkRatio && heightRatio <= stageManagerExtremeShrinkRatio {
+                return true
+            }
+        }
+
+        return false
     }
 }

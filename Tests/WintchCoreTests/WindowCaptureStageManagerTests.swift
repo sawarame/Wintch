@@ -372,6 +372,154 @@ struct WindowCaptureStageManagerTests {
         }
     }
 
+    /// 周囲全体に半透明ドロップシャドウ（長方形の影）が焼き込まれたステージマネージャ台形サムネイルであっても、
+    /// 不透明本体ベースの判定で確実に stageManagerThumbnail として破棄し、影付き通常角丸ウィンドウは通すことを検証する
+    @Test("materializeAndValidateCapturedImage は周囲に半透明ドロップシャドウがあっても台形サムネイルを検知する")
+    func materializeDetectsTrapezoidEvenWithTranslucentDropShadow() throws {
+        // 長方形の半透明ドロップシャドウ（alpha = 0.25 ≒ 64/255）の中に不透明な台形本体を描画
+        let shadowedTrapezoid = try Self.makeCanvasImage(width: 240, height: 220) { context in
+            context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 0.25))
+            context.fill(CGRect(x: 12, y: 12, width: 216, height: 196))
+
+            context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1.0))
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: 24, y: 20))
+            path.addLine(to: CGPoint(x: 216, y: 42))
+            path.addLine(to: CGPoint(x: 216, y: 178))
+            path.addLine(to: CGPoint(x: 24, y: 200))
+            path.closeSubpath()
+            context.addPath(path)
+            context.fillPath()
+        }
+
+        // 同じ半透明シャドウの中に通常の角丸長方形ウィンドウ本体を描画
+        let shadowedNormalWindow = try Self.makeCanvasImage(width: 240, height: 220) { context in
+            context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 0.25))
+            context.fill(CGRect(x: 12, y: 12, width: 216, height: 196))
+
+            context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1.0))
+            let path = CGPath(
+                roundedRect: CGRect(x: 24, y: 20, width: 192, height: 180),
+                cornerWidth: 12,
+                cornerHeight: 12,
+                transform: nil
+            )
+            context.addPath(path)
+            context.fillPath()
+        }
+
+        switch WindowCaptureService.materializeAndValidateCapturedImage(
+            shadowedTrapezoid,
+            detectStageManagerPerspective: true
+        ) {
+        case .valid:
+            Issue.record("半透明ドロップシャドウ付きのステージマネージャ台形サムネイルが通過してはならない")
+        case let .invalid(reason):
+            #expect(reason == WindowCaptureService.stageManagerThumbnailFailureReason)
+        }
+
+        switch WindowCaptureService.materializeAndValidateCapturedImage(
+            shadowedNormalWindow,
+            detectStageManagerPerspective: true
+        ) {
+        case .valid:
+            break
+        case let .invalid(reason):
+            Issue.record("半透明ドロップシャドウ付きの通常角丸ウィンドウが誤検知された: \(reason)")
+        }
+    }
+
+    /// WindowCaptureValidationPolicy.isStageManagerShelfWindowFrame が WindowManager 枠一致・
+    /// 画面左外退避・極端縮小を撮影前に検知し、通常の画面中央ウィンドウを誤検知しないことを検証する
+    @Test("WindowCaptureValidationPolicy.isStageManagerShelfWindowFrame は左列サムネイル枠のみを撮影前検知する")
+    func shelfWindowFramePolicyDetectsWindowManagerMatchOffscreenAndExtremeShrink() {
+        let displays = [CGRect(x: 0, y: 0, width: 1680, height: 1050)]
+        let wmFrames = [
+            CGRect(x: 16, y: 474, width: 82, height: 132),
+            CGRect(x: 16, y: 626, width: 112, height: 106),
+            // フルスクリーン相当の巨大 WindowManager 枠はサムネイル照合対象外とする
+            CGRect(x: 0, y: 0, width: 1680, height: 1050)
+        ]
+
+        // 1. 左端表示中の WindowManager サムネイル枠と一致（システム設定・アクティビティモニタ実測相当）
+        #expect(
+            WindowCaptureValidationPolicy.isStageManagerShelfWindowFrame(
+                windowFrame: CGRect(x: 16, y: 474, width: 82, height: 132),
+                windowManagerThumbnailFrames: wmFrames,
+                displayFrames: displays
+            ) == true
+        )
+        #expect(
+            WindowCaptureValidationPolicy.isStageManagerShelfWindowFrame(
+                windowFrame: CGRect(x: 18, y: 628, width: 110, height: 104),
+                windowManagerThumbnailFrames: wmFrames,
+                displayFrames: displays
+            ) == true
+        )
+
+        // 2. AutoHide 中の画面左外退避（WindowManager 枠がなくてもディスプレイ交差率 50% 未満で検知）
+        #expect(
+            WindowCaptureValidationPolicy.isStageManagerShelfWindowFrame(
+                windowFrame: CGRect(x: -160, y: 626, width: 112, height: 106),
+                windowManagerThumbnailFrames: [],
+                displayFrames: displays
+            ) == true
+        )
+
+        // 3. 既知の正常サイズからサムネイル枠以下へ極端縮小（グループ内 2 枚目重なり相当）
+        #expect(
+            WindowCaptureValidationPolicy.isStageManagerShelfWindowFrame(
+                windowFrame: CGRect(x: 100, y: 822, width: 100, height: 128),
+                windowManagerThumbnailFrames: [],
+                displayFrames: displays,
+                lastKnownNormalFrameSize: CGSize(width: 1200, height: 800)
+            ) == true
+        )
+
+        // 4. 画面中央の通常ウィンドウ・フルスクリーンウィンドウ・通常リサイズは誤検知しない
+        #expect(
+            WindowCaptureValidationPolicy.isStageManagerShelfWindowFrame(
+                windowFrame: CGRect(x: 279, y: 132, width: 1186, height: 807),
+                windowManagerThumbnailFrames: wmFrames,
+                displayFrames: displays,
+                lastKnownNormalFrameSize: CGSize(width: 1186, height: 807)
+            ) == false
+        )
+        #expect(
+            WindowCaptureValidationPolicy.isStageManagerShelfWindowFrame(
+                windowFrame: CGRect(x: 0, y: 0, width: 1680, height: 1050),
+                windowManagerThumbnailFrames: wmFrames,
+                displayFrames: displays
+            ) == false
+        )
+        #expect(
+            WindowCaptureValidationPolicy.isStageManagerShelfWindowFrame(
+                windowFrame: CGRect(x: 200, y: 150, width: 640, height: 480),
+                windowManagerThumbnailFrames: wmFrames,
+                displayFrames: displays,
+                lastKnownNormalFrameSize: CGSize(width: 1200, height: 800)
+            ) == false
+        )
+    }
+
+    /// selectShareableCaptureTargets が isOnScreen == true であっても stageManagerShelfWindowIDs に
+    /// 含まれるウィンドウを撮影対象から確実に除外することを検証する
+    @Test("selectShareableCaptureTargets はステージマネージャ左列枠と判定された isOnScreen ウィンドウをスキップする")
+    func selectShareableCaptureTargetsSkipsStageManagerShelfWindowsEvenWhenOnScreen() {
+        let selection = WindowCaptureService.selectShareableCaptureTargets(
+            requestedWindowIDs: [10, 20, 30],
+            isOnScreenByID: [10: true, 20: true, 30: false],
+            isCached: { $0 == 20 },
+            onScreenOnly: true,
+            stageManagerShelfWindowIDs: [20]
+        )
+
+        #expect(selection.orderedWindowIDs == [10])
+        #expect(selection.onScreenCount == 1)
+        #expect(selection.skippedStageManagerShelfCount == 1)
+        #expect(selection.skippedUncachedOffScreenCount == 1)
+    }
+
     /// stageManagerThumbnail 検知時に既存キャッシュが保護され、未キャッシュ時は格納されず、
     /// isOnScreen == true の場合のみリトライ通知が発火することを検証する
     @Test("applySingleCaptureResult は stageManagerThumbnail 検知時にキャッシュを保護し isOnScreen のみ通知する")
