@@ -282,6 +282,10 @@ public final class SwitcherViewModel {
     private let sourceCaptureWaitTimeout: Duration
     /// フォーカス遷移契機のピンポイントキャプチャ実行前のデバウンス待機時間（既定値は 300ms）
     private let focusCaptureDebounceDuration: Duration
+    /// 視覚効果あり環境で操作スペース切替後にフォーカス遷移キャプチャを待機するクールダウン時間（既定値は 600ms）
+    private let spaceChangeCaptureCooldownDuration: Duration
+    /// パネル表示中に部分見切れを検知した表示中ウィンドウを 1 回限定で再撮影するまでの待機時間（既定値は 380ms）
+    private let partialClipRetryDelay: Duration
     /// ステージマネージャ型のライブ前面表示・右側プレビュー発動前のデバウンス待機時間（既定値は 100ms）
     private let stageManagerPreviewDebounceDuration: Duration
     /// ステージマネージャ型のプレビュー発動用デバウンスタスク
@@ -308,6 +312,16 @@ public final class SwitcherViewModel {
     private var focusCaptureTask: Task<Void, Never>?
     /// フォーカス遷移契機キャプチャタスクの世代カウンタ（キャンセル・再スケジュール後の古い結果反映防止用）
     private var focusCaptureGeneration: Int = 0
+    /// 直近の操作スペース切り替え（`.activeSpaceDidChange`）を検知した単調増加時刻
+    private var lastSpaceChangeAt: ContinuousClock.Instant?
+    /// パネル表示中に部分見切れとなった表示中ウィンドウの 1 回限定リトライタスク
+    private var partialClipRetryTask: Task<Void, Never>?
+    /// 部分見切れリトライタスクの世代カウンタ（パネル閉鎖・再オープン時の古い結果反映防止用）
+    private var partialClipRetryGeneration: Int = 0
+    /// 現在の表示セッションでリトライ待機中のウィンドウ ID 配列
+    private var pendingPartialClipRetryWindowIDs: [UInt32] = []
+    /// 現在の表示セッションですでに部分見切れリトライを予約・実行済みのウィンドウ ID 集合（最大 1 回制限用）
+    private var retriedPartialClipWindowIDsInSession: Set<UInt32> = []
     /// パネル表示中の通知バッジ非同期取得タスク（パネル閉鎖・再オープン・設定 OFF 時に即キャンセル）
     private var badgeRefreshTask: Task<Void, Never>?
     /// 通知バッジ取得タスクの世代カウンタ（旧セッション完了時の状態上書き防止用）
@@ -349,6 +363,8 @@ public final class SwitcherViewModel {
     ///   - postTimeoutPollInterval: スピナー上限到達後の低頻度フォールバック確認間隔（既定値は 500ms）
     ///   - sourceCaptureWaitTimeout: 別スペース切り替え直前に切り替え元ウィンドウの最新キャプチャ完了を待機する上限時間（既定値は 250ms）
     ///   - focusCaptureDebounceDuration: フォーカス遷移契機キャプチャ実行前のデバウンス待機時間（既定値は 300ms）
+    ///   - spaceChangeCaptureCooldownDuration: 視覚効果あり環境でスペース切替後にフォーカス遷移キャプチャを待機するクールダウン時間（既定値は 600ms）
+    ///   - partialClipRetryDelay: パネル表示中の部分見切れに対する 1 回限定リトライ待機時間（既定値は 380ms）
     ///   - stageManagerPreviewDebounceDuration: ステージマネージャ型のライブ前面表示・右側プレビュー発動前デバウンス時間（既定値は 100ms）
     public init(
         windowService: any WindowServicing,
@@ -371,6 +387,8 @@ public final class SwitcherViewModel {
         postTimeoutPollInterval: Duration = .milliseconds(500),
         sourceCaptureWaitTimeout: Duration = .milliseconds(250),
         focusCaptureDebounceDuration: Duration = .milliseconds(300),
+        spaceChangeCaptureCooldownDuration: Duration = WindowCaptureValidationPolicy.defaultSpaceChangeCooldownDuration,
+        partialClipRetryDelay: Duration = WindowCaptureValidationPolicy.defaultPartialClipRetryDelay,
         stageManagerPreviewDebounceDuration: Duration = StageManagerPreviewPolicy.defaultPreviewDebounceDuration
     ) {
         self.windowService = windowService
@@ -393,6 +411,8 @@ public final class SwitcherViewModel {
         self.postTimeoutPollInterval = postTimeoutPollInterval
         self.sourceCaptureWaitTimeout = sourceCaptureWaitTimeout
         self.focusCaptureDebounceDuration = focusCaptureDebounceDuration
+        self.spaceChangeCaptureCooldownDuration = spaceChangeCaptureCooldownDuration
+        self.partialClipRetryDelay = partialClipRetryDelay
         self.stageManagerPreviewDebounceDuration = stageManagerPreviewDebounceDuration
 
         // OS 通知で検知したウィンドウ破棄・アプリ終了・アクティブウィンドウ遷移を処理する
@@ -630,14 +650,24 @@ public final class SwitcherViewModel {
         focusCaptureAccumulator.reset()
     }
 
-    /// 進行中のパネル由来キャプチャタスクを即座にキャンセルして状態を初期化する
+    /// 進行中のパネル由来キャプチャタスクおよび部分見切れリトライタスクを即座にキャンセルして状態を初期化する
     private func cancelCaptureRefreshTask() {
         captureRefreshGeneration += 1
         captureRefreshTask?.cancel()
         captureRefreshTask = nil
+        cancelPartialClipRetryTask()
         sourceWindowIDForCurrentSession = nil
         isSourceWindowCaptureFinishedInSession = false
         resumeSourceCaptureWaiterIfNeeded()
+    }
+
+    /// 進行中の部分見切れ 1 回限定リトライタスクと予約済み状態を即座にキャンセルして初期化する
+    private func cancelPartialClipRetryTask() {
+        partialClipRetryGeneration += 1
+        partialClipRetryTask?.cancel()
+        partialClipRetryTask = nil
+        pendingPartialClipRetryWindowIDs.removeAll()
+        retriedPartialClipWindowIDsInSession.removeAll()
     }
 
     /// 別スペース切り替え直前の待機タスクをキャンセルし、古い切り替え要求の誤実行を防ぐ
@@ -899,11 +929,35 @@ public final class SwitcherViewModel {
                 previousCGWindowID: previousCGWindowID,
                 currentCGWindowID: currentCGWindowID
             )
+        case .activeSpaceDidChange:
+            handleActiveSpaceDidChange()
+        }
+    }
+
+    /// 操作スペース切り替え通知を記録し、視覚効果あり環境で進行中のフォーカス遷移キャプチャがあれば
+    /// アニメーション完了後へ再スケジュールまたは安全中断する
+    private func handleActiveSpaceDidChange() {
+        lastSpaceChangeAt = ContinuousClock.now
+        guard !windowService.isReduceMotionEnabled(),
+              focusCaptureTask != nil else {
+            return
+        }
+
+        if mode == .inactive,
+           pendingActivationTask == nil,
+           usesCaptureDisplayStyle,
+           !focusCaptureAccumulator.isEmpty,
+           permissionService.currentStatus() == .granted,
+           screenRecordingPermissionService?.currentStatus() == .granted {
+            scheduleFocusCaptureTask()
+        } else {
+            cancelFocusCaptureTask()
         }
     }
 
     /// フォーカス遷移通知を受け、キャプチャ表示型かつ権限許可・パネル非表示時に限り
-    /// デバウンス後に新しくアクティブになったウィンドウと同一スペース上で表示中の離脱元ウィンドウをピンポイント取得する
+    /// デバウンス（視覚効果ありでのスペース切替直後はクールダウン延長）後に
+    /// 新しくアクティブになったウィンドウと同一スペース上で表示中の離脱元ウィンドウをピンポイント取得する
     /// - Parameters:
     ///   - previousCGWindowID: 離脱元ウィンドウの CoreGraphics ウィンドウ ID（初回検知時は nil）
     ///   - currentCGWindowID: 新しくアクティブになったウィンドウの CoreGraphics ウィンドウ ID
@@ -917,7 +971,7 @@ public final class SwitcherViewModel {
             return
         }
         // オプトイン原則: 双方が非キャプチャの間は画面収録権限の確認・キャプチャ処理を一切実行しない
-        guard usesCaptureDisplayStyle, let windowCaptureService else { return }
+        guard usesCaptureDisplayStyle, windowCaptureService != nil else { return }
         guard permissionService.currentStatus() == .granted else { return }
         guard let screenRecordingPermissionService,
               screenRecordingPermissionService.currentStatus() == .granted else {
@@ -928,11 +982,23 @@ public final class SwitcherViewModel {
             previousCGWindowID: previousCGWindowID,
             currentCGWindowID: currentCGWindowID
         )
+        scheduleFocusCaptureTask()
+    }
+
+    /// 集約済みのフォーカス遷移対象について、通常デバウンスおよびスペース切替クールダウンを考慮した非同期キャプチャを予約する
+    private func scheduleFocusCaptureTask() {
+        guard let windowCaptureService else { return }
 
         focusCaptureGeneration += 1
         focusCaptureTask?.cancel()
         let generation = focusCaptureGeneration
-        let debounceDuration = focusCaptureDebounceDuration
+        let waitDuration = WindowCaptureValidationPolicy.effectiveFocusCaptureDelay(
+            baseDebounce: focusCaptureDebounceDuration,
+            now: ContinuousClock.now,
+            lastSpaceChangeAt: lastSpaceChangeAt,
+            spaceChangeCooldown: spaceChangeCaptureCooldownDuration,
+            isReduceMotionEnabled: windowService.isReduceMotionEnabled()
+        )
         let maxPixelSize = currentCaptureMaxPixelSize
 
         focusCaptureTask = Task { @MainActor [weak self] in
@@ -942,8 +1008,8 @@ public final class SwitcherViewModel {
                 }
             }
 
-            if debounceDuration > .zero {
-                try? await Task.sleep(for: debounceDuration)
+            if waitDuration > .zero {
+                try? await Task.sleep(for: waitDuration)
             }
 
             guard let self,
@@ -1113,6 +1179,8 @@ public final class SwitcherViewModel {
                     resumeSourceCaptureWaiterIfNeeded()
                 }
                 capturedThumbnails.removeValue(forKey: windowID)
+                pendingPartialClipRetryWindowIDs.removeAll { $0 == windowID }
+                retriedPartialClipWindowIDsInSession.remove(windowID)
                 windowCaptureService?.invalidateThumbnail(for: windowID)
             }
         }
@@ -1479,6 +1547,8 @@ public final class SwitcherViewModel {
         installedAppsRefreshTask = nil
         cancelNotificationBadgesRefreshTask()
         notificationBadges = .empty
+        // パネル閉鎖時は部分見切れリトライタスクを必ずキャンセルする
+        cancelPartialClipRetryTask()
         // 原則パネル閉鎖時に進行中キャプチャを即座にキャンセルする（別スペース切替直前の元ウィンドウ完了待ち時のみ一時維持）
         if !keepInFlightCaptureForPendingActivation {
             cancelCaptureRefreshTask()
@@ -1585,6 +1655,7 @@ public final class SwitcherViewModel {
             await windowCaptureService.captureThumbnails(
                 for: targetIDs,
                 maxPixelSize: maxPixelSize,
+                onScreenOnly: false,
                 onCaptured: { [weak self] windowID, image in
                     guard let self,
                           !Task.isCancelled,
@@ -1614,6 +1685,19 @@ public final class SwitcherViewModel {
                     self.markSourceWindowCaptureFinishedIfMatching(
                         refreshGeneration: refreshGeneration
                     )
+                },
+                onPartialClipDetected: { [weak self] windowID in
+                    guard let self,
+                          !Task.isCancelled,
+                          self.captureRefreshGeneration == refreshGeneration else {
+                        return
+                    }
+                    self.enqueuePartialClipRetryIfEligible(
+                        windowID: windowID,
+                        capturedMode: capturedMode,
+                        capturedGeneration: capturedGeneration,
+                        maxPixelSize: maxPixelSize
+                    )
                 }
             )
 
@@ -1635,6 +1719,141 @@ public final class SwitcherViewModel {
             self.capturedThumbnails.removeAll()
             if capturedMode == .launcher {
                 self.onSearchResultsUpdated?()
+            }
+        }
+    }
+
+    /// パネル表示中に画面表示中ウィンドウで部分見切れを検知した場合、視覚効果ありかつ同一セッション内未試行であれば 1 回限定リトライを予約する
+    /// - Parameters:
+    ///   - windowID: 部分見切れを検知したウィンドウの CoreGraphics ウィンドウ ID
+    ///   - capturedMode: キャプチャ開始時の表示モード
+    ///   - capturedGeneration: キャプチャ開始時の表示セッション世代番号
+    ///   - maxPixelSize: 再撮影時に適用する上限ピクセルサイズ
+    private func enqueuePartialClipRetryIfEligible(
+        windowID: UInt32,
+        capturedMode: SwitcherMode,
+        capturedGeneration: Int,
+        maxPixelSize: CGSize
+    ) {
+        guard mode == capturedMode,
+              presentationGeneration == capturedGeneration,
+              isCaptureActiveForCurrentMode,
+              isScreenRecordingGranted,
+              !windowService.isReduceMotionEnabled(),
+              allEntries.contains(where: { $0.cgWindowID == windowID }) else {
+            return
+        }
+        // 無限リトライを防ぐため、同一表示セッション内で 1 ウィンドウあたり最大 1 回のみ予約する
+        guard retriedPartialClipWindowIDsInSession.insert(windowID).inserted else {
+            return
+        }
+        pendingPartialClipRetryWindowIDs.append(windowID)
+        schedulePartialClipRetryTaskIfNeeded(
+            capturedMode: capturedMode,
+            capturedGeneration: capturedGeneration,
+            maxPixelSize: maxPixelSize
+        )
+    }
+
+    /// 予約済みの部分見切れウィンドウ群に対し、短い待機後に 1 回限定の非同期再キャプチャを実行する
+    /// - Parameters:
+    ///   - capturedMode: キャプチャ開始時の表示モード
+    ///   - capturedGeneration: キャプチャ開始時の表示セッション世代番号
+    ///   - maxPixelSize: 再撮影時に適用する上限ピクセルサイズ
+    private func schedulePartialClipRetryTaskIfNeeded(
+        capturedMode: SwitcherMode,
+        capturedGeneration: Int,
+        maxPixelSize: CGSize
+    ) {
+        guard partialClipRetryTask == nil,
+              !pendingPartialClipRetryWindowIDs.isEmpty,
+              let windowCaptureService else {
+            return
+        }
+
+        partialClipRetryGeneration += 1
+        let retryGeneration = partialClipRetryGeneration
+        let delay = partialClipRetryDelay
+
+        partialClipRetryTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.partialClipRetryGeneration == retryGeneration {
+                    self.partialClipRetryTask = nil
+                }
+            }
+
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+
+            guard let self,
+                  !Task.isCancelled,
+                  self.partialClipRetryGeneration == retryGeneration,
+                  self.mode == capturedMode,
+                  self.presentationGeneration == capturedGeneration,
+                  self.isCaptureActiveForCurrentMode,
+                  self.isScreenRecordingGranted,
+                  let screenRecordingPermissionService = self.screenRecordingPermissionService,
+                  screenRecordingPermissionService.currentStatus() == .granted else {
+                return
+            }
+
+            let retryIDs = self.pendingPartialClipRetryWindowIDs.filter { windowID in
+                self.allEntries.contains(where: { $0.cgWindowID == windowID })
+            }
+            self.pendingPartialClipRetryWindowIDs.removeAll()
+            guard !retryIDs.isEmpty else { return }
+
+            Self.captureLogger.debug(
+                "部分見切れウィンドウの 1 回限定リトライ開始: targetCount=\(retryIDs.count)"
+            )
+            await windowCaptureService.captureThumbnails(
+                for: retryIDs,
+                maxPixelSize: maxPixelSize,
+                onScreenOnly: true,
+                onCaptured: { [weak self] windowID, image in
+                    guard let self,
+                          !Task.isCancelled,
+                          self.partialClipRetryGeneration == retryGeneration,
+                          self.mode == capturedMode,
+                          self.isCaptureActiveForCurrentMode,
+                          self.presentationGeneration == capturedGeneration,
+                          self.allEntries.contains(where: { $0.cgWindowID == windowID }) else {
+                        return
+                    }
+                    self.capturedThumbnails[windowID] = image
+                },
+                onAttemptFinished: nil,
+                onPartialClipDetected: nil
+            )
+
+            guard !Task.isCancelled,
+                  self.partialClipRetryGeneration == retryGeneration else {
+                return
+            }
+            if screenRecordingPermissionService.currentStatus() != .granted {
+                self.handleRuntimeScreenRecordingRevoked()
+                guard self.mode == capturedMode,
+                      self.isCaptureActiveForCurrentMode,
+                      self.presentationGeneration == capturedGeneration else {
+                    return
+                }
+                self.isScreenRecordingGranted = false
+                self.capturedThumbnails.removeAll()
+                if capturedMode == .launcher {
+                    self.onSearchResultsUpdated?()
+                }
+                return
+            }
+
+            // リトライ実行中に別ウィンドウの初回見切れが追加予約されていた場合のみ続けて消化する
+            if !self.pendingPartialClipRetryWindowIDs.isEmpty {
+                self.partialClipRetryTask = nil
+                self.schedulePartialClipRetryTaskIfNeeded(
+                    capturedMode: capturedMode,
+                    capturedGeneration: capturedGeneration,
+                    maxPixelSize: maxPixelSize
+                )
             }
         }
     }

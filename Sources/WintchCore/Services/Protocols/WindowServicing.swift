@@ -39,6 +39,8 @@ public enum WindowLifecycleEvent: Equatable, Sendable {
     ///   - previousCGWindowID: 直前までアクティブだった通常ウィンドウの CoreGraphics ウィンドウ ID（初回検知時は nil）
     ///   - currentCGWindowID: 新しくアクティブになった通常ウィンドウの CoreGraphics ウィンドウ ID
     case activeWindowChanged(previousCGWindowID: UInt32?, currentCGWindowID: UInt32)
+    /// アクティブな操作スペースが切り替わった（`NSWorkspace.activeSpaceDidChangeNotification`）
+    case activeSpaceDidChange
 }
 
 /// ウィンドウ情報の収集・監視・切り替え操作を提供するサービス契約
@@ -99,6 +101,10 @@ public protocol WindowServicing: AnyObject {
     /// - Parameter pid: 確認対象のプロセス ID
     /// - Returns: 稼働中の場合は true、終了済みの場合は false
     func isApplicationRunning(pid: Int32) async -> Bool
+
+    /// OS の「視差効果を減らす」アクセシビリティ設定が有効かどうかを返す
+    /// - Returns: 視差効果を減らす設定が ON の場合は true
+    func isReduceMotionEnabled() -> Bool
 }
 
 public extension WindowServicing {
@@ -124,4 +130,10 @@ public extension WindowServicing {
 
     /// デフォルト実装（テストモック互換用：何もしない）
     func endLivePreviewSuppression() {}
+
+    /// デフォルト実装として視覚効果あり（視差効果を減らす OFF）を返す（テストモック互換用）
+    /// - Returns: 既定では false
+    func isReduceMotionEnabled() -> Bool {
+        false
+    }
 }
