@@ -477,6 +477,108 @@ struct SettingsViewModelTests {
         #expect(screenRecordingService.currentStatusCallCount == 0)
     }
 
+    /// アクセシビリティ権限リクエストがサービスを呼び出して権限ステータスを即時同期し、
+    /// 非キャプチャ選択中は画面収録権限サービスを一切呼び出さないことを検証する
+    @Test("アクセシビリティ権限リクエストでサービス呼び出しと状態同期が行われ画面収録権限へ干渉しない")
+    @MainActor
+    func requestAccessibilityPermissionCallsServiceAndSyncsStatusWithoutTouchingScreenRecording() {
+        let permissionService = MockAccessibilityPermissionService()
+        permissionService.stubbedStatus = .denied
+        let screenRecordingService = MockScreenRecordingPermissionService()
+        screenRecordingService.stubbedStatus = .denied
+
+        let viewModel = SettingsViewModel(
+            preferencesStore: MockPreferencesStore(),
+            hotKeyMonitor: MockHotKeyMonitor(),
+            launchAtLoginService: MockLaunchAtLoginService(),
+            permissionService: permissionService,
+            screenRecordingPermissionService: screenRecordingService
+        )
+
+        #expect(viewModel.permissionStatus == .denied)
+        #expect(viewModel.usesCaptureDisplayStyle == false)
+        #expect(permissionService.requestPermissionCallCount == 0)
+        #expect(screenRecordingService.currentStatusCallCount == 0)
+        #expect(screenRecordingService.requestPermissionCallCount == 0)
+
+        // リクエスト後も未許可のままの場合は .denied を維持し、画面収録権限には触れない
+        viewModel.requestAccessibilityPermission()
+        #expect(permissionService.requestPermissionCallCount == 1)
+        #expect(viewModel.permissionStatus == .denied)
+        #expect(screenRecordingService.currentStatusCallCount == 0)
+        #expect(screenRecordingService.requestPermissionCallCount == 0)
+
+        // リクエストによって許可状態へ遷移した場合は即座に .granted へ同期される
+        permissionService.onRequestPermission = { [weak permissionService] in
+            permissionService?.stubbedStatus = .granted
+        }
+        viewModel.requestAccessibilityPermission()
+        #expect(permissionService.requestPermissionCallCount == 2)
+        #expect(viewModel.permissionStatus == .granted)
+        #expect(screenRecordingService.currentStatusCallCount == 0)
+        #expect(screenRecordingService.requestPermissionCallCount == 0)
+
+        // システム設定を開く・再確認操作でも期待どおりサービスが呼ばれ、非キャプチャ時は画面収録権限を確認しない
+        viewModel.openAccessibilitySettings()
+        #expect(permissionService.openSettingsCallCount == 1)
+
+        permissionService.stubbedStatus = .denied
+        viewModel.refreshStatus()
+        #expect(viewModel.permissionStatus == .denied)
+        #expect(screenRecordingService.currentStatusCallCount == 0)
+        #expect(screenRecordingService.requestPermissionCallCount == 0)
+        #expect(screenRecordingService.openSystemSettingsCallCount == 0)
+    }
+
+    /// システムタブでステージマネージャ型を含むキャプチャ系表示形式の選択有無に応じて、
+    /// 画面収録権限リクエストおよびオプトインガードが正しく機能することを検証する
+    @Test("システムタブでキャプチャ系表示形式選択時のみ画面収録権限リクエストが実行される")
+    @MainActor
+    func systemTabScreenRecordingRequestRespectsOptInGuardIncludingStageManager() {
+        let screenRecordingService = MockScreenRecordingPermissionService()
+        screenRecordingService.stubbedStatus = .denied
+
+        let viewModel = SettingsViewModel(
+            preferencesStore: MockPreferencesStore(),
+            hotKeyMonitor: MockHotKeyMonitor(),
+            launchAtLoginService: MockLaunchAtLoginService(),
+            permissionService: MockAccessibilityPermissionService(),
+            screenRecordingPermissionService: screenRecordingService
+        )
+
+        viewModel.selectTab(.system)
+
+        // 双方非キャプチャ（リスト型・アイコン型）時はリクエスト・設定遷移・確認を一切行わない
+        viewModel.requestScreenRecordingPermission()
+        viewModel.openScreenRecordingSettings()
+        viewModel.refreshStatus()
+        #expect(viewModel.usesCaptureDisplayStyle == false)
+        #expect(screenRecordingService.requestPermissionCallCount == 0)
+        #expect(screenRecordingService.openSystemSettingsCallCount == 0)
+        #expect(screenRecordingService.currentStatusCallCount == 0)
+
+        // 通常スイッチャーをステージマネージャ型へ切り替えると画面収録権限リクエストが有効になり即時同期される
+        viewModel.updateNormalDisplayStyle(.stageManager)
+        #expect(viewModel.usesCaptureDisplayStyle == true)
+        #expect(viewModel.screenRecordingStatus == .denied)
+
+        screenRecordingService.stubbedStatus = .granted
+        viewModel.requestScreenRecordingPermission()
+        #expect(screenRecordingService.requestPermissionCallCount == 1)
+        #expect(viewModel.screenRecordingStatus == .granted)
+
+        // 非キャプチャへ戻すと再びオプトインガードで遮断される
+        let statusCallsBeforeRevert = screenRecordingService.currentStatusCallCount
+        viewModel.updateNormalDisplayStyle(.list)
+        viewModel.requestScreenRecordingPermission()
+        viewModel.openScreenRecordingSettings()
+        viewModel.refreshStatus()
+        #expect(viewModel.usesCaptureDisplayStyle == false)
+        #expect(screenRecordingService.requestPermissionCallCount == 1)
+        #expect(screenRecordingService.openSystemSettingsCallCount == 0)
+        #expect(screenRecordingService.currentStatusCallCount == statusCallsBeforeRevert)
+    }
+
     /// PreferencesStore が通常スイッチャー・検索ランチャーのアプリグルーピング設定を独立して永続化し、未保存時はデフォルト true を返すことを検証する
     @Test("PreferencesStore でグルーピング設定が未保存時 true にフォールバックし個別に永続化される")
     func preferencesStorePersistsAppGroupingIndependentlyWithTrueDefault() {

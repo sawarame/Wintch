@@ -372,38 +372,90 @@ public struct SettingsView: View {
     /// 「システム」メニュー内のシステム権限セクション
     private var systemPermissionsSection: some View {
         Section(strings.settingsSystemPermissionsSectionTitle) {
-            LabeledContent(strings.settingsAccessibilityPermissionLabel) {
-                if viewModel.permissionStatus == .granted {
-                    Label(strings.settingsPermissionGranted, systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                } else {
-                    HStack(spacing: 8) {
-                        Label(strings.settingsPermissionDenied, systemImage: "exclamationmark.circle.fill")
-                            .foregroundStyle(.orange)
-                        Button(strings.settingsOpenSettingsButton) {
-                            viewModel.openAccessibilitySettings()
-                        }
-                        .buttonStyle(.link)
-                    }
+            systemPermissionRow(
+                title: strings.settingsAccessibilityPermissionLabel,
+                isGranted: viewModel.permissionStatus == .granted,
+                restartNote: nil,
+                onRequestPermission: {
+                    viewModel.requestAccessibilityPermission()
+                },
+                onOpenSettings: {
+                    viewModel.openAccessibilitySettings()
+                },
+                onRecheck: {
+                    viewModel.refreshStatus()
                 }
-            }
+            )
 
             // オプトイン原則に従い、通常スイッチャーまたは検索ランチャーでキャプチャ表示型が選択されている場合のみ画面収録権限欄を表示する
             if viewModel.usesCaptureDisplayStyle {
-                LabeledContent(strings.settingsScreenRecordingPermissionLabel) {
-                    if viewModel.screenRecordingStatus == .granted {
-                        Label(strings.settingsPermissionGranted, systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    } else {
-                        HStack(spacing: 8) {
-                            Label(strings.settingsPermissionDenied, systemImage: "exclamationmark.circle.fill")
-                                .foregroundStyle(.orange)
-                            Button(strings.settingsOpenSettingsButton) {
-                                viewModel.openScreenRecordingSettings()
-                            }
-                            .buttonStyle(.link)
-                        }
+                systemPermissionRow(
+                    title: strings.settingsScreenRecordingPermissionLabel,
+                    isGranted: viewModel.screenRecordingStatus == .granted,
+                    restartNote: strings.settingsScreenRecordingRestartNote,
+                    onRequestPermission: {
+                        viewModel.requestScreenRecordingPermission()
+                    },
+                    onOpenSettings: {
+                        viewModel.openScreenRecordingSettings()
+                    },
+                    onRecheck: {
+                        viewModel.refreshStatus()
                     }
+                )
+            }
+        }
+    }
+
+    /// 「システム」メニュー内の各システム権限行を構築する（未許可時は操作ボタン群および任意の補足文言を直下に展開）
+    /// - Parameters:
+    ///   - title: 権限名の見出しラベル
+    ///   - isGranted: 権限が許可済みの場合は true
+    ///   - restartNote: 未許可時にボタン群の下へ表示する補足テキスト（不要な場合は nil）
+    ///   - onRequestPermission: 「権限をリクエスト」ボタン押下時のアクション
+    ///   - onOpenSettings: 「システム設定を開く」ボタン押下時のアクション
+    ///   - onRecheck: 「再確認」ボタン押下時のアクション
+    /// - Returns: 権限状態に応じた設定行ビュー
+    @ViewBuilder
+    private func systemPermissionRow(
+        title: String,
+        isGranted: Bool,
+        restartNote: String?,
+        onRequestPermission: @escaping () -> Void,
+        onOpenSettings: @escaping () -> Void,
+        onRecheck: @escaping () -> Void
+    ) -> some View {
+        if isGranted {
+            LabeledContent(title) {
+                Label(strings.settingsPermissionGranted, systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                LabeledContent(title) {
+                    Label(strings.settingsPermissionDenied, systemImage: "exclamationmark.circle.fill")
+                        .foregroundStyle(.orange)
+                }
+
+                HStack(spacing: 12) {
+                    Button(strings.settingsRequestPermissionButton, action: onRequestPermission)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                    Button(strings.openSystemSettingsButton, action: onOpenSettings)
+                        .buttonStyle(.link)
+                        .font(.caption)
+
+                    Button(strings.recheckButton, action: onRecheck)
+                        .buttonStyle(.link)
+                        .font(.caption)
+                }
+
+                if let restartNote {
+                    Text(restartNote)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

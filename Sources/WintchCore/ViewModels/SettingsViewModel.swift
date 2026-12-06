@@ -535,6 +535,12 @@ public final class SettingsViewModel {
         }
     }
 
+    /// OS 標準のアクセシビリティ権限許可プロンプトを要求し、権限ステータスを即時同期する
+    public func requestAccessibilityPermission() {
+        _ = permissionService.requestPermission()
+        permissionStatus = permissionService.currentStatus()
+    }
+
     /// アクセシビリティ権限設定画面を開く
     public func openAccessibilitySettings() {
         permissionService.openAccessibilitySettings()

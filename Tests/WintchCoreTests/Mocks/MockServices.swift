@@ -328,8 +328,16 @@ final class MockHotKeyMonitor: HotKeyMonitoring {
 final class MockAccessibilityPermissionService: AccessibilityPermissionServicing {
     /// 現在の権限状態スタブ
     var stubbedStatus: AccessibilityPermissionStatus = .granted
+    /// requestPermission() の戻り値スタブ（nil の場合は stubbedStatus == .granted）
+    var requestPermissionResult: Bool?
+    /// requestPermission() 実行時に任意の副作用（許可状態への遷移など）を差し込むフック
+    var onRequestPermission: (() -> Void)?
     /// 状態監視のコールバック
     var onChangeCallback: ((AccessibilityPermissionStatus) -> Void)?
+    /// currentStatus が呼ばれた回数
+    var currentStatusCallCount = 0
+    /// requestPermission が呼ばれた回数
+    var requestPermissionCallCount = 0
     /// 設定画面を開いた回数
     var openSettingsCallCount = 0
     /// 監視中フラグ
@@ -338,7 +346,20 @@ final class MockAccessibilityPermissionService: AccessibilityPermissionServicing
     /// 現在の権限状態を返す
     /// - Returns: スタブ設定された権限状態
     func currentStatus() -> AccessibilityPermissionStatus {
-        stubbedStatus
+        currentStatusCallCount += 1
+        return stubbedStatus
+    }
+
+    /// アクセシビリティ権限リクエストを記録する
+    /// - Returns: 設定されたスタブ結果
+    @discardableResult
+    func requestPermission() -> Bool {
+        requestPermissionCallCount += 1
+        onRequestPermission?()
+        if let requestPermissionResult {
+            return requestPermissionResult
+        }
+        return stubbedStatus == .granted
     }
 
     /// 権限監視の開始を記録する

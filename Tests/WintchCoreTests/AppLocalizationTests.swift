@@ -348,18 +348,20 @@ struct AppLocalizationTests {
 
     // MARK: - 全 5 言語での設定・権限誘導ビューレイアウト健全性
 
-    /// 全 5 言語で SettingsView（全 4 タブ）および PermissionGuideView が見切れなくレイアウト生成できることを検証する
+    /// 全 5 言語で SettingsView（全 4 タブ、システム権限未許可・許可済みの双方を含む）および PermissionGuideView が見切れなくレイアウト生成できることを検証する
     @Test("全 5 言語で設定画面および権限誘導画面のレイアウトが正常に構築される")
     @MainActor
     func settingsAndPermissionViewsLayoutCleanlyInAllFiveLanguages() {
         let store = MockPreferencesStore()
+        let permissionService = MockAccessibilityPermissionService()
+        permissionService.stubbedStatus = .denied
         let screenRecordingService = MockScreenRecordingPermissionService()
         screenRecordingService.stubbedStatus = .denied
         let settingsVM = SettingsViewModel(
             preferencesStore: store,
             hotKeyMonitor: MockHotKeyMonitor(),
             launchAtLoginService: MockLaunchAtLoginService(),
-            permissionService: MockAccessibilityPermissionService(),
+            permissionService: permissionService,
             screenRecordingPermissionService: screenRecordingService
         )
         settingsVM.updateNormalDisplayStyle(.capture)
@@ -371,24 +373,60 @@ struct AppLocalizationTests {
             "CFBundleIdentifier": "dev.wintch.Wintch.dev"
         ])
 
+        let settingsHosting = NSHostingView(
+            rootView: SettingsView(viewModel: settingsVM, appIdentity: identity)
+        )
+        let guideHosting = NSHostingView(
+            rootView: PermissionGuideView(viewModel: permissionVM, appIdentity: identity)
+        )
+        let availableDetailContentWidth = SettingsView.preferredWidth - SettingsView.sidebarWidth - 48
+
         for language in ResolvedAppLanguage.allCases {
             let appLanguage = AppLanguage(rawValue: language.rawValue) ?? .system
             settingsVM.updateAppLanguage(appLanguage)
             permissionVM.updateLanguage(language)
 
+            // 両権限未許可状態での全 4 タブ（システムタブの権限リクエストボタン展開時を含む）レイアウトを検証
+            permissionService.stubbedStatus = .denied
+            screenRecordingService.stubbedStatus = .denied
+            settingsVM.refreshStatus()
+
             for tab in SettingsTab.allCases {
                 settingsVM.selectTab(tab)
-                let settingsHosting = NSHostingView(
-                    rootView: SettingsView(viewModel: settingsVM, appIdentity: identity)
-                )
+                settingsHosting.rootView = SettingsView(viewModel: settingsVM, appIdentity: identity)
                 settingsHosting.layoutSubtreeIfNeeded()
                 #expect(settingsHosting.fittingSize.width == SettingsView.preferredWidth)
                 #expect(settingsHosting.fittingSize.height == SettingsView.preferredHeight)
             }
 
-            let guideHosting = NSHostingView(
-                rootView: PermissionGuideView(viewModel: permissionVM, appIdentity: identity)
-            )
+            // 両権限許可済み状態でのシステムタブレイアウトも検証
+            permissionService.stubbedStatus = .granted
+            screenRecordingService.stubbedStatus = .granted
+            settingsVM.refreshStatus()
+            settingsVM.selectTab(.system)
+            settingsHosting.rootView = SettingsView(viewModel: settingsVM, appIdentity: identity)
+            settingsHosting.layoutSubtreeIfNeeded()
+            #expect(settingsHosting.fittingSize.width == SettingsView.preferredWidth)
+            #expect(settingsHosting.fittingSize.height == SettingsView.preferredHeight)
+
+            // システムタブ未許可時の操作ボタン群（横並び HStack）が右ペイン幅内に収まることを検証
+            let strings = AppStrings(language: language)
+            let actionRow = HStack(spacing: 12) {
+                Button(strings.settingsRequestPermissionButton) {}
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                Button(strings.openSystemSettingsButton) {}
+                    .buttonStyle(.link)
+                    .font(.caption)
+                Button(strings.recheckButton) {}
+                    .buttonStyle(.link)
+                    .font(.caption)
+            }
+            let actionRowHosting = NSHostingView(rootView: actionRow)
+            actionRowHosting.layoutSubtreeIfNeeded()
+            #expect(actionRowHosting.fittingSize.width <= availableDetailContentWidth)
+
+            guideHosting.rootView = PermissionGuideView(viewModel: permissionVM, appIdentity: identity)
             guideHosting.layoutSubtreeIfNeeded()
             #expect(guideHosting.fittingSize.width >= PermissionGuideView.preferredWidth)
             // 言語ごとのテキスト行数差により 280pt 未満のコンパクトな高さになる場合もあるため正の有効高さかつ過度な膨張がないことを検証する
