@@ -63,6 +63,8 @@ final class MockWindowService: WindowServicing {
     var isWindowAliveCallCount = 0
     /// isApplicationRunning が呼ばれた回数
     var isApplicationRunningCallCount = 0
+    /// OS の「視差効果を減らす」アクセシビリティ設定スタブ（既定は false＝視覚効果あり）
+    var stubbedReduceMotionEnabled = false
 
     /// 監視開始を記録する
     func startObserving() {
@@ -185,6 +187,12 @@ final class MockWindowService: WindowServicing {
         return true
     }
 
+    /// スタブ設定された「視差効果を減らす」設定状態を返す
+    /// - Returns: 視差効果を減らす設定が ON の場合は true
+    func isReduceMotionEnabled() -> Bool {
+        stubbedReduceMotionEnabled
+    }
+
     /// テストから個別ウィンドウ破棄のリアルタイム通知を模擬発火する
     /// - Parameters:
     ///   - windowID: 破棄されたウィンドウ ID
@@ -211,6 +219,11 @@ final class MockWindowService: WindowServicing {
                 currentCGWindowID: currentCGWindowID
             )
         )
+    }
+
+    /// テストから操作スペース切り替え通知を模擬発火する
+    func simulateActiveSpaceDidChange() {
+        onWindowLifecycleEvent?(.activeSpaceDidChange)
     }
 }
 
@@ -638,6 +651,16 @@ final class MockWindowCaptureService: WindowCaptureServicing {
             (@MainActor (UInt32) -> Void)?
         ) async -> Void
     )?
+    /// captureThumbnails（部分見切れ検知通知を含む全コールバック付き）の非同期挙動を差し込む任意フック（最優先適用）
+    var captureWithPartialClipHandler: (
+        (
+            [UInt32],
+            Bool,
+            @escaping @MainActor (UInt32, NSImage) -> Void,
+            (@MainActor (UInt32) -> Void)?,
+            (@MainActor (UInt32) -> Void)?
+        ) async -> Void
+    )?
     /// captureThumbnails が呼ばれた際の引数履歴
     var capturedRequestWindowIDs: [[UInt32]] = []
     /// captureThumbnails が呼ばれた際の `maxPixelSize` 履歴
@@ -721,9 +744,49 @@ final class MockWindowCaptureService: WindowCaptureServicing {
         onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
         onAttemptFinished: (@MainActor (UInt32) -> Void)?
     ) async {
+        await captureThumbnails(
+            for: cgWindowIDs,
+            maxPixelSize: maxPixelSize,
+            onScreenOnly: onScreenOnly,
+            onCaptured: onCaptured,
+            onAttemptFinished: onAttemptFinished,
+            onPartialClipDetected: nil
+        )
+    }
+
+    /// 非同期キャプチャ取得を実行し、全コールバック（部分見切れ検知含む）と履歴記録・キャッシュ更新を行う
+    /// - Parameters:
+    ///   - cgWindowIDs: 取得対象のウィンドウ ID 配列
+    ///   - maxPixelSize: 上限ピクセルサイズ
+    ///   - onScreenOnly: 画面表示中ウィンドウのみに限定する場合は true
+    ///   - onCaptured: 取得成功コールバック
+    ///   - onAttemptFinished: 各ウィンドウの試行完了コールバック
+    ///   - onPartialClipDetected: 画面表示中ウィンドウで部分見切れを検知した際のコールバック
+    func captureThumbnails(
+        for cgWindowIDs: [UInt32],
+        maxPixelSize: CGSize,
+        onScreenOnly: Bool,
+        onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
+        onAttemptFinished: (@MainActor (UInt32) -> Void)?,
+        onPartialClipDetected: (@MainActor (UInt32) -> Void)?
+    ) async {
         capturedRequestWindowIDs.append(cgWindowIDs)
         capturedRequestMaxPixelSizes.append(maxPixelSize)
         capturedRequestOnScreenOnlyFlags.append(onScreenOnly)
+        if let captureWithPartialClipHandler {
+            await captureWithPartialClipHandler(
+                cgWindowIDs,
+                onScreenOnly,
+                { [weak self] windowID, image in
+                    guard let self else { return }
+                    self.cachedThumbnails[windowID] = image
+                    onCaptured(windowID, image)
+                },
+                onAttemptFinished,
+                onPartialClipDetected
+            )
+            return
+        }
         if let captureWithAttemptHandler {
             await captureWithAttemptHandler(
                 cgWindowIDs,

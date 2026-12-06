@@ -105,6 +105,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       │   ├── SwitcherStageManagerPreview.swift # ステージマネージャ型のプレビュー方式判定・解像度判定・右側プレビュー配置計算ロジック
 │       │   ├── WindowAppGrouping.swift          # アプリ単位の安定グルーピング・MRU 2 番目初期選択解決
 │       │   ├── WindowCaptureCachePolicy.swift   # キャプチャキャッシュ整理時の OS 生存ウィンドウ ID 保持集合算出
+│       │   ├── WindowCaptureValidationPolicy.swift # 部分見切れフレーム判定およびスペース切替クールダウン算出ロジック
 │       │   ├── WindowEntry.swift                # 表示対象ウィンドウドメインモデル
 │       │   ├── WindowFilter.swift               # ノイズ除外・重複統合・画面占有判定・WindowEntry 変換
 │       │   ├── WindowMenuPairing.swift          # アプリ「ウィンドウ」メニュー項目との省略記号対応照合・補完

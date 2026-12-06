@@ -66,6 +66,9 @@ public final class WindowCaptureService: WindowCaptureServicing {
     /// 全面透明（空）フレーム検知時に用いる失敗理由識別子
     nonisolated static let transparentImageFailureReason = "transparentImage"
 
+    /// 画面外クリップ・部分見切れフレーム検知時に用いる失敗理由識別子
+    nonisolated static let partiallyClippedFailureReason = "partiallyClipped"
+
     /// タイムアウト付き非同期レースの状態管理構造体
     private struct TimeoutRaceState: Sendable {
         var didResume = false
@@ -185,6 +188,32 @@ public final class WindowCaptureService: WindowCaptureServicing {
         onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
         onAttemptFinished: (@MainActor (UInt32) -> Void)?
     ) async {
+        await captureThumbnails(
+            for: cgWindowIDs,
+            maxPixelSize: maxPixelSize,
+            onScreenOnly: onScreenOnly,
+            onCaptured: onCaptured,
+            onAttemptFinished: onAttemptFinished,
+            onPartialClipDetected: nil
+        )
+    }
+
+    /// 指定ウィンドウ群の最新サムネイルを非同期取得し、現在画面表示中ウィンドウ限定モードおよび部分見切れ検知通知を指定可能とする
+    /// - Parameters:
+    ///   - cgWindowIDs: 取得対象の CoreGraphics ウィンドウ ID 配列
+    ///   - maxPixelSize: 出力サムネイルの上限ピクセルサイズ
+    ///   - onScreenOnly: `SCShareableContent` 取得時点で `isOnScreen == true` のウィンドウのみに限定する場合は true
+    ///   - onCaptured: 1 件取得成功するたびに呼ばれるメインアクター上の通知クロージャ
+    ///   - onAttemptFinished: 各ウィンドウの取得試行が完了（成功・失敗・スキップ・不在）した際に呼ばれるメインアクター上の通知クロージャ
+    ///   - onPartialClipDetected: 画面表示中ウィンドウで部分見切れフレームを検知し破棄した際に呼ばれるメインアクター上の通知クロージャ
+    public func captureThumbnails(
+        for cgWindowIDs: [UInt32],
+        maxPixelSize: CGSize,
+        onScreenOnly: Bool,
+        onCaptured: @escaping @MainActor (UInt32, NSImage) -> Void,
+        onAttemptFinished: (@MainActor (UInt32) -> Void)?,
+        onPartialClipDetected: (@MainActor (UInt32) -> Void)?
+    ) async {
         // 防御的チェック: 権限未許可・セッション内失効時は OS ダイアログを誘発する ScreenCaptureKit API を呼ばない
         guard !cgWindowIDs.isEmpty, hasScreenRecordingPermission() else {
             return
@@ -280,7 +309,8 @@ public final class WindowCaptureService: WindowCaptureServicing {
                     succeededCount: &succeededCount,
                     failedOnScreenCount: &failedOnScreenCount,
                     failedOffScreenCount: &failedOffScreenCount,
-                    onCaptured: onCaptured
+                    onCaptured: onCaptured,
+                    onPartialClipDetected: onPartialClipDetected
                 )
                 onAttemptFinished?(result.windowID)
             }
@@ -374,15 +404,32 @@ public final class WindowCaptureService: WindowCaptureServicing {
 
         let captureResult = await runWithTimeout(seconds: captureTimeoutSeconds) {
             let filter = SCContentFilter(desktopIndependentWindow: target.value)
+            let frameSize = target.value.frame.size
+            let contentRectSize = filter.contentRect.size
+            // スペース切替アニメーション中等で contentRect 自体が本来のウィンドウサイズより著しく欠損している場合は撮影前に拒否する
+            if WindowCaptureValidationPolicy.isContentRectClipped(
+                contentRectSize: contentRectSize,
+                windowFrameSize: frameSize
+            ) {
+                return SingleCaptureResult.failed(
+                    windowID: windowID,
+                    isOnScreen: isOnScreen,
+                    reason: Self.partiallyClippedFailureReason
+                )
+            }
             let config = SCStreamConfiguration()
             // 単一ウィンドウキャプチャから OS ドロップシャドウ領域と画面端クリップを除外し、
             // ウィンドウ本体の正確な矩形とアスペクト比で取得する
             config.ignoreShadowsSingleWindow = true
             config.ignoreGlobalClipSingleWindow = true
-            let sourceSize = (filter.contentRect.width > 1 && filter.contentRect.height > 1)
-                ? filter.contentRect.size
-                : target.value.frame.size
+            let sourceSize = (contentRectSize.width > 1 && contentRectSize.height > 1)
+                ? contentRectSize
+                : frameSize
             let targetSize = scaledPixelSize(for: sourceSize, maxPixelSize: maxPixelSize)
+            let expectedWindowSize: CGSize? = (frameSize.width > 1 && frameSize.height > 1)
+                ? frameSize
+                : nil
+            let expectedPixelSize = CGSize(width: targetSize.width, height: targetSize.height)
             config.width = targetSize.width
             config.height = targetSize.height
             config.scalesToFit = true
@@ -392,7 +439,11 @@ public final class WindowCaptureService: WindowCaptureServicing {
                     contentFilter: filter,
                     configuration: config
                 )
-                switch Self.materializeAndValidateCapturedImage(image) {
+                switch Self.materializeAndValidateCapturedImage(
+                    image,
+                    expectedWindowSize: expectedWindowSize,
+                    expectedPixelSize: expectedPixelSize
+                ) {
                 case let .valid(detachedImage):
                     return SingleCaptureResult.captured(windowID, detachedImage)
                 case let .invalid(reason):
@@ -458,11 +509,16 @@ public final class WindowCaptureService: WindowCaptureServicing {
     }
 
     /// 取得済み CGImage を OS 管理バッファ（IOSurface 等）から切り離した独立 RGBA ビットマップへ複製し、
-    /// 実質的な可視ピクセルが存在する有効画像かどうかを検証する
-    /// - Parameter sourceImage: ScreenCaptureKit 等から返却された元の CGImage
-    /// - Returns: 有効な独立 CGImage（`.valid`）またはサイズ不正・複製失敗・全面透明による失敗理由（`.invalid`）
+    /// 実質的な可視ピクセルが存在する有効画像かどうか・部分見切れを起こしていないかを検証する
+    /// - Parameters:
+    ///   - sourceImage: ScreenCaptureKit 等から返却された元の CGImage
+    ///   - expectedWindowSize: 本来のウィンドウサイズ（`SCWindow.frame.size` 等。省略時は部分見切れ検証を行わない）
+    ///   - expectedPixelSize: 期待出力ピクセルサイズ（任意）
+    /// - Returns: 有効な独立 CGImage（`.valid`）またはサイズ不正・複製失敗・全面透明・部分見切れによる失敗理由（`.invalid`）
     nonisolated static func materializeAndValidateCapturedImage(
-        _ sourceImage: CGImage
+        _ sourceImage: CGImage,
+        expectedWindowSize: CGSize? = nil,
+        expectedPixelSize: CGSize? = nil
     ) -> CapturedImageValidationResult {
         let width = sourceImage.width
         let height = sourceImage.height
@@ -539,6 +595,7 @@ public final class WindowCaptureService: WindowCaptureServicing {
         }
 
         // 外周に完全透明な帯（レターボックスや影余白）が含まれる場合は可視領域へ正確にトリミングする
+        let finalImage: CGImage
         if minX > 0 || minY > 0 || maxX < width - 1 || maxY < height - 1 {
             let cropRect = CGRect(
                 x: minX,
@@ -546,11 +603,21 @@ public final class WindowCaptureService: WindowCaptureServicing {
                 width: maxX - minX + 1,
                 height: maxY - minY + 1
             )
-            if let croppedImage = detachedImage.cropping(to: cropRect) {
-                return .valid(croppedImage)
-            }
+            finalImage = detachedImage.cropping(to: cropRect) ?? detachedImage
+        } else {
+            finalImage = detachedImage
         }
-        return .valid(detachedImage)
+
+        // 本来のウィンドウサイズに対して幅・高さやアスペクト比が大きく欠損している場合は部分見切れとして拒否する
+        if let expectedWindowSize,
+           WindowCaptureValidationPolicy.isTrimmedImagePartiallyClipped(
+               trimmedSize: CGSize(width: finalImage.width, height: finalImage.height),
+               expectedWindowSize: expectedWindowSize,
+               expectedPixelSize: expectedPixelSize
+           ) {
+            return .invalid(reason: partiallyClippedFailureReason)
+        }
+        return .valid(finalImage)
     }
 
     /// リクエストされた CGWindow ID 配列と SCShareableContent 上の可視状態・キャッシュ保持状況から、
@@ -614,12 +681,14 @@ public final class WindowCaptureService: WindowCaptureServicing {
     ///   - failedOnScreenCount: 画面表示中ウィンドウの失敗件数カウンタ
     ///   - failedOffScreenCount: 画面外ウィンドウの失敗件数カウンタ
     ///   - onCaptured: 有効画像格納後に呼ばれる通知クロージャ
+    ///   - onPartialClipDetected: 画面表示中ウィンドウで部分見切れを検知した際に呼ばれる通知クロージャ
     func applySingleCaptureResult(
         _ result: SingleCaptureResult,
         succeededCount: inout Int,
         failedOnScreenCount: inout Int,
         failedOffScreenCount: inout Int,
-        onCaptured: @MainActor (UInt32, NSImage) -> Void
+        onCaptured: @MainActor (UInt32, NSImage) -> Void,
+        onPartialClipDetected: (@MainActor (UInt32) -> Void)? = nil
     ) {
         switch result {
         case let .captured(windowID, cgImage):
@@ -642,6 +711,13 @@ public final class WindowCaptureService: WindowCaptureServicing {
                 Self.logger.info(
                     "全面透明フレームを検知し破棄（既存キャッシュ保護）: windowID=\(windowID) isOnScreen=\(isOnScreen) reason=\(reason, privacy: .public)"
                 )
+            } else if reason == Self.partiallyClippedFailureReason {
+                Self.logger.info(
+                    "部分見切れフレームを検知し破棄（既存キャッシュ保護）: windowID=\(windowID) isOnScreen=\(isOnScreen) reason=\(reason, privacy: .public)"
+                )
+                if isOnScreen {
+                    onPartialClipDetected?(windowID)
+                }
             } else {
                 Self.logger.debug(
                     "単一キャプチャ失敗: windowID=\(windowID) isOnScreen=\(isOnScreen) reason=\(reason, privacy: .public)"

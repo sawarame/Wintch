@@ -217,6 +217,12 @@ public final class WindowService: WindowServicing {
     /// WindowService を初期化する
     public init() {}
 
+    /// OS の「視差効果を減らす」アクセシビリティ設定が有効かどうかを返す
+    /// - Returns: 視差効果を減らす設定が ON の場合は true
+    public func isReduceMotionEnabled() -> Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
     /// 現在の全ディスプレイの矩形一覧（CoreGraphics 座標系）を返す
     /// - Returns: ディスプレイ矩形配列
     public func currentDisplayBounds() -> [WindowBounds] {
@@ -316,8 +322,10 @@ public final class WindowService: WindowServicing {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.hasPendingSpaceChange = true
-                    self?.scheduleBackgroundScanAllRegularApps(
+                    guard let self, self.isObserving else { return }
+                    self.hasPendingSpaceChange = true
+                    self.onWindowLifecycleEvent?(.activeSpaceDidChange)
+                    self.scheduleBackgroundScanAllRegularApps(
                         debounce: Self.spaceChangeDebounceDuration
                     )
                 }
