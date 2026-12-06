@@ -105,6 +105,10 @@ public protocol WindowServicing: AnyObject {
     /// OS の「視差効果を減らす」アクセシビリティ設定が有効かどうかを返す
     /// - Returns: 視差効果を減らす設定が ON の場合は true
     func isReduceMotionEnabled() -> Bool
+
+    /// macOS のステージマネージャ機能が現在有効かどうかを返す
+    /// - Returns: OS のステージマネージャが ON の場合は true
+    func isSystemStageManagerEnabled() -> Bool
 }
 
 public extension WindowServicing {
@@ -134,6 +138,12 @@ public extension WindowServicing {
     /// デフォルト実装として視覚効果あり（視差効果を減らす OFF）を返す（テストモック互換用）
     /// - Returns: 既定では false
     func isReduceMotionEnabled() -> Bool {
+        false
+    }
+
+    /// デフォルト実装として macOS のステージマネージャ OFF を返す（テストモック互換用）
+    /// - Returns: 既定では false
+    func isSystemStageManagerEnabled() -> Bool {
         false
     }
 }
