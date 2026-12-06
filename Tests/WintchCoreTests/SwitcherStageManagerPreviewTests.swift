@@ -98,21 +98,20 @@ struct SwitcherStageManagerPreviewTests {
         NSImage(size: size)
     }
 
-    /// 並列テスト負荷下でもフレークしないよう、指定条件が成立するまで短間隔で上限付き待機するヘルパー
+    /// 並列テスト負荷下でもフレークしないよう、共通ヘルパー経由で最小確認回数・上限時間付き待機を行う
     /// - Parameters:
-    ///   - timeout: 最大待機時間（既定値 15 秒・並列 UI テストによる MainActor 待機を吸収）
+    ///   - timeout: 最大待機時間（既定値 25 秒・並列 UI テストによる MainActor 待機を吸収）
     ///   - condition: 成立を確認する判定クロージャ
     @MainActor
     private static func waitUntil(
-        timeout: Duration = .seconds(15),
-        condition: () -> Bool
+        timeout: Duration = .seconds(25),
+        condition: @MainActor () -> Bool
     ) async {
-        let deadline = ContinuousClock.now + timeout
-        var attempts = 0
-        while !condition() && (ContinuousClock.now < deadline || attempts < 10) {
-            attempts += 1
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        await AsyncTestWaiter.waitUntil(
+            timeout: timeout,
+            interval: .milliseconds(10),
+            condition: condition
+        )
     }
 
     /// モード・表示形式・起動種別・ウィンドウ状態に応じたプレビュー方式判定を網羅検証する

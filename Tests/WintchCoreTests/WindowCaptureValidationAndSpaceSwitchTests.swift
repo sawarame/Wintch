@@ -486,7 +486,7 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
         viewModel.cancel(reason: .cancelled)
     }
 
-    /// 非同期条件が成立するまで、並列実行時の MainActor 混雑を考慮して最小確認回数と上限時間付きで待機する
+    /// 非同期条件が成立するまで共通ヘルパー経由で最小確認回数・上限時間付き待機を行う
     /// - Parameters:
     ///   - timeout: 最大待機時間（既定値は 25 秒）
     ///   - minimumAttempts: タイムアウト判定前に必ず確保する最小確認回数（既定値は 30 回）
@@ -497,12 +497,11 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
         minimumAttempts: Int = 30,
         condition: @MainActor () -> Bool
     ) async {
-        let deadline = ContinuousClock.now + timeout
-        var attempts = 0
-        // 並列実行時に MainActor が一時混雑しても、最低限の切り替え機会を確保してからタイムアウト判定する
-        while !condition() && (attempts < minimumAttempts || ContinuousClock.now < deadline) {
-            attempts += 1
-            try? await Task.sleep(for: .milliseconds(20))
-        }
+        await AsyncTestWaiter.waitUntil(
+            timeout: timeout,
+            minimumAttempts: minimumAttempts,
+            interval: .milliseconds(20),
+            condition: condition
+        )
     }
 }

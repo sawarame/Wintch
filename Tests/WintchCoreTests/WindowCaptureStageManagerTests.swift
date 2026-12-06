@@ -158,19 +158,16 @@ struct WindowCaptureStageManagerTests {
         }
     }
 
-    /// 指定条件が成立するまで最大 timeout まで短い間隔でポーリング待機するテストヘルパー
+    /// 指定条件が成立するまで共通ヘルパー経由で最小確認回数・上限時間付き待機を行う
     /// - Parameters:
-    ///   - timeout: 最大待機時間
+    ///   - timeout: 最大待機時間（既定値は 25 秒）
     ///   - condition: 成立判定クロージャ
     @MainActor
     private static func waitUntil(
-        timeout: Duration = .seconds(15),
+        timeout: Duration = .seconds(25),
         condition: @MainActor () -> Bool
     ) async {
-        let deadline = ContinuousClock.now + timeout
-        while !condition() && ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(15))
-        }
+        await AsyncTestWaiter.waitUntil(timeout: timeout, condition: condition)
     }
 
     /// テスト用のダミー NSImage を生成する
@@ -738,7 +735,8 @@ struct WindowCaptureStageManagerTests {
             systemStageManagerEnabled: true,
             reduceMotionEnabled: false,
             focusDebounce: .milliseconds(10),
-            retryDelay: .milliseconds(150)
+            // 並列混雑時でも初回検知からパネル表示によるキャンセルまでに十分余裕を持たせる
+            retryDelay: .milliseconds(400)
         )
         let now = Date()
         setup.windowService.stubbedCandidates = [
@@ -771,7 +769,7 @@ struct WindowCaptureStageManagerTests {
         setup.viewModel.cancel()
 
         // 当初のリトライ期限を過ぎてもフォーカス遷移リトライが再実行されないこと
-        try? await Task.sleep(for: .milliseconds(200))
+        try? await Task.sleep(for: .milliseconds(500))
         #expect(focusCallCount == 1)
     }
 

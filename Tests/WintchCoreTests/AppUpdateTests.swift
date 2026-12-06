@@ -66,25 +66,21 @@ struct AppUpdateTests {
     /// 並列実行される他テストの `@MainActor` 占有で 1 回の待機中に実経過時間が伸びても誤タイムアウトしないよう、
     /// 最低試行回数と十分なタイムアウト時間を併用する
     /// - Parameters:
-    ///   - timeoutNanoseconds: 最大待機ナノ秒（既定 15 秒）
+    ///   - timeout: 最大待機時間（既定 25 秒）
     ///   - minimumAttempts: 実時間に関わらず最低限保証する再試行回数（既定 50 回）
     ///   - condition: 終了条件クロージャ
     @MainActor
     private static func waitUntil(
-        timeoutNanoseconds: UInt64 = 15_000_000_000,
+        timeout: Duration = .seconds(25),
         minimumAttempts: Int = 50,
         condition: @MainActor () -> Bool
     ) async {
-        let start = DispatchTime.now().uptimeNanoseconds
-        var attempts = 0
-        while !condition() {
-            let elapsed = DispatchTime.now().uptimeNanoseconds - start
-            if attempts >= minimumAttempts && elapsed >= timeoutNanoseconds {
-                break
-            }
-            attempts += 1
-            try? await Task.sleep(nanoseconds: 10_000_000)
-        }
+        await AsyncTestWaiter.waitUntil(
+            timeout: timeout,
+            minimumAttempts: minimumAttempts,
+            interval: .milliseconds(10),
+            condition: condition
+        )
     }
 
     // MARK: - SemanticVersion テスト

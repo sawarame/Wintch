@@ -1041,3 +1041,28 @@ final class MockAppUpdateService: AppUpdateServicing, @unchecked Sendable {
         openedURLs.append(url)
     }
 }
+
+/// 非同期テストで並列実行時の MainActor 混雑を吸収しながら条件成立を待機するための共通ヘルパー
+enum AsyncTestWaiter {
+    /// 指定条件が成立するまで、最小確認回数と上限時間付きで短間隔ポーリング待機する
+    /// - Parameters:
+    ///   - timeout: 最大待機時間（既定値は 25 秒）
+    ///   - minimumAttempts: タイムアウト判定前に必ず確保する最小確認回数（既定値は 30 回）
+    ///   - interval: ポーリング間隔（既定値は 15 ミリ秒）
+    ///   - condition: 成立を確認する判定クロージャ
+    @MainActor
+    static func waitUntil(
+        timeout: Duration = .seconds(25),
+        minimumAttempts: Int = 30,
+        interval: Duration = .milliseconds(15),
+        condition: @MainActor () -> Bool
+    ) async {
+        let deadline = ContinuousClock.now + timeout
+        var attempts = 0
+        // 並列実行時に MainActor が一時混雑しても、最低限の切り替え機会を確保してからタイムアウト判定する
+        while !condition() && (attempts < minimumAttempts || ContinuousClock.now < deadline) {
+            attempts += 1
+            try? await Task.sleep(for: interval)
+        }
+    }
+}

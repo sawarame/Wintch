@@ -114,15 +114,19 @@ struct SwitcherListViewTests {
 
     /// 指定条件が成立するまでメインランループを段階的に回して待機するヘルパー（CI 高負荷環境でのタイミング揺らぎ対策）
     /// - Parameters:
-    ///   - timeout: 最大待機時間（秒）
+    ///   - timeout: 最大待機時間（秒、既定値は 5.0 秒）
+    ///   - minimumAttempts: タイムアウト判定前に必ず確保する最小確認回数（既定値は 20 回）
     ///   - condition: 成立を待つ条件クロージャ
     @MainActor
     private func waitForRunLoopCondition(
-        timeout: TimeInterval = 1.0,
+        timeout: TimeInterval = 5.0,
+        minimumAttempts: Int = 20,
         condition: () -> Bool
     ) {
         let deadline = Date(timeIntervalSinceNow: timeout)
-        while !condition() && Date() < deadline {
+        var attempts = 0
+        while !condition() && (attempts < minimumAttempts || Date() < deadline) {
+            attempts += 1
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
         }
     }

@@ -538,21 +538,19 @@ struct AppNotificationBadgeTests {
         )
     }
 
-    /// 非同期条件が成立するまで短時間ポーリング待機する
+    /// 非同期条件が成立するまで共通ヘルパー経由で最小確認回数・上限時間付き待機を行う
     /// - Parameters:
-    ///   - timeout: 待機上限時間
+    ///   - timeout: 待機上限時間（既定値は 25 秒）
     ///   - condition: 成立判定クロージャ
     @MainActor
     private func waitUntil(
-        timeout: Duration = .seconds(2),
-        condition: () -> Bool
+        timeout: Duration = .seconds(25),
+        condition: @MainActor () -> Bool
     ) async {
-        let deadline = ContinuousClock.now + timeout
-        var attempts = 0
-        // 並列実行時に MainActor が一時混雑しても最低限の切り替え機会を確保してからタイムアウト判定する
-        while !condition() && (attempts < 20 || ContinuousClock.now < deadline) {
-            attempts += 1
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        await AsyncTestWaiter.waitUntil(
+            timeout: timeout,
+            interval: .milliseconds(10),
+            condition: condition
+        )
     }
 }
