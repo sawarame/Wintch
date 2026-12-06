@@ -6,330 +6,252 @@
 各項目には対応する GitHub Pull Request および Issue へのリンクを記載しており、開発者および AI エージェントが過去の変更内容や設計意図を迅速に追跡できるようにしています。
 
 ## [Unreleased]
-
 > **Status**: Unreleased（未タグ付け・未公開）
 
 ### Added
-
 - **設定画面「システム」の権限リクエスト導線**: 設定画面「システム」タブ内の「システム権限」セクションにおいて、アクセシビリティ権限および画面収録権限（オプトイン選択時のみ表示）が未許可の場合に、「権限をリクエスト」（`AXIsProcessTrustedWithOptions` / `CGRequestScreenCaptureAccess`）・「システム設定を開く」・「再確認」ボタン（画面収録権限には再起動補足付き）を展開表示する機能を追加 ([PR #118](https://github.com/sawarame/Wintch/pull/118), [Issue #110](https://github.com/sawarame/Wintch/issues/110))
 
 ## [v0.6.2] - 2026-12-06
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.2) | Tag: `v0.6.2`）
 
 ### Fixed
-
 - **ステージマネージャ ON 時のキャプチャ保護**: macOS のステージマネージャ有効時に画面左側のサムネイル列へ退避したウィンドウが 3D 傾き・縮小サムネイルのままキャプチャ・キャッシュ上書きされる不具合を修正（`com.apple.WindowManager` の枠照合、離脱元ウィンドウ除外、影除外の台形検知および自動リトライ制御を追加） ([PR #117](https://github.com/sawarame/Wintch/pull/117), [Issue #116](https://github.com/sawarame/Wintch/issues/116))
 - **スペース切替時の見切れキャプチャ防止**: 視覚効果あり（「視差効果を減らす」OFF）環境での高速な操作スペース切替時に、アニメーション途中の幅が狭い見切れキャプチャがキャッシュへ保存される不具合を修正（撮影前クリップ検知・トリミング後見切れ検知・スペース切替クールダウン延長・1 回限定自動リトライを導入） ([PR #115](https://github.com/sawarame/Wintch/pull/115), [Issue #114](https://github.com/sawarame/Wintch/issues/114))
 
 ## [v0.6.1] - 2026-12-05
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.1) | Tag: `v0.6.1`）
 
 ### Added
-
 - **ステージマネージャ型のライブ前面表示・右側プレビュー**: ステージマネージャ型（通常スイッチャー・検索ランチャー）で選択中ウィンドウに応じた MRU 非汚染のライブ前面表示（デバウンス・キャンセル時復元付き）および右側大きめキャプチャプレビュー（`StageManagerPreviewPanel`、上限解像度 `1200 × 800px` 引き上げ）を追加 ([PR #112](https://github.com/sawarame/Wintch/pull/112), [Issue #111](https://github.com/sawarame/Wintch/issues/111))
 
 ### Changed
-
 - **ステージマネージャ型のサムネイル描画と透明余白トリミング**: ステージマネージャ型の最大プレビュー幅・アスペクト比適合サイズ算出とフッターレイアウトを調整し、`WindowCaptureService` でキャプチャ画像外周の透明余白をトリミングするよう改善 ([PR #113](https://github.com/sawarame/Wintch/pull/113))
 - **ステージマネージャ型のグループ代表アプリアイコン集約**: ステージマネージャ型でアプリグルーピング ON かつ同一アプリに 2 枚以上ウィンドウがある場合、各カード左下の個別アイコンを省略してグループ枠の左下角へ代表アプリアイコン（通知バッジ付き）を 1 つに集約表示するよう改善 ([PR #109](https://github.com/sawarame/Wintch/pull/109), [Issue #108](https://github.com/sawarame/Wintch/issues/108))
 
 ## [v0.6.0] - 2026-12-05
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.0) | Tag: `v0.6.0`）
 
 ### Added
-
 - **ステージマネージャ型表示形式**: 通常スイッチャーおよび検索ランチャーの双方に、画面左端の透過グラデーション背景上へ 3D パース付きウィンドウキャプチャ・左下アプリアイコン重ね・タイトルカプセル（ランチャー時は独立フロート検索バーおよび起動候補カード）を縦 1 列で浮かせて表示するオプトインの「ステージマネージャ型」表示形式を追加（アプリグルーピング・ホバー反応・Reduce Motion・5 言語ローカライズ対応） ([PR #105](https://github.com/sawarame/Wintch/pull/105), [Issue #104](https://github.com/sawarame/Wintch/issues/104))
 - **フォーカス遷移ピンポイントキャプチャ更新**: キャプチャ系表示形式が有効な状態で、アクティブ通常ウィンドウの遷移（アクティブ化・離脱）を検知し、デバウンス集約（`WindowFocusCaptureAccumulator`）と `onScreenOnly` 保護付きで最大 2 枚のサムネイルをピンポイント最新化する機能を追加 ([PR #103](https://github.com/sawarame/Wintch/pull/103), [Issue #102](https://github.com/sawarame/Wintch/issues/102))
 
 ### Changed
-
 - **キャプチャ未取得プレースホルダーの刷新**: キャプチャを使用する全表示形式（通常スイッチャー「キャプチャ表示型」、ステージマネージャ型、検索ランチャー「キャプチャ表示型」）において、サムネイル未取得・画面収録権限未許可時のプレースホルダーを共通の静止型 macOS ウィンドウ風スケルトンスクリーン（`WindowCaptureSkeletonView`、`.standard` / `.compact` 2 密度・ライト／ダーク両対応）へ刷新 ([PR #107](https://github.com/sawarame/Wintch/pull/107), [Issue #106](https://github.com/sawarame/Wintch/issues/106))
 
 ## [v0.5.6] - 2026-12-04
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.5.6) | Tag: `v0.5.6`）
 
 ### Added
-
 - **アプリ通知バッジ表示**: 既存のアクセシビリティ権限のみで macOS Dock（`com.apple.dock`）からアプリ単位の通知バッジ（`AXStatusLabel`）を非同期取得し、通常スイッチャー（リスト型・アイコン型・キャプチャ表示型）および検索ランチャーへ表示する機能（設定画面「一般」での ON/OFF 切替・5 言語ローカライズ対応）と、Dock 風のサイズ・余白調整およびクランプ表示を追加 ([PR #98](https://github.com/sawarame/Wintch/pull/98), [PR #99](https://github.com/sawarame/Wintch/pull/99), [Issue #96](https://github.com/sawarame/Wintch/issues/96))
 
 ### Fixed
-
 - **ウィンドウフィルタ（メール）**: macOS 標準の「メール」アプリ（`com.apple.mail`）で全ウィンドウを閉じた後も、画面外に残留する未表示の `420×632pt` 内部補助ウィンドウ等が「`(タイトルなし)`」のゴースト候補として通常スイッチャー・検索ランチャーに残る不具合を修正 ([PR #101](https://github.com/sawarame/Wintch/pull/101), [Issue #100](https://github.com/sawarame/Wintch/issues/100))
 
 ## [v0.5.5] - 2026-12-04
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.5.5) | Tag: `v0.5.5`）
 
 ### Fixed
-
 - **ウィンドウフィルタ／Electron アプリ対応**: Notion（`notion.id`）をはじめとする Electron 製アプリケーション全般で、ウィンドウ閉鎖後にオフスクリーン `CGWindow` が残留して通常スイッチャーおよび検索ランチャーから消えない問題を修正（`Electron Framework.framework` による自動識別・プロファイル統合、および同期 AX 再検証時の古いメニューキャッシュ利用抑止を導入） ([PR #95](https://github.com/sawarame/Wintch/pull/95), [Issue #84](https://github.com/sawarame/Wintch/issues/84))
 
 ## [v0.5.4] - 2026-12-03
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.5.4) | Tag: `v0.5.4`）
 
 ### Changed
-
 - **キャプチャ表示型 UI**: 通常スイッチャーの「キャプチャ表示型」で、グルーピング ON/OFF 共通で小型アプリアイコンとアプリ名をカード上部の見出しへ統一し、グルーピング ON 時の複数ウィンドウグループでは行セグメントごとに背面枠上部へ 1 つに集約表示するよう改善 ([PR #94](https://github.com/sawarame/Wintch/pull/94), [Issue #93](https://github.com/sawarame/Wintch/issues/93))
 
 ## [v0.5.3] - 2026-12-02
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.5.3) | Tag: `v0.5.3`）
 
 ### Added
-
 - **ファイルドラッグ中の Tab スイッチャー**: ファイルドラッグ中に修飾キーなしで `Tab`（および `Shift + Tab`）キーのみを使って通常スイッチャーを起動・候補選択し、`Space` / `Return` でドラッグセッションを維持したまま対象ウィンドウを最前面化してドロップできる機能を追加 ([PR #92](https://github.com/sawarame/Wintch/pull/92), [Issue #91](https://github.com/sawarame/Wintch/issues/91))
 
 ### Fixed
-
 - **ウィンドウフィルタ（Xcode）**: Xcode（`com.apple.dt.Xcode`）でプロジェクトウィンドウが 1 枚のみの場合でも未表示の `800×800` 裏方ウィンドウが「`(タイトルなし)`」のゴースト候補として表示される不具合を修正 ([PR #90](https://github.com/sawarame/Wintch/pull/90), [Issue #89](https://github.com/sawarame/Wintch/issues/89))
 
 ## [v0.5.2] - 2026-12-02
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.5.2) | Tag: `v0.5.2`）
 
 ### Fixed
-
 - **ウィンドウキャプチャ**: キャプチャ表示型（通常スイッチャー・検索ランチャー）で短時間のパネル表示から別操作スペースへ切り替えた際、直前まで操作していた切り替え元ウィンドウのサムネイルが最新化されない不具合を修正（切替直前に最新キャプチャ完了を待機） ([PR #88](https://github.com/sawarame/Wintch/pull/88), [Issue #87](https://github.com/sawarame/Wintch/issues/87))
 
 ## [v0.5.1] - 2026-12-02
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.5.1) | Tag: `v0.5.1`）
 
 ### Fixed
-
 - **ウィンドウフィルタ（カレンダー）**: macOS 標準の「カレンダー」アプリ（`com.apple.iCal`）を開いた際に、未表示の裏方ウィンドウが「`(タイトルなし)`」のゴースト候補として表示される不具合を修正 ([PR #86](https://github.com/sawarame/Wintch/pull/86), [Issue #85](https://github.com/sawarame/Wintch/issues/85))
 
 ## [v0.5.0] - 2026-11-28
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.5.0) | Tag: `v0.5.0`）
 
 ### Added
-
 - **タイトル省略位置の設定**: スイッチャーおよび検索ランチャーで長いウィンドウタイトルを表示する際の省略位置（「途中を省略（デフォルト）」／「末尾を省略」）を設定画面から選択・即時反映・永続化できる機能を追加 ([PR #83](https://github.com/sawarame/Wintch/pull/83), [Issue #40](https://github.com/sawarame/Wintch/issues/40))
 
 ### Changed
-
 - **グルーピング表示レイアウト**: 通常スイッチャーの「キャプチャ表示型」「アイコン型」でグルーピング ON 時の表示を縦型リスト切替から固定グリッド維持へ変更し、複数ウィンドウを持つアプリのみを背面枠で視覚的にまとめるよう刷新 ([PR #80](https://github.com/sawarame/Wintch/pull/80), [Issue #79](https://github.com/sawarame/Wintch/issues/79))
 
 ### Removed
-
 - **バックグラウンド自動キャプチャ**: キャプチャ表示型におけるパネル非表示時のバックグラウンド自動取得およびパネル閉鎖後の継続取得を廃止し、キャッシュ保護機構を維持したままパネル表示中のみの取得方式へ戻した ([PR #78](https://github.com/sawarame/Wintch/pull/78), [Issue #77](https://github.com/sawarame/Wintch/issues/77))
 
 ### Fixed
-
 - **別スペースウィンドウの終了操作**: 同一アプリの別操作スペースにあるウィンドウを修飾キー + `Q` で閉じた際、一覧から消えるだけで実際には閉じられない不具合と生存判定を修正 ([PR #82](https://github.com/sawarame/Wintch/pull/82), [Issue #81](https://github.com/sawarame/Wintch/issues/81))
 
 ## [v0.4.9] - 2026-11-28
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.4.9) | Tag: `v0.4.9`）
 
 ### Fixed
-
 - **ウィンドウキャプチャ**: フルスクリーン等の操作スペース切替後に全面透明な画像がキャッシュへ上書きされ、サムネイルが空枠になる不具合を修正 ([PR #76](https://github.com/sawarame/Wintch/pull/76), [Issue #75](https://github.com/sawarame/Wintch/issues/75))
 
 ## [v0.4.8] - 2026-11-27
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.4.8) | Tag: `v0.4.8`）
 
 ### Added
-
 - **ウィンドウキャプチャ更新**: キャプチャ表示型（通常スイッチャー・検索ランチャー）で起動直後の全ウィンドウ一括取得と、イベント駆動および定期バックグラウンド更新を追加 ([PR #74](https://github.com/sawarame/Wintch/pull/74), [Issue #73](https://github.com/sawarame/Wintch/issues/73))
 
 ## [v0.4.7] - 2026-11-27
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.4.7) | Tag: `v0.4.7`）
 
 ### Fixed
-
 - **パネルサイズ計算**: v0.4.6 での `NSHostingView.sizingOptions` 無効化に起因して、スイッチャーおよび検索ランチャーの初期表示時にパネル枠が見切れる不具合を修正 ([PR #72](https://github.com/sawarame/Wintch/pull/72), [Issue #71](https://github.com/sawarame/Wintch/issues/71))
 
 ## [v0.4.6] - 2026-11-26
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.4.6) | Tag: `v0.4.6`）
 
 ### Fixed
-
 - **検索ランチャー／パネルリサイズ**: 検索ランチャーでの日本語 IME 変換中などに発生する SwiftUI レイアウト・リサイズの無限ループを防止 ([PR #70](https://github.com/sawarame/Wintch/pull/70), [Issue #69](https://github.com/sawarame/Wintch/issues/69))
 
 ## [v0.4.5] - 2026-11-26
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.4.5) | Tag: `v0.4.5`）
 
 ### Added
-
 - **ウィンドウキャプチャ事前取得**: キャプチャ表示型で未フォーカス・別操作スペース向けサムネイルのイベント駆動による事前取得および継続取得を追加 ([PR #68](https://github.com/sawarame/Wintch/pull/68), [Issue #67](https://github.com/sawarame/Wintch/issues/67))
 - **紹介ページ（GitHub Pages）**: 外部依存ゼロ・5 言語対応のアプリ紹介ランディングページを `docs/` 配下に追加 ([PR #64](https://github.com/sawarame/Wintch/pull/64), [Issue #61](https://github.com/sawarame/Wintch/issues/61))
 
 ### Fixed
-
 - **ウィンドウ終了時のローディング制御**: 修飾キー + `Q` によるウィンドウ／アプリ終了に時間がかかる場合、終了完了までローディング表示を維持し、完了後にリアルタイムで一覧から除外するよう修正 ([PR #66](https://github.com/sawarame/Wintch/pull/66), [Issue #65](https://github.com/sawarame/Wintch/issues/65))
 
 ## [v0.4.3] - 2026-11-25
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.4.3) | Tag: `v0.4.3`）
 
 ### Changed
-
 - **メニューバー表示設定**: メニューバーのドロップダウンメニューで、通常スイッチャーと検索ランチャーの表示設定・グルーピング設定の入り口（サブメニュー）を個別に分離 ([PR #63](https://github.com/sawarame/Wintch/pull/63), [Issue #59](https://github.com/sawarame/Wintch/issues/59))
 
 ## [v0.4.2] - 2026-11-25
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.4.2) | Tag: `v0.4.2`）
 
 ### Changed
-
 - **一覧パネルの横幅拡大**: 検索ランチャーおよび通常スイッチャー一覧の横幅を拡大し、長いウィンドウタイトル・アプリ名・サムネイル付き行の視認性を向上 ([PR #62](https://github.com/sawarame/Wintch/pull/62), [Issue #60](https://github.com/sawarame/Wintch/issues/60))
 
 ## [v0.4.1] - 2026-11-24
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.4.1) | Tag: `v0.4.1`）
 
 ### Added
-
 - **終了処理中スピナー**: 修飾キー + `Q` でウィンドウ／アプリを閉じる際、完了まで対象項目に円形スピナーアニメーションを表示する機能を追加 ([PR #58](https://github.com/sawarame/Wintch/pull/58), [Issue #55](https://github.com/sawarame/Wintch/issues/55))
 
 ### Changed
-
 - **パネル配置と一覧表示範囲**: 通常スイッチャーおよび検索ランチャーの表示位置をディスプレイ上部寄りに調整し、ディスプレイサイズに応じて一覧の最大表示範囲を拡大 ([PR #57](https://github.com/sawarame/Wintch/pull/57), [Issue #56](https://github.com/sawarame/Wintch/issues/56))
 
 ## [v0.4.0] - 2026-11-23
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.4.0) | Tag: `v0.4.0`）
 
 ### Added
-
 - **自動バージョンアップ**: 外部依存ゼロで動作するオプトインの起動時自動アップデート確認、設定画面からの手動確認、更新確認ダイアログ、およびコード署名・Team ID 検証付きの安全なアプリ内更新機能を追加 ([PR #54](https://github.com/sawarame/Wintch/pull/54), [Issue #52](https://github.com/sawarame/Wintch/issues/52))
 - **多言語対応（5 言語）**: 日本語・英語・中国語（簡体字／繁体字）・韓国語の UI ローカライズ、設定画面「一般」からの再起動不要な即時言語切替、および中国語・韓国語 macOS 環境での「ウィンドウ」メニュー認識を追加 ([PR #53](https://github.com/sawarame/Wintch/pull/53), [Issue #50](https://github.com/sawarame/Wintch/issues/50))
 - **アプリ別グルーピング**: 通常スイッチャーおよび検索ランチャーの双方に、ウィンドウをアプリケーション単位でまとめるグルーピング表示機能（それぞれ独立した ON/OFF 設定対応）を追加 ([PR #51](https://github.com/sawarame/Wintch/pull/51), [Issue #49](https://github.com/sawarame/Wintch/issues/49))
 
 ## [v0.3.0] - 2026-11-22
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.3.0) | Tag: `v0.3.0`）
 
 ### Added
-
 - **検索ランチャーの表示形式選択**: 検索ランチャーでも「リスト型」と「キャプチャ表示型」を通常スイッチャーとは独立して選択・永続化できる機能を追加 ([PR #47](https://github.com/sawarame/Wintch/pull/47), [Issue #45](https://github.com/sawarame/Wintch/issues/45))
 - **アイコン型スイッチャー**: 画面収録権限を使わずに大きなアプリアイコンとタイトルをタイル状に並べる通常スイッチャー第 3 の表示形式「アイコン型」を追加 ([PR #46](https://github.com/sawarame/Wintch/pull/46), [Issue #41](https://github.com/sawarame/Wintch/issues/41))
 - **メニューバーからの表示形式切替**: メニューバーのドロップダウンメニューから通常スイッチャーの表示形式を直接切り替えられる機能を追加 ([PR #44](https://github.com/sawarame/Wintch/pull/44), [Issue #42](https://github.com/sawarame/Wintch/issues/42))
 
 ### Changed
-
 - **設定画面の刷新**: 設定画面を左サイドバー付きの 4 メニュー構成（一般・スイッチャー・ランチャー・システム）へ刷新し、従来の「Wintchについて」独立画面を「システム」メニューへ統合 ([PR #48](https://github.com/sawarame/Wintch/pull/48), [Issue #43](https://github.com/sawarame/Wintch/issues/43))
 
 ## [v0.2.8] - 2026-11-21
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.2.8) | Tag: `v0.2.8`）
 
 ### Added
-
 - **DMG リリース配布**: リリースワークフローで Developer ID 署名・Apple 公証・Staple 済みの `.dmg` インストーラー（`Wintch.app` と `/Applications` シンボリックリンク同梱）を生成して GitHub Release へ添付する機能を追加 ([PR #35](https://github.com/sawarame/Wintch/pull/35), [Issue #31](https://github.com/sawarame/Wintch/issues/31))
 
 ### Changed
-
 - **ウィンドウ切替の高速化**: `WindowService` の同期 AX IPC 連発を排除し、バックグラウンド処理を並列化して長時間使用時のウィンドウ切替遅延を改善 ([PR #38](https://github.com/sawarame/Wintch/pull/38), [Issue #36](https://github.com/sawarame/Wintch/issues/36))
 
 ### Fixed
-
 - **ウィンドウフィルタ（Gemini）**: Gemini アプリ（`com.google.GeminiMacOS`）のウィンドウをすべて閉じた後もスイッチャーおよび検索ランチャーから消えない不具合を修正 ([PR #39](https://github.com/sawarame/Wintch/pull/39), [Issue #37](https://github.com/sawarame/Wintch/issues/37))
 
 ## [v0.2.7] - 2026-11-18
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.2.7) | Tag: `v0.2.7`）
 
 ### Fixed
-
 - **閉鎖済みキャッシュウィンドウ除外**: AX 不在かつ生存 `CGWindow` が存在しない閉鎖済みキャッシュウィンドウがスイッチャーへ残存する経路を修正 ([PR #34](https://github.com/sawarame/Wintch/pull/34), [Issue #33](https://github.com/sawarame/Wintch/issues/33))
 - **ウィンドウフィルタ（Figma）**: Figma（`com.figma.Desktop`）の全ウィンドウ閉鎖後に未表示のフローティング補助 `CGWindow` が残留してスイッチャーから消えない問題を修正 ([PR #32](https://github.com/sawarame/Wintch/pull/32), [Issue #30](https://github.com/sawarame/Wintch/issues/30))
 - **ウィンドウフィルタ（Chrome）**: Google Chrome で全タブを閉じてウィンドウを閉じた後に空の表示がスイッチャーおよび検索ランチャーに残る不具合を修正 ([PR #29](https://github.com/sawarame/Wintch/pull/29), [Issue #27](https://github.com/sawarame/Wintch/issues/27))
 
 ## [v0.2.6] - 2026-11-17
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.2.6) | Tag: `v0.2.6`）
 
 ### Removed
-
 - **権限未許可バナー内の設定リンク**: ホールド式スイッチャーのキャプチャ表示型で画面収録権限が未許可のときに表示されていた操作不能な「設定を開く」リンクボタンを削除 ([PR #24](https://github.com/sawarame/Wintch/pull/24), [Issue #23](https://github.com/sawarame/Wintch/issues/23))
 
 ### Fixed
-
 - **一覧スクロール追従**: 検索ランチャーおよびリスト型スイッチャーで候補選択を移動した際にリストが自動スクロール追従しない不具合を修正 ([PR #26](https://github.com/sawarame/Wintch/pull/26), [Issue #25](https://github.com/sawarame/Wintch/issues/25))
 - **アクセシビリティ権限誘導ダイアログ**: 補足説明文が途中で省略記号（`...`）になって途切れるレイアウト不具合を修正 ([PR #22](https://github.com/sawarame/Wintch/pull/22), [Issue #19](https://github.com/sawarame/Wintch/issues/19))
 
 ## [v0.2.5] - 2026-11-17
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.2.5) | Tag: `v0.2.5`）
 
 ### Fixed
-
 - **設定画面の最前面表示**: メニューバー起点で開いた設定画面等が他アプリウィンドウの背後に隠れてしまう不具合を修正 ([PR #21](https://github.com/sawarame/Wintch/pull/21), [Issue #18](https://github.com/sawarame/Wintch/issues/18))
 - **キャプチャキャッシュ整合性**: キャプチャ表示型スイッチャーの長時間利用時に取得済みサムネイルが消失する不具合を修正し、キャッシュ整合性を改善 ([PR #20](https://github.com/sawarame/Wintch/pull/20), [Issue #16](https://github.com/sawarame/Wintch/issues/16))
 - **セキュア入力対応**: ブラウザのパスワード入力欄などセキュア入力フォーカス中にショートカットが起動不能になる問題を、Carbon ホットキー（`RegisterEventHotKey`）併用と一時アクティブ化で修正 ([PR #17](https://github.com/sawarame/Wintch/pull/17), [Issue #15](https://github.com/sawarame/Wintch/issues/15))
 
 ## [v0.2.4] - 2026-11-16
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.2.4) | Tag: `v0.2.4`）
 
 ### Fixed
-
 - **Chrome 複数ウィンドウ切替**: Google Chrome で複数ウィンドウを開いている際の補助 `CGWindow` 誤紐付けと別操作スペースへの遷移失敗を修正 ([PR #14](https://github.com/sawarame/Wintch/pull/14), [Issue #13](https://github.com/sawarame/Wintch/issues/13))
 
 ## [v0.2.3] - 2026-11-16
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.2.3) | Tag: `v0.2.3`）
 
 ### Fixed
-
 - **検索ランチャー起動クラッシュと開発版分離**: 検索ランチャーから未起動アプリを起動した直後に発生する MainActor クラッシュを修正し、ローカル開発ビルドを `Wintch_dev`（`dev.wintch.Wintch.dev`）として配布版（`Wintch`）と識別・共存できるよう分離 ([PR #12](https://github.com/sawarame/Wintch/pull/12))
 
 ## [v0.2.2] - 2026-11-15
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.2.2) | Tag: `v0.2.2`）
 
 ### Added
-
 - **ウィンドウ 0 件時の検索ランチャー起動**: 開いている通常ウィンドウが 0 件の状態でも検索ランチャーを起動してアプリ起動ランチャーとして利用できるよう対応し、最後のウィンドウを閉じた後もパネルを維持するよう改善 ([PR #11](https://github.com/sawarame/Wintch/pull/11))
 
 ## [v0.2.1] - 2026-11-15
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.2.1) | Tag: `v0.2.1`）
 
 ### Changed
-
 - **検索ランチャー UX 改善**: 検索ランチャー起動時の初期フォーカスを 1 番目に変更し、検索入力欄プレースホルダーの視認性を改善 ([PR #9](https://github.com/sawarame/Wintch/pull/9))
 
 ### Fixed
-
 - **アプリ別ウィンドウプロファイル導入**: アプリ別ウィンドウプロファイル機構を導入し、macOS 標準「メモ」アプリ等で発生する非表示補助ウィンドウの重複表示を除外 ([PR #10](https://github.com/sawarame/Wintch/pull/10))
 
 ## [v0.2.0] - 2026-11-15
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.2.0) | Tag: `v0.2.0`）
 
 ### Added
-
 - **キャプチャ表示型スイッチャー**: 通常スイッチャーにオプトインの「キャプチャ表示型（`ScreenCaptureKit` によるメモリ内サムネイルプレビュー）」を追加し、別操作スペースを含む同一アプリの複数ウィンドウ対応を強化 ([PR #8](https://github.com/sawarame/Wintch/pull/8))
 - **検索ランチャーのアプリ起動候補**: 検索ランチャーで検索語を入力した際、既存ウィンドウ候補の下部に未表示のインストール済みアプリを起動候補として併用表示する機能を追加 ([PR #7](https://github.com/sawarame/Wintch/pull/7))
 - **ウィンドウ／アプリ終了操作**: 通常スイッチャーおよび検索ランチャーから選択中のウィンドウ（同アプリ最後の 1 枚ならアプリ本体）をスイッチャー修飾キー + `Q` で閉じられる機能を追加 ([PR #6](https://github.com/sawarame/Wintch/pull/6))
 
 ## [v0.1.1] - 2026-11-15
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.1.1) | Tag: `v0.1.1`）
 
 ### Added
-
 - **検索ランチャー内の通常ショートカット移動**: 検索ランチャー起動中に通常スイッチャーのショートカット（順方向／逆方向）で候補を「次へ」「前へ」循環移動できるよう対応 ([PR #4](https://github.com/sawarame/Wintch/pull/4), [PR #5](https://github.com/sawarame/Wintch/pull/5))
 
 ## [v0.1.0] - 2026-11-14
-
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.1.0) | Tag: `v0.1.0`）
 
 ### Added
-
 - **リリース基盤とバージョン確認**: セマンティックバージョニング（`VERSION`）の一元管理、GitHub Actions による自動テスト・タグリリース公開ワークフロー、およびメニューバーからの「Wintchについて」画面を追加 ([PR #3](https://github.com/sawarame/Wintch/pull/3))
 - **検索ランチャーとショートカットレコーダー**: トグル式のウィンドウ検索ランチャーモード（デフォルト `Option + Space`、スペース区切り AND ファジー検索）およびキャプチャ式ショートカット設定（双方向競合防止付き）を追加 ([PR #2](https://github.com/sawarame/Wintch/pull/2))
 - **Wintch MVP 初回実装**: macOS 14.0+ 向け軽量ウィンドウ単位スイッチャー（デフォルト `Option + Tab`、画面収録権限不要のリスト表示、複数スペース横断切り替え、MRU＋Z オーダーソート、メニューバー常駐、`scripts/build-app.sh`、ユニットテストおよびドキュメント）を実装 ([PR #1](https://github.com/sawarame/Wintch/pull/1))
