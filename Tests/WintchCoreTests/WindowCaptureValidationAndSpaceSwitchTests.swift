@@ -342,10 +342,7 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
         #expect(captureService.capturedRequestWindowIDs.isEmpty)
 
         // 2 回目のスペース切替からクールダウン（160ms）経過後に 1 回だけ安全に発火する
-        let completionDeadline = ContinuousClock.now + .seconds(1)
-        while captureService.capturedRequestWindowIDs.isEmpty && ContinuousClock.now < completionDeadline {
-            try? await Task.sleep(for: .milliseconds(20))
-        }
+        await Self.waitUntil { !captureService.capturedRequestWindowIDs.isEmpty }
         #expect(captureService.capturedRequestWindowIDs == [[200, 100]])
         #expect(captureService.capturedRequestOnScreenOnlyFlags == [true])
         _ = viewModel
@@ -372,20 +369,18 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
             windowCaptureService: captureService,
             normalDisplayStyle: .stageManager,
             focusCaptureDebounceDuration: .milliseconds(30),
-            spaceChangeCaptureCooldownDuration: .seconds(2)
+            // 並列テスト実行時の MainActor 混雑と明確に区別できるよう、クールダウンを十分長く設定する
+            spaceChangeCaptureCooldownDuration: .seconds(60)
         )
 
         let startedAt = ContinuousClock.now
         windowService.simulateActiveSpaceDidChange()
         windowService.simulateActiveWindowChanged(previousCGWindowID: 10, currentCGWindowID: 20)
 
-        // クールダウン（2 秒）を待たずに通常デバウンス完了で発火することをポーリング待機で決定的に検証する
-        let deadline = startedAt + .milliseconds(800)
-        while captureService.capturedRequestWindowIDs.isEmpty && ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(20))
-        }
+        // 長いクールダウン（60 秒）を待たずに通常デバウンス完了で発火することを決定的に検証する
+        await Self.waitUntil { !captureService.capturedRequestWindowIDs.isEmpty }
         #expect(captureService.capturedRequestWindowIDs == [[20, 10]])
-        #expect(startedAt.duration(to: ContinuousClock.now) < .seconds(1))
+        #expect(startedAt.duration(to: ContinuousClock.now) < .seconds(45))
         _ = viewModel
     }
 
@@ -447,10 +442,7 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
 
         // 1. パネルを開くと初回キャプチャで部分見切れとなり、待機後に 1 回だけ自動リトライされて画像が反映される
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
-        let retryDeadline = ContinuousClock.now + .seconds(1)
-        while captureService.capturedRequestWindowIDs.count < 2 && ContinuousClock.now < retryDeadline {
-            try? await Task.sleep(for: .milliseconds(20))
-        }
+        await Self.waitUntil { captureService.capturedRequestWindowIDs.count >= 2 }
         // さらに少し待機しても 3 回目以降の無限リトライが発生しないことを確認する
         try? await Task.sleep(for: .milliseconds(100))
 
@@ -475,10 +467,7 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
             partialClipRetryDelay: .milliseconds(180)
         )
         viewModelForCancel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
-        let initialDeadline = ContinuousClock.now + .seconds(1)
-        while captureService.capturedRequestWindowIDs.isEmpty && ContinuousClock.now < initialDeadline {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        await Self.waitUntil { !captureService.capturedRequestWindowIDs.isEmpty }
         viewModelForCancel.cancel(reason: .cancelled)
         try? await Task.sleep(for: .milliseconds(250))
 
@@ -490,13 +479,30 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
         invocationCount = 0
 
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
-        let reduceMotionInitialDeadline = ContinuousClock.now + .seconds(1)
-        while captureService.capturedRequestWindowIDs.isEmpty && ContinuousClock.now < reduceMotionInitialDeadline {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        await Self.waitUntil { !captureService.capturedRequestWindowIDs.isEmpty }
         try? await Task.sleep(for: .milliseconds(120))
 
         #expect(captureService.capturedRequestWindowIDs == [[501]])
         viewModel.cancel(reason: .cancelled)
+    }
+
+    /// 非同期条件が成立するまで、並列実行時の MainActor 混雑を考慮して最小確認回数と上限時間付きで待機する
+    /// - Parameters:
+    ///   - timeout: 最大待機時間（既定値は 25 秒）
+    ///   - minimumAttempts: タイムアウト判定前に必ず確保する最小確認回数（既定値は 30 回）
+    ///   - condition: 成立判定クロージャ
+    @MainActor
+    private static func waitUntil(
+        timeout: Duration = .seconds(25),
+        minimumAttempts: Int = 30,
+        condition: @MainActor () -> Bool
+    ) async {
+        let deadline = ContinuousClock.now + timeout
+        var attempts = 0
+        // 並列実行時に MainActor が一時混雑しても、最低限の切り替え機会を確保してからタイムアウト判定する
+        while !condition() && (attempts < minimumAttempts || ContinuousClock.now < deadline) {
+            attempts += 1
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 }
