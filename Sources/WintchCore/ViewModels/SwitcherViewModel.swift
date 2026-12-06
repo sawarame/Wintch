@@ -1023,19 +1023,66 @@ public final class SwitcherViewModel {
                 return
             }
 
-            let targetIDs = self.focusCaptureAccumulator.consumeTargetWindowIDs()
+            let isSystemStageManagerEnabled = self.windowService.isSystemStageManagerEnabled()
+            // macOS ステージマネージャ ON 時は切り替え元ウィンドウが左側サムネイル列へ自動退避して
+            // 既存キャッシュを汚染し得るため、新しく中央でアクティブになったウィンドウのみを対象とする
+            let targetIDs = self.focusCaptureAccumulator.consumeTargetWindowIDs(
+                includeOriginWindow: !isSystemStageManagerEnabled
+            )
             guard !targetIDs.isEmpty else { return }
 
             Self.captureLogger.debug(
-                "フォーカス遷移契機キャプチャ開始: targetCount=\(targetIDs.count)"
+                "フォーカス遷移契機キャプチャ開始: targetCount=\(targetIDs.count) stageManager=\(isSystemStageManagerEnabled)"
             )
+            var retryCandidateIDs: [UInt32] = []
             await windowCaptureService.captureThumbnails(
                 for: targetIDs,
                 maxPixelSize: maxPixelSize,
                 onScreenOnly: true,
                 onCaptured: { _, _ in },
-                onAttemptFinished: nil
+                onAttemptFinished: nil,
+                onPartialClipDetected: { windowID in
+                    if !retryCandidateIDs.contains(windowID) {
+                        retryCandidateIDs.append(windowID)
+                    }
+                }
             )
+
+            // 視覚効果あり環境でステージマネージャ移動アニメーション中の傾き・見切れフレームを検知した場合は、
+            // 短い待機後に最大 1 回のみ再撮影を試行して正面画像をキャッシュする
+            if !retryCandidateIDs.isEmpty,
+               !Task.isCancelled,
+               self.focusCaptureGeneration == generation,
+               self.mode == .inactive,
+               self.pendingActivationTask == nil,
+               self.usesCaptureDisplayStyle,
+               !self.windowService.isReduceMotionEnabled(),
+               self.permissionService.currentStatus() == .granted,
+               self.screenRecordingPermissionService?.currentStatus() == .granted {
+                let retryDelay = self.partialClipRetryDelay
+                if retryDelay > .zero {
+                    try? await Task.sleep(for: retryDelay)
+                }
+                if !Task.isCancelled,
+                   self.focusCaptureGeneration == generation,
+                   self.mode == .inactive,
+                   self.pendingActivationTask == nil,
+                   self.usesCaptureDisplayStyle,
+                   self.permissionService.currentStatus() == .granted,
+                   self.screenRecordingPermissionService?.currentStatus() == .granted {
+                    Self.captureLogger.debug(
+                        "フォーカス遷移契機キャプチャの 1 回限定リトライ開始: targetCount=\(retryCandidateIDs.count)"
+                    )
+                    await windowCaptureService.captureThumbnails(
+                        for: retryCandidateIDs,
+                        maxPixelSize: maxPixelSize,
+                        onScreenOnly: true,
+                        onCaptured: { _, _ in },
+                        onAttemptFinished: nil,
+                        onPartialClipDetected: nil
+                    )
+                }
+            }
 
             guard !Task.isCancelled,
                   self.focusCaptureGeneration == generation,
@@ -1641,6 +1688,8 @@ public final class SwitcherViewModel {
         let capturedGeneration = presentationGeneration
         let refreshGeneration = captureRefreshGeneration
         let maxPixelSize = currentCaptureMaxPixelSize
+        // macOS ステージマネージャ ON 時は左側サムネイル列へ退避中の未キャッシュ画面外ウィンドウを撮影しない
+        let isSystemStageManagerEnabled = windowService.isSystemStageManagerEnabled()
 
         captureRefreshTask = Task { @MainActor [weak self] in
             defer {
@@ -1655,7 +1704,7 @@ public final class SwitcherViewModel {
             await windowCaptureService.captureThumbnails(
                 for: targetIDs,
                 maxPixelSize: maxPixelSize,
-                onScreenOnly: false,
+                onScreenOnly: isSystemStageManagerEnabled,
                 onCaptured: { [weak self] windowID, image in
                     guard let self,
                           !Task.isCancelled,

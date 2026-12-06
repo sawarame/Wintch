@@ -223,6 +223,12 @@ public final class WindowService: WindowServicing {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
+    /// macOS のステージマネージャ機能が現在有効かどうかを公開 API（`UserDefaults`）経由で返す
+    /// - Returns: OS のステージマネージャが ON の場合は true
+    public func isSystemStageManagerEnabled() -> Bool {
+        UserDefaults(suiteName: "com.apple.WindowManager")?.bool(forKey: "GloballyEnabled") ?? false
+    }
+
     /// 現在の全ディスプレイの矩形一覧（CoreGraphics 座標系）を返す
     /// - Returns: ディスプレイ矩形配列
     public func currentDisplayBounds() -> [WindowBounds] {

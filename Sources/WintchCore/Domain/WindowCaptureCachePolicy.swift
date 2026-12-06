@@ -67,13 +67,14 @@ public struct WindowFocusCaptureAccumulator: Equatable, Sendable {
     }
 
     /// 集約済みのキャプチャ対象ウィンドウ ID 配列（最新アクティブ優先 → 離脱元）を返し、内部状態をリセットする
-    /// - Returns: 重複排除済みの対象 CoreGraphics ウィンドウ ID 配列（最大 2 件）
-    public mutating func consumeTargetWindowIDs() -> [UInt32] {
+    /// - Parameter includeOriginWindow: 離脱元ウィンドウ（`originWindowID`）を含める場合は true（macOS ステージマネージャ ON 時など離脱元が左側サムネイル列へ退避する環境では false を指定）
+    /// - Returns: 重複排除済みの対象 CoreGraphics ウィンドウ ID 配列（最大 2 件、`includeOriginWindow == false` 時は最大 1 件）
+    public mutating func consumeTargetWindowIDs(includeOriginWindow: Bool = true) -> [UInt32] {
         var targets: [UInt32] = []
         if let latestActiveWindowID {
             targets.append(latestActiveWindowID)
         }
-        if let originWindowID, originWindowID != latestActiveWindowID {
+        if includeOriginWindow, let originWindowID, originWindowID != latestActiveWindowID {
             targets.append(originWindowID)
         }
         reset()

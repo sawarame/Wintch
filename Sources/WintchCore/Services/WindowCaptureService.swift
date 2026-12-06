@@ -69,6 +69,9 @@ public final class WindowCaptureService: WindowCaptureServicing {
     /// 画面外クリップ・部分見切れフレーム検知時に用いる失敗理由識別子
     nonisolated static let partiallyClippedFailureReason = "partiallyClipped"
 
+    /// macOS ステージマネージャ左側サムネイル（3D 傾き・縮小）検知時に用いる失敗理由識別子
+    nonisolated static let stageManagerThumbnailFailureReason = "stageManagerThumbnail"
+
     /// タイムアウト付き非同期レースの状態管理構造体
     private struct TimeoutRaceState: Sendable {
         var didResume = false
@@ -92,6 +95,9 @@ public final class WindowCaptureService: WindowCaptureServicing {
     /// メモリ内サムネイルキャッシュの最大保持件数
     private let maxCacheCount: Int
 
+    /// macOS のステージマネージャ機能が現在有効かどうかを返すプロバイダ（テスト差し替え可能）
+    private let isSystemStageManagerEnabledProvider: @MainActor () -> Bool
+
     /// 実行中プロセス内で ScreenCaptureKit による権限拒否エラーを検知したかどうか
     private var isAccessDeniedInSession = false
 
@@ -111,12 +117,29 @@ public final class WindowCaptureService: WindowCaptureServicing {
     /// - Parameters:
     ///   - screenRecordingPermissionService: 画面収録権限状態を共有するサービス
     ///   - maxCacheCount: メモリ内サムネイルキャッシュの最大保持件数（1 未満は 1 に正規化）
+    ///   - isSystemStageManagerEnabledProvider: macOS のステージマネージャ有効状態を返すプロバイダ（省略時は公開 API `UserDefaults` を参照）
     public init(
         screenRecordingPermissionService: (any ScreenRecordingPermissionServicing)? = nil,
-        maxCacheCount: Int = defaultMaxCacheCount
+        maxCacheCount: Int = defaultMaxCacheCount,
+        isSystemStageManagerEnabledProvider: (@MainActor () -> Bool)? = nil
     ) {
         self.screenRecordingPermissionService = screenRecordingPermissionService
         self.maxCacheCount = max(maxCacheCount, 1)
+        self.isSystemStageManagerEnabledProvider = isSystemStageManagerEnabledProvider ?? {
+            Self.readSystemStageManagerEnabled()
+        }
+    }
+
+    /// 公開 API（`UserDefaults`）経由で macOS のステージマネージャが現在有効かどうかを読み取る
+    /// - Returns: OS のステージマネージャが ON の場合は true
+    nonisolated static func readSystemStageManagerEnabled() -> Bool {
+        UserDefaults(suiteName: "com.apple.WindowManager")?.bool(forKey: "GloballyEnabled") ?? false
+    }
+
+    /// 現在のセッションで macOS のステージマネージャが有効かどうかを返す
+    /// - Returns: OS のステージマネージャが ON の場合は true
+    func isSystemStageManagerEnabled() -> Bool {
+        isSystemStageManagerEnabledProvider()
     }
 
     /// メモリ上のキャッシュから指定ウィンドウのサムネイルを同期取得する
@@ -238,14 +261,19 @@ public final class WindowCaptureService: WindowCaptureServicing {
 
         guard !Task.isCancelled else { return }
 
+        // macOS のステージマネージャ ON 時は起動中の切り替えにも即時追従しつつ、
+        // 左側サムネイル列へ退避した画面外ウィンドウを撮影対象から除外し、3D 傾きサムネイル検知も有効化する
+        let isStageManagerEnabled = isSystemStageManagerEnabled()
+        let effectiveOnScreenOnly = onScreenOnly || isStageManagerEnabled
+
         // 画面表示中（isOnScreen）のウィンドウを優先し、SCShareableContent 取得時点でオフスクリーン化済みの
-        // 既キャッシュウィンドウ（および onScreenOnly 指定時は未キャッシュオフスクリーンも）はスキップする
+        // 既キャッシュウィンドウ（および effectiveOnScreenOnly 指定時は未キャッシュオフスクリーンも）はスキップする
         let isOnScreenByID = shareableWindowsByID.mapValues(\.value.isOnScreen)
         let selection = Self.selectShareableCaptureTargets(
             requestedWindowIDs: cgWindowIDs,
             isOnScreenByID: isOnScreenByID,
             isCached: { hasCachedThumbnail(for: $0) },
-            onScreenOnly: onScreenOnly
+            onScreenOnly: effectiveOnScreenOnly
         )
         let selectedIDSet = Set(selection.orderedWindowIDs)
         if let onAttemptFinished {
@@ -257,7 +285,7 @@ public final class WindowCaptureService: WindowCaptureServicing {
         }
         let orderedTargets = selection.orderedWindowIDs.compactMap { shareableWindowsByID[$0] }
         Self.logger.debug(
-            "キャプチャ開始: requested=\(cgWindowIDs.count) matched=\(orderedTargets.count) onScreen=\(selection.onScreenCount) offScreen=\(selection.offScreenCount) onScreenOnly=\(onScreenOnly) skippedCachedOffScreen=\(selection.skippedCachedOffScreenCount) skippedUncachedOffScreen=\(selection.skippedUncachedOffScreenCount) missing=\(selection.missingCount)"
+            "キャプチャ開始: requested=\(cgWindowIDs.count) matched=\(orderedTargets.count) onScreen=\(selection.onScreenCount) offScreen=\(selection.offScreenCount) onScreenOnly=\(effectiveOnScreenOnly) stageManager=\(isStageManagerEnabled) skippedCachedOffScreen=\(selection.skippedCachedOffScreenCount) skippedUncachedOffScreen=\(selection.skippedUncachedOffScreenCount) missing=\(selection.missingCount)"
         )
         guard !orderedTargets.isEmpty else { return }
 
@@ -275,7 +303,11 @@ public final class WindowCaptureService: WindowCaptureServicing {
                 let target = orderedTargets[nextIndex]
                 nextIndex += 1
                 group.addTask {
-                    await Self.captureSingleWindow(target, maxPixelSize: maxPixelSize)
+                    await Self.captureSingleWindow(
+                        target,
+                        maxPixelSize: maxPixelSize,
+                        detectStageManagerPerspective: isStageManagerEnabled
+                    )
                 }
             }
 
@@ -300,7 +332,11 @@ public final class WindowCaptureService: WindowCaptureServicing {
                     let target = orderedTargets[nextIndex]
                     nextIndex += 1
                     group.addTask {
-                        await Self.captureSingleWindow(target, maxPixelSize: maxPixelSize)
+                        await Self.captureSingleWindow(
+                            target,
+                            maxPixelSize: maxPixelSize,
+                            detectStageManagerPerspective: isStageManagerEnabled
+                        )
                     }
                 }
 
@@ -391,10 +427,12 @@ public final class WindowCaptureService: WindowCaptureServicing {
     /// - Parameters:
     ///   - target: 対象ウィンドウのラッパー
     ///   - maxPixelSize: 出力上限ピクセルサイズ
+    ///   - detectStageManagerPerspective: macOS ステージマネージャの 3D 傾きサムネイル検知を有効にする場合は true
     /// - Returns: 取得結果（成功時は `.captured`、権限拒否時は `.permissionDenied`、失敗・タイムアウト時は `.failed`）
     private nonisolated static func captureSingleWindow(
         _ target: SendableSCWindow,
-        maxPixelSize: CGSize
+        maxPixelSize: CGSize,
+        detectStageManagerPerspective: Bool = false
     ) async -> SingleCaptureResult {
         let windowID = target.value.windowID
         let isOnScreen = target.value.isOnScreen
@@ -442,7 +480,8 @@ public final class WindowCaptureService: WindowCaptureServicing {
                 switch Self.materializeAndValidateCapturedImage(
                     image,
                     expectedWindowSize: expectedWindowSize,
-                    expectedPixelSize: expectedPixelSize
+                    expectedPixelSize: expectedPixelSize,
+                    detectStageManagerPerspective: detectStageManagerPerspective
                 ) {
                 case let .valid(detachedImage):
                     return SingleCaptureResult.captured(windowID, detachedImage)
@@ -509,16 +548,18 @@ public final class WindowCaptureService: WindowCaptureServicing {
     }
 
     /// 取得済み CGImage を OS 管理バッファ（IOSurface 等）から切り離した独立 RGBA ビットマップへ複製し、
-    /// 実質的な可視ピクセルが存在する有効画像かどうか・部分見切れを起こしていないかを検証する
+    /// 実質的な可視ピクセルが存在する有効画像かどうか・部分見切れやステージマネージャ 3D 傾きを起こしていないかを検証する
     /// - Parameters:
     ///   - sourceImage: ScreenCaptureKit 等から返却された元の CGImage
     ///   - expectedWindowSize: 本来のウィンドウサイズ（`SCWindow.frame.size` 等。省略時は部分見切れ検証を行わない）
     ///   - expectedPixelSize: 期待出力ピクセルサイズ（任意）
-    /// - Returns: 有効な独立 CGImage（`.valid`）またはサイズ不正・複製失敗・全面透明・部分見切れによる失敗理由（`.invalid`）
+    ///   - detectStageManagerPerspective: macOS ステージマネージャの 3D 傾き（台形）サムネイル検知を有効にする場合は true（既定値は false）
+    /// - Returns: 有効な独立 CGImage（`.valid`）またはサイズ不正・複製失敗・全面透明・部分見切れ・ステージマネージャ傾きによる失敗理由（`.invalid`）
     nonisolated static func materializeAndValidateCapturedImage(
         _ sourceImage: CGImage,
         expectedWindowSize: CGSize? = nil,
-        expectedPixelSize: CGSize? = nil
+        expectedPixelSize: CGSize? = nil,
+        detectStageManagerPerspective: Bool = false
     ) -> CapturedImageValidationResult {
         let width = sourceImage.width
         let height = sourceImage.height
@@ -590,6 +631,46 @@ public final class WindowCaptureService: WindowCaptureServicing {
             return .invalid(reason: transparentImageFailureReason)
         }
 
+        let trimmedWidth = maxX - minX + 1
+        let trimmedHeight = maxY - minY + 1
+
+        // macOS ステージマネージャ ON 時のみ、外接矩形内 3 列（左・中央・右）の可視上下端スパンから 3D 台形傾きを検知する
+        if detectStageManagerPerspective,
+           let offsets = WindowCaptureValidationPolicy.stageManagerSampleColumnOffsets(
+               forTrimmedWidth: trimmedWidth
+           ) {
+            let leftSpan = measureVerticalOpaqueSpan(
+                in: buffer,
+                bytesPerRow: bytesPerRow,
+                columnX: minX + offsets.left,
+                minY: minY,
+                maxY: maxY
+            )
+            let centerSpan = measureVerticalOpaqueSpan(
+                in: buffer,
+                bytesPerRow: bytesPerRow,
+                columnX: minX + offsets.center,
+                minY: minY,
+                maxY: maxY
+            )
+            let rightSpan = measureVerticalOpaqueSpan(
+                in: buffer,
+                bytesPerRow: bytesPerRow,
+                columnX: minX + offsets.right,
+                minY: minY,
+                maxY: maxY
+            )
+            if WindowCaptureValidationPolicy.isStageManagerPerspectiveThumbnail(
+                trimmedWidth: trimmedWidth,
+                trimmedHeight: trimmedHeight,
+                leftSpan: leftSpan,
+                centerSpan: centerSpan,
+                rightSpan: rightSpan
+            ) {
+                return .invalid(reason: stageManagerThumbnailFailureReason)
+            }
+        }
+
         guard let detachedImage = context.makeImage() else {
             return .invalid(reason: "bitmapCreationFailed")
         }
@@ -600,8 +681,8 @@ public final class WindowCaptureService: WindowCaptureServicing {
             let cropRect = CGRect(
                 x: minX,
                 y: minY,
-                width: maxX - minX + 1,
-                height: maxY - minY + 1
+                width: trimmedWidth,
+                height: trimmedHeight
             )
             finalImage = detachedImage.cropping(to: cropRect) ?? detachedImage
         } else {
@@ -618,6 +699,39 @@ public final class WindowCaptureService: WindowCaptureServicing {
             return .invalid(reason: partiallyClippedFailureReason)
         }
         return .valid(finalImage)
+    }
+
+    /// 指定された RGBA ビットマップバッファの単一列（`columnX`）における可視ピクセルの上下端スパンを計測する
+    /// - Parameters:
+    ///   - buffer: ビッグエンディアン 32-bit RGBA バッファ先頭ポインタ
+    ///   - bytesPerRow: 1 行あたりのバイト数
+    ///   - columnX: 走査対象の列 X 座標（元ビットマップ座標系）
+    ///   - minY: 走査開始行 Y 座標（外接矩形の上端）
+    ///   - maxY: 走査終了行 Y 座標（外接矩形の下端）
+    /// - Returns: 可視ピクセルが存在する場合は外接矩形基準（0 起点）の上下端スパン、存在しない場合は nil
+    private nonisolated static func measureVerticalOpaqueSpan(
+        in buffer: UnsafeMutablePointer<UInt8>,
+        bytesPerRow: Int,
+        columnX: Int,
+        minY: Int,
+        maxY: Int
+    ) -> VerticalOpaqueSpan? {
+        var topY = -1
+        var bottomY = -1
+        let alphaColumnOffset = columnX * 4 + 3
+        for y in minY...maxY {
+            let alpha = buffer[y * bytesPerRow + alphaColumnOffset]
+            if alpha >= minimumVisibleAlphaThreshold {
+                if topY < 0 {
+                    topY = y - minY
+                }
+                bottomY = y - minY
+            }
+        }
+        guard topY >= 0, bottomY >= topY else {
+            return nil
+        }
+        return VerticalOpaqueSpan(minY: topY, maxY: bottomY)
     }
 
     /// リクエストされた CGWindow ID 配列と SCShareableContent 上の可視状態・キャッシュ保持状況から、
@@ -714,6 +828,13 @@ public final class WindowCaptureService: WindowCaptureServicing {
             } else if reason == Self.partiallyClippedFailureReason {
                 Self.logger.info(
                     "部分見切れフレームを検知し破棄（既存キャッシュ保護）: windowID=\(windowID) isOnScreen=\(isOnScreen) reason=\(reason, privacy: .public)"
+                )
+                if isOnScreen {
+                    onPartialClipDetected?(windowID)
+                }
+            } else if reason == Self.stageManagerThumbnailFailureReason {
+                Self.logger.info(
+                    "ステージマネージャ傾きサムネイルを検知し破棄（既存キャッシュ保護）: windowID=\(windowID) isOnScreen=\(isOnScreen) reason=\(reason, privacy: .public)"
                 )
                 if isOnScreen {
                     onPartialClipDetected?(windowID)

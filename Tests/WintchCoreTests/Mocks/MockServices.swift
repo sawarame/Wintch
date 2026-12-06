@@ -65,6 +65,8 @@ final class MockWindowService: WindowServicing {
     var isApplicationRunningCallCount = 0
     /// OS の「視差効果を減らす」アクセシビリティ設定スタブ（既定は false＝視覚効果あり）
     var stubbedReduceMotionEnabled = false
+    /// macOS のステージマネージャ有効状態スタブ（既定は false＝OFF）
+    var stubbedSystemStageManagerEnabled = false
 
     /// 監視開始を記録する
     func startObserving() {
@@ -191,6 +193,12 @@ final class MockWindowService: WindowServicing {
     /// - Returns: 視差効果を減らす設定が ON の場合は true
     func isReduceMotionEnabled() -> Bool {
         stubbedReduceMotionEnabled
+    }
+
+    /// スタブ設定された macOS のステージマネージャ有効状態を返す
+    /// - Returns: ステージマネージャが ON の場合は true
+    func isSystemStageManagerEnabled() -> Bool {
+        stubbedSystemStageManagerEnabled
     }
 
     /// テストから個別ウィンドウ破棄のリアルタイム通知を模擬発火する

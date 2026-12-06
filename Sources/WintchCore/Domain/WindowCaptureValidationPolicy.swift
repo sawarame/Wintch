@@ -1,8 +1,30 @@
 import CoreGraphics
 import Foundation
 
-/// ウィンドウキャプチャの部分見切れ（画面外クリップ）判定および
-/// スペース切替アニメーション連動の待機時間算出を行う純粋ドメインポリシー
+/// 指定された横位置（列）における可視ピクセルの上下端スパンを表す純粋値型
+public struct VerticalOpaqueSpan: Equatable, Sendable {
+    /// 可視ピクセルが存在する最上端の Y 座標（0 起点・ピクセル）
+    public let minY: Int
+    /// 可視ピクセルが存在する最下端の Y 座標（0 起点・ピクセル）
+    public let maxY: Int
+
+    /// 垂直方向の可視ピクセル高さ
+    public var height: Int {
+        max(0, maxY - minY + 1)
+    }
+
+    /// 可視ピクセル上下端スパンを初期化する
+    /// - Parameters:
+    ///   - minY: 可視ピクセル最上端の Y 座標
+    ///   - maxY: 可視ピクセル最下端の Y 座標
+    public init(minY: Int, maxY: Int) {
+        self.minY = minY
+        self.maxY = maxY
+    }
+}
+
+/// ウィンドウキャプチャの部分見切れ（画面外クリップ）判定、ステージマネージャ 3D 傾きサムネイル検知、
+/// およびスペース切替アニメーション連動の待機時間算出を行う純粋ドメインポリシー
 public enum WindowCaptureValidationPolicy {
     /// 撮影前チェックで許容する `SCContentFilter.contentRect` の最小幅・高さ残存率（`SCWindow.frame` 比）
     public static let minimumContentRectRetentionRatio: Double = 0.85
@@ -13,10 +35,31 @@ public enum WindowCaptureValidationPolicy {
     /// 期待ウィンドウサイズに対するアスペクト比乖離の許容上限（`max(a/b, b/a)`）
     public static let maximumAspectRatioDeviation: Double = 1.15
 
+    /// ステージマネージャ傾き（台形）判定を実行するための最小トリミング幅・高さ（ピクセル）
+    public static let stageManagerMinimumSampleDimension: Int = 20
+
+    /// ステージマネージャ傾き（台形）判定でサンプリングする左・中央・右の横位置比率（四隅の角丸を避ける内側位置）
+    public static let stageManagerSampleColumnFractions: (left: Double, center: Double, right: Double) = (0.15, 0.50, 0.85)
+
+    /// ステージマネージャ傾き（台形）とみなす左右高さ比の上限（短い側 / 長い側 がこの値以下で顕著な台形収縮と判定）
+    public static let stageManagerMaximumNarrowHeightRatio: Double = 0.94
+
+    /// ステージマネージャ傾き（台形）とみなす左右高さ差の最小ピクセル数（低解像度での量子化誤差による誤検知防止）
+    public static let stageManagerMinimumHeightDifferencePixels: Int = 4
+
+    /// ステージマネージャ傾き（台形）で上下端それぞれに要求する最小内側ずれ比率（トリミング高さ比）
+    public static let stageManagerMinimumEdgeInsetRatio: Double = 0.02
+
+    /// ステージマネージャ傾き（台形）で上下端それぞれに要求する最小内側ずれピクセル数
+    public static let stageManagerMinimumEdgeInsetPixels: Int = 2
+
+    /// ステージマネージャ傾き（台形）判定で中央列高さの単調性チェックに許容する誤差（ピクセル）
+    public static let stageManagerCenterMonotonicTolerancePixels: Int = 2
+
     /// 視覚効果あり環境で操作スペース切り替え後にフォーカス遷移契機キャプチャを待機する既定クールダウン時間
     public static let defaultSpaceChangeCooldownDuration: Duration = .milliseconds(600)
 
-    /// パネル表示中に部分見切れを検知した画面表示中ウィンドウを 1 回だけ再撮影するまでの既定待機時間
+    /// パネル表示中・フォーカス遷移時に異常フレームを検知した画面表示中ウィンドウを 1 回だけ再撮影するまでの既定待機時間
     public static let defaultPartialClipRetryDelay: Duration = .milliseconds(380)
 
     /// 2 つのサイズのアスペクト比乖離（常に 1.0 以上）を算出する
@@ -133,5 +176,104 @@ public enum WindowCaptureValidationPolicy {
             ? now.duration(to: cooldownDeadline)
             : .zero
         return remainingCooldown > clampedBase ? remainingCooldown : clampedBase
+    }
+
+    /// ステージマネージャ 3D 傾き（台形）判定に使用する左・中央・右の相対列オフセット（0 起点）を算出する
+    /// - Parameter trimmedWidth: 外周透明帯トリミング後の可視幅（ピクセル）
+    /// - Returns: 左・中央・右の相対列オフセット（最小サイズ未満の場合は nil）
+    public static func stageManagerSampleColumnOffsets(
+        forTrimmedWidth trimmedWidth: Int
+    ) -> (left: Int, center: Int, right: Int)? {
+        guard trimmedWidth >= stageManagerMinimumSampleDimension else {
+            return nil
+        }
+        let maxOffset = Double(trimmedWidth - 1)
+        let left = Int(round(maxOffset * stageManagerSampleColumnFractions.left))
+        let center = Int(round(maxOffset * stageManagerSampleColumnFractions.center))
+        let right = Int(round(maxOffset * stageManagerSampleColumnFractions.right))
+        guard left < center, center < right else {
+            return nil
+        }
+        return (left: left, center: center, right: right)
+    }
+
+    /// トリミング後画像の左右内側・中央の可視上下端スパンから、
+    /// macOS ステージマネージャ左側サムネイル特有の 3D パース傾き（台形シルエット）かどうかを判定する
+    ///
+    /// 通常の角丸ウィンドウでは左右対称かつ上下辺が水平であるため誤検知せず、
+    /// 片側へ向かって上下両辺が内側へすぼまり中央列も単調に変化する台形シルエットのみを検知する。
+    /// - Parameters:
+    ///   - trimmedWidth: 外周透明帯トリミング後の可視幅（ピクセル）
+    ///   - trimmedHeight: 外周透明帯トリミング後の可視高さ（ピクセル）
+    ///   - leftSpan: 左内側サンプル列（幅 15% 付近）の可視上下端スパン
+    ///   - centerSpan: 中央サンプル列（幅 50% 付近）の可視上下端スパン
+    ///   - rightSpan: 右内側サンプル列（幅 85% 付近）の可視上下端スパン
+    /// - Returns: ステージマネージャの 3D 傾きサムネイルと判定した場合は true
+    public static func isStageManagerPerspectiveThumbnail(
+        trimmedWidth: Int,
+        trimmedHeight: Int,
+        leftSpan: VerticalOpaqueSpan?,
+        centerSpan: VerticalOpaqueSpan?,
+        rightSpan: VerticalOpaqueSpan?
+    ) -> Bool {
+        guard trimmedWidth >= stageManagerMinimumSampleDimension,
+              trimmedHeight >= stageManagerMinimumSampleDimension,
+              let leftSpan,
+              let centerSpan,
+              let rightSpan else {
+            return false
+        }
+
+        let leftHeight = leftSpan.height
+        let centerHeight = centerSpan.height
+        let rightHeight = rightSpan.height
+        guard leftHeight > 0, centerHeight > 0, rightHeight > 0 else {
+            return false
+        }
+
+        let wideSpan: VerticalOpaqueSpan
+        let narrowSpan: VerticalOpaqueSpan
+        if leftHeight >= rightHeight {
+            wideSpan = leftSpan
+            narrowSpan = rightSpan
+        } else {
+            wideSpan = rightSpan
+            narrowSpan = leftSpan
+        }
+
+        let wideHeight = wideSpan.height
+        let narrowHeight = narrowSpan.height
+        let heightDifference = wideHeight - narrowHeight
+        let heightRatio = Double(narrowHeight) / Double(wideHeight)
+
+        // 左右の高さ差および収縮率が閾値未満なら通常ウィンドウ（水平上下辺）とみなす
+        guard heightDifference >= stageManagerMinimumHeightDifferencePixels,
+              heightRatio <= stageManagerMaximumNarrowHeightRatio else {
+            return false
+        }
+
+        // 上辺と下辺の両方が狭い側へ向かって内側へすぼまっていることを確認する（片側のみの凹凸・タブ形状を除外）
+        let minEdgeInset = max(
+            stageManagerMinimumEdgeInsetPixels,
+            Int(floor(Double(trimmedHeight) * stageManagerMinimumEdgeInsetRatio))
+        )
+        let topInset = narrowSpan.minY - wideSpan.minY
+        let bottomInset = wideSpan.maxY - narrowSpan.maxY
+        guard topInset >= minEdgeInset, bottomInset >= minEdgeInset else {
+            return false
+        }
+
+        // 中央列の高さおよび上下端が広い側と狭い側の中間に単調収まっていることを確認する
+        let tolerance = stageManagerCenterMonotonicTolerancePixels
+        guard centerHeight >= narrowHeight - tolerance,
+              centerHeight <= wideHeight + tolerance,
+              centerSpan.minY >= wideSpan.minY - tolerance,
+              centerSpan.minY <= narrowSpan.minY + tolerance,
+              centerSpan.maxY >= narrowSpan.maxY - tolerance,
+              centerSpan.maxY <= wideSpan.maxY + tolerance else {
+            return false
+        }
+
+        return true
     }
 }
