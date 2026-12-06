@@ -1,7 +1,7 @@
 import AppKit
-import ApplicationServices
+@preconcurrency import ApplicationServices
 
-/// AXIsProcessTrusted を用いてアクセシビリティ権限の監視とシステム設定への誘導を行うサービス
+/// AXIsProcessTrusted を用いてアクセシビリティ権限の監視・許可リクエストとシステム設定への誘導を行うサービス
 @MainActor
 public final class AccessibilityPermissionService: AccessibilityPermissionServicing {
     /// 権限状態を定期確認するためのバックグラウンド監視タスク
@@ -23,6 +23,15 @@ public final class AccessibilityPermissionService: AccessibilityPermissionServic
     /// - Returns: 許可済みなら .granted、未許可なら .denied
     public func currentStatus() -> AccessibilityPermissionStatus {
         Self.isProcessTrusted() ? .granted : .denied
+    }
+
+    /// OS 標準のアクセシビリティ権限許可プロンプトを表示して権限を要求する
+    /// - Returns: 呼び出し時点で権限が許可されていれば true
+    @discardableResult
+    public func requestPermission() -> Bool {
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        let options = [promptKey: true] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options)
     }
 
     /// 権限状態の変化を定期的に監視する（1秒間隔の軽量ポーリング）
