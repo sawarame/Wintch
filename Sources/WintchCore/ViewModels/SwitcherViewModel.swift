@@ -134,8 +134,20 @@ public final class SwitcherViewModel {
     /// 通常スイッチャーのステージマネージャ型ドラムロール移動時に一時適用する垂直スライドオフセット（ポイント）
     public private(set) var drumRollSlideOffsetY: CGFloat = 0
 
-    /// ドラムロールの連続キー入力時に古い非同期スライド復帰コールバックを破棄するための世代トークン
-    private var drumRollSlideToken: Int = 0
+    /// ドラムロールの連続キー入力時に古い非同期スライド復帰・完了コールバックを破棄するための世代トークン
+    public private(set) var drumRollSlideToken: Int = 0
+
+    /// ドラムロール移動中に一時表示する退場カードおよびフェードイン対象カードの遷移モデル（静止時は nil）
+    public private(set) var drumRollTransition: SwitcherStageManagerDrumRollTransition?
+
+    /// ドラムロール遷移のフェード進捗（0.0 = 移動開始、1.0 = 移動完了・静止状態）
+    public private(set) var drumRollTransitionProgress: Double = 1.0
+
+    /// 直前のドラムロールスライド開始時に適用したオフセット値（連続キー移動時の残り移動量引き継ぎに使用）
+    @ObservationIgnored private var drumRollSlideStartOffsetY: CGFloat = 0
+
+    /// 直前のドラムロール復帰アニメーション開始時刻（`ProcessInfo.systemUptime`・未開始時は nil）
+    @ObservationIgnored private var drumRollSlideAnimationStartedAt: TimeInterval?
 
     /// アイコン型・キャプチャ表示型グリッドで現在適用中の 1 行あたり列数（上下矢印の行間移動計算に使用）
     public private(set) var gridColumnCount: Int = 1
@@ -526,10 +538,14 @@ public final class SwitcherViewModel {
         }
     }
 
-    /// ドラムロールのスライドオフセットを即座に 0 へリセットし、進行中の復帰アニメーションを無効化する
+    /// ドラムロールのスライドオフセットおよび退場・登場フェード状態を即座にリセットし、進行中の復帰アニメーションを無効化する
     public func resetDrumRollSlideOffset() {
         drumRollSlideToken &+= 1
+        drumRollSlideStartOffsetY = 0
+        drumRollSlideAnimationStartedAt = nil
         drumRollSlideOffsetY = 0
+        drumRollTransition = nil
+        drumRollTransitionProgress = 1.0
     }
 
     /// ドラムロールのスライド開始オフセットを設定し、対応する世代トークンを返す
@@ -537,15 +553,97 @@ public final class SwitcherViewModel {
     /// - Returns: このスライド要求を識別する世代トークン
     public func beginDrumRollSlideOffset(_ offsetY: CGFloat) -> Int {
         drumRollSlideToken &+= 1
+        drumRollSlideStartOffsetY = offsetY
+        drumRollSlideAnimationStartedAt = nil
         drumRollSlideOffsetY = offsetY
+        drumRollTransitionProgress = 0.0
         return drumRollSlideToken
     }
 
-    /// 指定トークンが最新のスライド要求と一致する場合に限り、スライドオフセットを 0（中央確定位置）へ戻す
-    /// - Parameter token: `beginDrumRollSlideOffset(_:)` で発行された世代トークン
+    /// 指定トークンが最新のスライド要求と一致する場合に限り、スライドオフセットを 0・フェード進捗を 1.0 へ遷移させる
+    /// - Parameter token: 発行済みのドラムロール世代トークン
     public func completeDrumRollSlideOffsetIfCurrent(token: Int) {
         guard drumRollSlideToken == token else { return }
+        drumRollSlideAnimationStartedAt = ProcessInfo.processInfo.systemUptime
         drumRollSlideOffsetY = 0
+        drumRollTransitionProgress = 1.0
+    }
+
+    /// 指定トークンが最新のスライド要求と一致する場合に限り、アニメーション完了後のスライド追跡状態および一時退場カード参照を破棄する
+    /// - Parameter token: 発行済みのドラムロール世代トークン
+    public func finishDrumRollTransitionIfCurrent(token: Int) {
+        guard drumRollSlideToken == token else { return }
+        drumRollSlideStartOffsetY = 0
+        drumRollSlideAnimationStartedAt = nil
+        drumRollTransition = nil
+        drumRollTransitionProgress = 1.0
+    }
+
+    /// 通常スイッチャーのステージマネージャ型における選択移動と同時にドラムロールの開始オフセットおよび退場・登場遷移モデルを同期設定する
+    /// `selectedIndex` 更新と同一フレームで状態を確定することで、1 フレームの逆戻りチラつきや連打時の移動途切れ・退場カード消失を防ぐ
+    /// - Parameters:
+    ///   - direction: 移動方向（次へ: +1、前へ: -1）
+    ///   - previousSelectedIndex: 移動直前の選択インデックス
+    private func prepareDrumRollSlideForSelectionStep(
+        direction: Int,
+        previousSelectedIndex: Int
+    ) {
+        guard mode == .normal,
+              normalDisplayStyle == .stageManager,
+              displayedResults.count >= 2,
+              direction != 0 else {
+            return
+        }
+
+        let hasPermissionBanner = isCaptureActiveForCurrentMode && !isScreenRecordingGranted
+        let maxViewportHeight = SwitcherPanelLayout.maxStageManagerScrollHeight(
+            availableScreenHeight: availableScreenSize.height,
+            hasSearchHeader: false,
+            hasPermissionBanner: hasPermissionBanner
+        )
+        let isGrouped = isGroupingActiveForCurrentMode && !displayedGroups.isEmpty
+        let previousLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: displayedResults,
+            selectedIndex: previousSelectedIndex,
+            isGrouped: isGrouped,
+            maxViewportHeight: maxViewportHeight
+        )
+        let nextLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: displayedResults,
+            selectedIndex: selectedIndex,
+            isGrouped: isGrouped,
+            maxViewportHeight: maxViewportHeight
+        )
+        // 次へ（+1）時は新しい並びを上方向へスライドさせるため +step から 0 へ戻す
+        // 前へ（-1）時は新しい並びを下方向へスライドさせるため -step から 0 へ戻す
+        let stepOffset: CGFloat = direction > 0
+            ? nextLayout.forwardStepDistance
+            : -nextLayout.backwardStepDistance
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = drumRollSlideAnimationStartedAt.map { now - $0 }
+        let previousRemainingOffset = SwitcherStageManagerLayout.estimatedRemainingDrumRollOffset(
+            previousStartOffset: drumRollSlideStartOffsetY,
+            elapsedTime: elapsed
+        )
+        let resolvedOffset = SwitcherStageManagerLayout.resolvedDrumRollStartOffset(
+            stepOffset: stepOffset,
+            previousStartOffset: drumRollSlideStartOffsetY,
+            elapsedTime: elapsed
+        )
+        let transition = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: previousLayout,
+            nextLayout: nextLayout,
+            direction: direction,
+            previousSlideOffset: previousRemainingOffset,
+            resolvedSlideOffset: resolvedOffset
+        )
+
+        drumRollSlideToken &+= 1
+        drumRollSlideStartOffsetY = resolvedOffset
+        drumRollSlideAnimationStartedAt = nil
+        drumRollSlideOffsetY = resolvedOffset
+        drumRollTransition = transition
+        drumRollTransitionProgress = transition == nil ? 1.0 : 0.0
     }
 
     /// 権限剥奪・監視停止・アプリ終了時に進行中のキャプチャタスク・切り替え待機タスクを即座にキャンセルしキャッシュを全破棄する
@@ -625,6 +723,7 @@ public final class SwitcherViewModel {
         if normalDisplayStyle.usesGridLayout {
             recalculateGridColumnCount()
         }
+        resetDrumRollSlideOffset()
         onSearchResultsUpdated?()
         scheduleStageManagerPreviewUpdate()
     }
@@ -1303,6 +1402,7 @@ public final class SwitcherViewModel {
             remainingWindowIDs: displayedResults.map(\.entry.id),
             remainingAppIDs: currentMode == .launcher ? displayedAppResults.map(\.id) : []
         )
+        resetDrumRollSlideOffset()
         onSearchResultsUpdated?()
         onPanelFocusRestoreNeeded?(currentMode)
         scheduleStageManagerPreviewUpdate()
@@ -1351,18 +1451,27 @@ public final class SwitcherViewModel {
             return
         }
 
+        let previousSelectedIndex = selectedIndex
         switch direction {
         case .up, .left:
             selectedIndex = SwitcherSelection.previousIndex(current: selectedIndex, count: count)
             if count > 1 {
                 lastSelectionStepDirection = -1
                 selectionStepSequence &+= 1
+                prepareDrumRollSlideForSelectionStep(
+                    direction: -1,
+                    previousSelectedIndex: previousSelectedIndex
+                )
             }
         case .down, .right:
             selectedIndex = SwitcherSelection.nextIndex(current: selectedIndex, count: count)
             if count > 1 {
                 lastSelectionStepDirection = 1
                 selectionStepSequence &+= 1
+                prepareDrumRollSlideForSelectionStep(
+                    direction: 1,
+                    previousSelectedIndex: previousSelectedIndex
+                )
             }
         }
         scheduleStageManagerPreviewUpdate()

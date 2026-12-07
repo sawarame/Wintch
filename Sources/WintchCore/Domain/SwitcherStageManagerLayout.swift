@@ -222,6 +222,53 @@ public struct SwitcherStageManagerSection: Identifiable, Equatable, Sendable {
     }
 }
 
+/// ドラムロール 1 ステップ移動時に、押し出される退場カードと新しく現れる登場カードを表す値型
+public struct SwitcherStageManagerDrumRollTransition: Equatable, Sendable {
+    /// 退場カードが押し出される側の端
+    public enum Edge: Equatable, Sendable {
+        /// 上端（次候補へ上方向スライド時の退場側）
+        case top
+        /// 下端（前候補へ下方向スライド時の退場側）
+        case bottom
+    }
+
+    /// 押し出されて移動しながらフェードアウトする一時退場カード（ビューポート外で切り替わる場合は nil）
+    public let exitingCard: SwitcherStageManagerCardItem?
+
+    /// 一時退場カードに適用する表示ロール（移動前と同じアイコン表示・サムネイル左余白を引き継ぐ）
+    public let exitingCardPresentation: SwitcherStageManagerCardPresentation
+
+    /// 退場カードが押し出される側の端（上端または下端）
+    public let exitingEdge: Edge
+
+    /// 退場カードの移動完了時目標 Y 座標（ビューポート上端基準、ポイント）。描画時はスライドオフセットを加算する
+    public let exitingCardTargetY: CGFloat
+
+    /// 反対側から新しく見えてフェードインする登場カードのウィンドウ ID（ビューポート外で切り替わる場合は nil）
+    public let enteringWindowID: String?
+
+    /// ドラムロール遷移モデルを初期化する
+    /// - Parameters:
+    ///   - exitingCard: 押し出されてフェードアウトする一時退場カード（不要時は nil）
+    ///   - exitingCardPresentation: 一時退場カードの表示ロール
+    ///   - exitingEdge: 退場カードが押し出される端
+    ///   - exitingCardTargetY: 退場カードの移動完了時目標 Y 座標（ビューポート上端基準、ポイント）
+    ///   - enteringWindowID: 新たに見えてフェードインする登場カードのウィンドウ ID（不要時は nil）
+    public init(
+        exitingCard: SwitcherStageManagerCardItem?,
+        exitingCardPresentation: SwitcherStageManagerCardPresentation = .standalone,
+        exitingEdge: Edge,
+        exitingCardTargetY: CGFloat,
+        enteringWindowID: String?
+    ) {
+        self.exitingCard = exitingCard
+        self.exitingCardPresentation = exitingCardPresentation
+        self.exitingEdge = exitingEdge
+        self.exitingCardTargetY = exitingCardTargetY
+        self.enteringWindowID = enteringWindowID
+    }
+}
+
 /// 通常スイッチャーのステージマネージャ型における選択カード中央固定・無限ループ（ドラムロール）の計算済みレイアウトモデル
 public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
     /// 描画対象の上から下へのセクション一覧（表示上で連続する同一アプリのみグループ枠として構築）
@@ -248,6 +295,18 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
     /// 前候補（`Shift + Tab` / `↑`）へ 1 ステップ戻った際に使用するスライド基準距離（ポイント）
     public let backwardStepDistance: CGFloat
 
+    /// 環状リング全体の先頭セクションがオーバースキャン削減されず `sections` 先頭に含まれているかどうか
+    public let isFirstRingCardIncluded: Bool
+
+    /// 環状リング全体の末尾セクションがオーバースキャン削減されず `sections` 末尾に含まれているかどうか
+    public let isLastRingCardIncluded: Bool
+
+    /// ビューポート上端を 0 としたときの `sections` 先頭カードの上端 Y 座標（候補 0 件時は nil）
+    public let firstCardTopY: CGFloat?
+
+    /// ビューポート上端を 0 としたときの `sections` 末尾カードの上端 Y 座標（候補 0 件時は nil）
+    public let lastCardTopY: CGFloat?
+
     /// ドラムロールレイアウトモデルを初期化する
     /// - Parameters:
     ///   - sections: 上から下への表示セクション一覧
@@ -258,6 +317,10 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
     ///   - isOverflowingViewport: コンテンツがビューポート高さを超過している場合は true
     ///   - forwardStepDistance: 次候補移動時のスライド距離（ポイント）
     ///   - backwardStepDistance: 前候補移動時のスライド距離（ポイント）
+    ///   - isFirstRingCardIncluded: リング全体の先頭カードが `sections` に含まれている場合は true
+    ///   - isLastRingCardIncluded: リング全体の末尾カードが `sections` に含まれている場合は true
+    ///   - firstCardTopY: ビューポート上端基準の先頭カード上端 Y 座標（ポイント）
+    ///   - lastCardTopY: ビューポート上端基準の末尾カード上端 Y 座標（ポイント）
     public init(
         sections: [SwitcherStageManagerSection],
         totalContentHeight: CGFloat,
@@ -266,7 +329,11 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
         contentTopOffsetY: CGFloat,
         isOverflowingViewport: Bool,
         forwardStepDistance: CGFloat,
-        backwardStepDistance: CGFloat
+        backwardStepDistance: CGFloat,
+        isFirstRingCardIncluded: Bool = true,
+        isLastRingCardIncluded: Bool = true,
+        firstCardTopY: CGFloat? = nil,
+        lastCardTopY: CGFloat? = nil
     ) {
         self.sections = sections
         self.totalContentHeight = totalContentHeight
@@ -276,6 +343,10 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
         self.isOverflowingViewport = isOverflowingViewport
         self.forwardStepDistance = forwardStepDistance
         self.backwardStepDistance = backwardStepDistance
+        self.isFirstRingCardIncluded = isFirstRingCardIncluded
+        self.isLastRingCardIncluded = isLastRingCardIncluded
+        self.firstCardTopY = firstCardTopY
+        self.lastCardTopY = lastCardTopY
     }
 
     /// 候補 0 件時の空ドラムロールレイアウト
@@ -287,7 +358,11 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
         contentTopOffsetY: 0,
         isOverflowingViewport: false,
         forwardStepDistance: SwitcherStageManagerLayout.defaultCardStepDistance,
-        backwardStepDistance: SwitcherStageManagerLayout.defaultCardStepDistance
+        backwardStepDistance: SwitcherStageManagerLayout.defaultCardStepDistance,
+        isFirstRingCardIncluded: false,
+        isLastRingCardIncluded: false,
+        firstCardTopY: nil,
+        lastCardTopY: nil
     )
 }
 
@@ -350,6 +425,205 @@ public enum SwitcherStageManagerLayout {
 
     /// 3D 回転時の透視投影の強さ（perspective）
     public static let cardPerspective: CGFloat = 0.65
+
+    /// ドラムロール 1 ステップ移動時のスライドおよびフェードアニメーション時間（秒）
+    public static let drumRollSlideDuration: TimeInterval = 0.16
+
+    /// 連続キー押下時に累積を許容する最大オフセット倍率（1 ステップ距離に対する倍率）
+    public static let drumRollMaxAccumulatedStepMultiplier: CGFloat = 2.5
+
+    /// 進行中のドラムロールスライドについて、経過時間から現在時点の推定残り移動量を算出する
+    /// - Parameters:
+    ///   - previousStartOffset: 直前のスライド開始時に設定されたオフセット値（未スライド時は 0）
+    ///   - elapsedTime: 直前の復帰アニメーション開始からの経過秒数（未開始のまま連続移動した場合は nil）
+    ///   - duration: スライドアニメーションの基準時間（秒）
+    /// - Returns: 現時点の推定残り垂直オフセット（ポイント）
+    public static func estimatedRemainingDrumRollOffset(
+        previousStartOffset: CGFloat,
+        elapsedTime: TimeInterval?,
+        duration: TimeInterval = drumRollSlideDuration
+    ) -> CGFloat {
+        guard previousStartOffset != 0 else { return 0 }
+        guard let elapsedTime else {
+            // 直前の復帰アニメーション開始前に次のキー入力が届いた場合は全量を引き継ぐ
+            return previousStartOffset
+        }
+        guard duration > 0, elapsedTime >= 0, elapsedTime < duration else {
+            return 0
+        }
+        // easeOut に近い減速カーブで現在の推定残り移動量を求める
+        let normalizedProgress = elapsedTime / duration
+        let remainingFraction = pow(1.0 - normalizedProgress, 3.0)
+        return previousStartOffset * CGFloat(remainingFraction)
+    }
+
+    /// 連続キー移動時にも直前のスライド途中位置を途切れず引き継ぐための開始オフセットを算出する
+    /// - Parameters:
+    ///   - stepOffset: 今回の 1 ステップ移動に伴うオフセット増分（次へ: 正、前へ: 負）
+    ///   - previousStartOffset: 直前のスライド開始時に設定されたオフセット値（未スライド時は 0）
+    ///   - elapsedTime: 直前の復帰アニメーション開始からの経過秒数（未開始のまま連続移動した場合は nil）
+    ///   - duration: スライドアニメーションの基準時間（秒）
+    /// - Returns: 今回のスライド開始点として適用すべきオフセット値（ポイント）
+    public static func resolvedDrumRollStartOffset(
+        stepOffset: CGFloat,
+        previousStartOffset: CGFloat,
+        elapsedTime: TimeInterval?,
+        duration: TimeInterval = drumRollSlideDuration
+    ) -> CGFloat {
+        guard stepOffset != 0 else { return 0 }
+        let remainingOffset = estimatedRemainingDrumRollOffset(
+            previousStartOffset: previousStartOffset,
+            elapsedTime: elapsedTime,
+            duration: duration
+        )
+        guard remainingOffset != 0 else { return stepOffset }
+
+        let combined = remainingOffset + stepOffset
+        let maxAbsOffset = abs(stepOffset) * drumRollMaxAccumulatedStepMultiplier
+        return min(max(combined, -maxAbsOffset), maxAbsOffset)
+    }
+
+    /// ドラムロールの移動進捗（0.0 = 移動開始、1.0 = 移動完了）から退場カードの不透明度を算出する
+    /// - Parameter progress: アニメーション進捗（0.0〜1.0）
+    /// - Returns: 退場カードへ適用する不透明度（1.0 → 0.0）
+    public static func drumRollExitingOpacity(progress: Double) -> Double {
+        let clamped = min(max(progress, 0.0), 1.0)
+        return 1.0 - clamped
+    }
+
+    /// ドラムロールの移動進捗（0.0 = 移動開始、1.0 = 移動完了）から登場カードの不透明度を算出する
+    /// - Parameter progress: アニメーション進捗（0.0〜1.0）
+    /// - Returns: 登場カードへ適用する不透明度（0.0 → 1.0）
+    public static func drumRollEnteringOpacity(progress: Double) -> Double {
+        min(max(progress, 0.0), 1.0)
+    }
+
+    /// ドラムロールビューポートの上下端に適用するソフトフェード帯の割合（0.0〜0.5）を算出する
+    /// - Parameters:
+    ///   - viewportHeight: 現在のビューポート高さ（ポイント）
+    ///   - isOverflowing: コンテンツがビューポート高さを超過しているかどうか
+    /// - Returns: 上端および下端に適用するソフトフェード領域の割合
+    public static func drumRollEdgeFadeFraction(
+        viewportHeight: CGFloat,
+        isOverflowing: Bool
+    ) -> Double {
+        let safeHeight = max(viewportHeight, 1.0)
+        if isOverflowing {
+            // 多数枚超過時は上下端を出入りするカードが移動しながら徐々に薄く・濃くなるよう広めのフェード帯を確保する
+            return Double(min(72.0 / safeHeight, 0.14))
+        }
+        // 非超過時は静止中のカード本体（上下余白 scrollVerticalPadding の内側）に影響しない幅のみ柔らかくフェードさせ、
+        // 移動中の退場・登場カードがパネル端で直線的に切れるのを防ぐ
+        let nonOverflowFadeHeight = max(scrollVerticalPadding - 2.0, 0.0)
+        return Double(min(nonOverflowFadeHeight / safeHeight, 0.08))
+    }
+
+    /// 移動前後のドラムロールレイアウトとスライドオフセットから、一時退場カードおよび登場フェード対象を算出する
+    /// - Parameters:
+    ///   - previousLayout: 選択移動前のドラムロールレイアウト
+    ///   - nextLayout: 選択移動後のドラムロールレイアウト
+    ///   - direction: キー移動方向（次へ: +1、前へ: -1）
+    ///   - previousSlideOffset: 今回のキー入力直前の推定残りスライドオフセット（ポイント）
+    ///   - resolvedSlideOffset: 今回のキー入力で適用された新しいスライド開始オフセット（ポイント）
+    /// - Returns: 退場カードまたは登場フェード対象が存在する場合は遷移モデル、不要時は nil
+    public static func buildDrumRollTransition(
+        previousLayout: SwitcherStageManagerDrumRollLayout,
+        nextLayout: SwitcherStageManagerDrumRollLayout,
+        direction: Int,
+        previousSlideOffset: CGFloat,
+        resolvedSlideOffset: CGFloat
+    ) -> SwitcherStageManagerDrumRollTransition? {
+        guard direction != 0,
+              !previousLayout.sections.isEmpty,
+              !nextLayout.sections.isEmpty else {
+            return nil
+        }
+
+        // 候補が 1 枚のみの場合はリング回転が発生しないため遷移演出を行わない
+        let previousCardCount = previousLayout.sections.reduce(0) { $0 + $1.items.count }
+        guard previousCardCount >= 2 else { return nil }
+
+        // 逆方向連打で残存オフセットが移動方向と反対向きのままになった場合は、退場カードが逆走しないよう遷移演出を抑止する
+        if direction > 0, resolvedSlideOffset <= 0 {
+            return nil
+        }
+        if direction < 0, resolvedSlideOffset >= 0 {
+            return nil
+        }
+
+        let exitingEdge: SwitcherStageManagerDrumRollTransition.Edge = direction > 0 ? .top : .bottom
+        var exitingCard: SwitcherStageManagerCardItem?
+        var exitingPresentation: SwitcherStageManagerCardPresentation = .standalone
+        var exitingTargetY: CGFloat = 0
+        var enteringWindowID: String?
+
+        if direction > 0 {
+            // 次へ（上方向スライド）: 直前のリング先頭カードがビューポート内に見えていた場合は上端へ一時退場させる
+            if previousLayout.isFirstRingCardIncluded,
+               let firstSection = previousLayout.sections.first,
+               let firstItem = firstSection.items.first,
+               let firstCardTopY = previousLayout.firstCardTopY {
+                let visualY = firstCardTopY + previousSlideOffset
+                let isVisibleBeforeMove = (visualY + cardBodyHeight) > 0 && visualY < previousLayout.viewportHeight
+                if isVisibleBeforeMove {
+                    exitingCard = firstItem
+                    exitingPresentation = cardPresentation(in: firstSection, itemOffset: 0)
+                    exitingTargetY = visualY - resolvedSlideOffset
+                }
+            }
+
+            // 反対側（下端）へ新しく回り込んだリング末尾カードがビューポート内に見えている場合はフェードイン対象とする
+            if nextLayout.isLastRingCardIncluded,
+               let lastSection = nextLayout.sections.last,
+               let lastItem = lastSection.items.last,
+               let lastCardTopY = nextLayout.lastCardTopY {
+                let isVisibleAfterMove = (lastCardTopY + cardBodyHeight) > 0 && lastCardTopY < nextLayout.viewportHeight
+                if isVisibleAfterMove {
+                    enteringWindowID = lastItem.result.entry.id
+                }
+            }
+        } else {
+            // 前へ（下方向スライド）: 直前のリング末尾カードがビューポート内に見えていた場合は下端へ一時退場させる
+            if previousLayout.isLastRingCardIncluded,
+               let lastSection = previousLayout.sections.last,
+               let lastItem = lastSection.items.last,
+               let lastCardTopY = previousLayout.lastCardTopY {
+                let visualY = lastCardTopY + previousSlideOffset
+                let isVisibleBeforeMove = (visualY + cardBodyHeight) > 0 && visualY < previousLayout.viewportHeight
+                if isVisibleBeforeMove {
+                    exitingCard = lastItem
+                    exitingPresentation = cardPresentation(
+                        in: lastSection,
+                        itemOffset: max(lastSection.items.count - 1, 0)
+                    )
+                    exitingTargetY = visualY - resolvedSlideOffset
+                }
+            }
+
+            // 反対側（上端）へ新しく回り込んだリング先頭カードがビューポート内に見えている場合はフェードイン対象とする
+            if nextLayout.isFirstRingCardIncluded,
+               let firstSection = nextLayout.sections.first,
+               let firstItem = firstSection.items.first,
+               let firstCardTopY = nextLayout.firstCardTopY {
+                let isVisibleAfterMove = (firstCardTopY + cardBodyHeight) > 0 && firstCardTopY < nextLayout.viewportHeight
+                if isVisibleAfterMove {
+                    enteringWindowID = firstItem.result.entry.id
+                }
+            }
+        }
+
+        guard exitingCard != nil || enteringWindowID != nil else {
+            return nil
+        }
+
+        return SwitcherStageManagerDrumRollTransition(
+            exitingCard: exitingCard,
+            exitingCardPresentation: exitingPresentation,
+            exitingEdge: exitingEdge,
+            exitingCardTargetY: exitingTargetY,
+            enteringWindowID: enteringWindowID
+        )
+    }
 
     /// パネル横幅およびグループ所属有無から、カード内サムネイルが使用可能な最大横幅を算出する
     /// - Parameters:
@@ -665,6 +939,8 @@ public enum SwitcherStageManagerLayout {
         let keptSections: [SwitcherStageManagerSection]
         let localSelectedCardCenterY: CGFloat
         let localTotalContentHeight: CGFloat
+        let isFirstRingCardIncluded: Bool
+        let isLastRingCardIncluded: Bool
 
         if isOverflowingViewport {
             // ウィンドウ数が多い場合はビューポート外側のオーバースキャン範囲のみを保持し、グループ枠を途中で分断せずに描画負荷を抑える
@@ -685,13 +961,25 @@ public enum SwitcherStageManagerLayout {
             let originShiftY = sectionBounds[firstKeptIndex].minY
             localSelectedCardCenterY = selectedCardCenterY - originShiftY
             localTotalContentHeight = sectionBounds[lastKeptIndex].maxY - originShiftY
+            isFirstRingCardIncluded = firstKeptIndex == 0
+            isLastRingCardIncluded = lastKeptIndex == fullSections.count - 1
         } else {
             keptSections = fullSections
             localSelectedCardCenterY = selectedCardCenterY
             localTotalContentHeight = fullTotalHeight
+            isFirstRingCardIncluded = true
+            isLastRingCardIncluded = true
         }
 
         let contentTopOffsetY = ((viewportHeight / 2.0) - localSelectedCardCenterY).rounded()
+        let firstCardTopY: CGFloat? = keptSections.first.map { firstSection in
+            contentTopOffsetY + (firstSection.isMultiWindowGroup ? groupInnerPadding : 0)
+        }
+        let lastCardTopY: CGFloat? = keptSections.last.map { lastSection in
+            contentTopOffsetY + localTotalContentHeight
+                - (lastSection.isMultiWindowGroup ? groupInnerPadding : 0)
+                - cardBodyHeight
+        }
 
         return SwitcherStageManagerDrumRollLayout(
             sections: keptSections,
@@ -701,7 +989,11 @@ public enum SwitcherStageManagerLayout {
             contentTopOffsetY: contentTopOffsetY,
             isOverflowingViewport: isOverflowingViewport,
             forwardStepDistance: forwardStepDistance,
-            backwardStepDistance: backwardStepDistance
+            backwardStepDistance: backwardStepDistance,
+            isFirstRingCardIncluded: isFirstRingCardIncluded,
+            isLastRingCardIncluded: isLastRingCardIncluded,
+            firstCardTopY: firstCardTopY,
+            lastCardTopY: lastCardTopY
         )
     }
 

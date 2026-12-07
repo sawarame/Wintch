@@ -251,23 +251,42 @@ public struct SwitcherStageManagerView: View {
     }
 
     /// 通常スイッチャー用の選択カード中央固定・無限ループ（ドラムロール）ビュー
-    /// マウスホイールによる手動スクロールを無効化し、キー移動時にキャプチャ列全体を上下スライドさせる
+    /// マウスホイールによる手動スクロールを無効化し、キー移動時にキャプチャ列全体の上下スライドと端カードのフェード退場・登場を行う
     private var drumRollStageView: some View {
         let layout = drumRollLayout
+        let activeTransition = reduceMotion ? nil : viewModel.drumRollTransition
+        let currentSlideOffset: CGFloat = reduceMotion ? 0 : viewModel.drumRollSlideOffsetY
 
         return Color.clear
             .frame(width: panelWidth, height: layout.viewportHeight)
             .overlay(alignment: .topLeading) {
-                VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
-                    ForEach(layout.sections) { section in
-                        sectionView(for: section)
+                ZStack(alignment: .topLeading) {
+                    VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                        ForEach(layout.sections) { section in
+                            sectionView(for: section, drumRollTransition: activeTransition)
+                        }
+                    }
+                    .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
+                    .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
+                    .frame(width: panelWidth, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .offset(y: layout.contentTopOffsetY + currentSlideOffset)
+
+                    if let activeTransition, let exitingCard = activeTransition.exitingCard {
+                        exitingDrumRollCardView(
+                            item: exitingCard,
+                            presentation: activeTransition.exitingCardPresentation
+                        )
+                        .offset(y: activeTransition.exitingCardTargetY + currentSlideOffset)
+                        .opacity(
+                            SwitcherStageManagerLayout.drumRollExitingOpacity(
+                                progress: viewModel.drumRollTransitionProgress
+                            )
+                        )
+                        .allowsHitTesting(false)
+                        .id("stage-drumroll-exiting-\(viewModel.drumRollSlideToken)-\(exitingCard.id)")
                     }
                 }
-                .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
-                .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
-                .frame(width: panelWidth, alignment: .topLeading)
-                .fixedSize(horizontal: false, vertical: true)
-                .offset(y: layout.contentTopOffsetY + viewModel.drumRollSlideOffsetY)
             }
             .contentShape(Rectangle())
             .clipped()
@@ -278,7 +297,14 @@ public struct SwitcherStageManagerView: View {
                 )
             }
             .onAppear {
-                resetDrumRollSlideImmediately()
+                if viewModel.selectionStepSequence == 0 || reduceMotion {
+                    resetDrumRollSlideImmediately()
+                }
+            }
+            .onChange(of: reduceMotion) { _, newValue in
+                if newValue {
+                    resetDrumRollSlideImmediately()
+                }
             }
             .onChange(of: viewModel.mode) { _, _ in
                 resetDrumRollSlideImmediately()
@@ -288,7 +314,45 @@ public struct SwitcherStageManagerView: View {
             }
     }
 
-    /// ドラムロール領域がビューポート高さを超える場合のみ上下端に柔らかいフェードを適用するマスク
+    /// ドラムロール移動時にビューポート端へ押し出される一時退場カードビュー（クリック透過・独立 ID で描画）
+    /// - Parameters:
+    ///   - item: 退場対象のウィンドウカード項目
+    ///   - presentation: 移動前から引き継ぐカード表示ロール（個別アイコン有無・サムネイル左余白）
+    /// - Returns: 水平位置を移動前と一致させた退場用カードビュー
+    private func exitingDrumRollCardView(
+        item: SwitcherStageManagerCardItem,
+        presentation: SwitcherStageManagerCardPresentation
+    ) -> some View {
+        let extraGroupInset: CGFloat = presentation.showsOverlayAppIcon
+            ? 0
+            : SwitcherStageManagerLayout.groupInnerPadding
+        return StageManagerWindowCardView(
+            result: item.result,
+            thumbnail: viewModel.isCaptureActiveForCurrentMode
+                ? viewModel.thumbnail(for: item.result.entry)
+                : nil,
+            icon: presentation.showsOverlayAppIcon ? viewModel.icon(for: item.result.entry.pid) : nil,
+            badgeLabel: presentation.showsOverlayBadge ? viewModel.badgeLabel(for: item.result.entry) : nil,
+            presentation: presentation,
+            maxPreviewWidth: SwitcherStageManagerLayout.maxPreviewWidth(
+                panelWidth: panelWidth,
+                isMultiWindowGroup: !presentation.showsOverlayAppIcon
+            ),
+            isSelected: false,
+            isHovered: false,
+            isClosing: viewModel.isClosingWindow(id: item.result.entry.id),
+            showsAppNameHighlight: false,
+            titleTruncationMode: viewModel.windowTitleTruncationMode.swiftUITruncationMode,
+            language: viewModel.resolvedLanguage,
+            onHoverChanged: { _ in }
+        )
+        .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding + extraGroupInset)
+        .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding + extraGroupInset)
+        .frame(width: panelWidth, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// ドラムロール領域の上下端へ滑らかなソフトフェードを適用するマスク
     /// - Parameters:
     ///   - viewportHeight: 現在のビューポート高さ（ポイント）
     ///   - isOverflowing: コンテンツがビューポート高さを超過しているかどうか
@@ -298,13 +362,20 @@ public struct SwitcherStageManagerView: View {
         viewportHeight: CGFloat,
         isOverflowing: Bool
     ) -> some View {
-        if isOverflowing {
-            let fadeFraction = min(24.0 / max(viewportHeight, 1.0), 0.12)
+        let fadeFraction = SwitcherStageManagerLayout.drumRollEdgeFadeFraction(
+            viewportHeight: viewportHeight,
+            isOverflowing: isOverflowing
+        )
+        if fadeFraction > 0 {
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.0),
+                    .init(color: .black.opacity(0.35), location: fadeFraction * 0.35),
+                    .init(color: .black.opacity(0.78), location: fadeFraction * 0.72),
                     .init(color: .black, location: fadeFraction),
                     .init(color: .black, location: 1.0 - fadeFraction),
+                    .init(color: .black.opacity(0.78), location: 1.0 - fadeFraction * 0.72),
+                    .init(color: .black.opacity(0.35), location: 1.0 - fadeFraction * 0.35),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,
@@ -315,7 +386,7 @@ public struct SwitcherStageManagerView: View {
         }
     }
 
-    /// 初期表示時やモード切替時にドラムロールのスライドオフセットをアニメーションなしで即座に 0 へ戻す
+    /// 初期表示時やモード切替時にドラムロールのスライドオフセットおよび退場・登場状態をアニメーションなしで即座にリセットする
     private func resetDrumRollSlideImmediately() {
         var instant = Transaction()
         instant.disablesAnimations = true
@@ -324,7 +395,7 @@ public struct SwitcherStageManagerView: View {
         }
     }
 
-    /// キー操作による選択移動方向に応じてキャプチャ列全体を連続方向へ上下スライドさせる
+    /// キー操作による選択移動方向に応じてキャプチャ列全体を連続方向へ上下スライドさせ、退場・登場カードのフェードを同期実行する
     /// - Parameter newSequence: `SwitcherViewModel.selectionStepSequence` の最新値
     private func triggerDrumRollSlide(forSequence newSequence: Int) {
         guard usesDrumRollLayout,
@@ -341,24 +412,34 @@ public struct SwitcherStageManagerView: View {
             return
         }
 
-        let layout = drumRollLayout
-        // 次へ（+1）時は新しい並びを上方向へスライドさせるため +step から 0 へ戻す
-        // 前へ（-1）時は新しい並びを下方向へスライドさせるため -step から 0 へ戻す
-        let startingOffset: CGFloat = direction > 0
-            ? layout.forwardStepDistance
-            : -layout.backwardStepDistance
+        let expectedToken: Int
+        if viewModel.drumRollSlideOffsetY != 0 || viewModel.drumRollTransition != nil {
+            // ViewModel 側で選択変更と同期して設定済みのオフセット・遷移状態・トークンをそのまま引き継ぐ（1 フレームの逆戻り防止）
+            expectedToken = viewModel.drumRollSlideToken
+        } else {
+            let layout = drumRollLayout
+            // 次へ（+1）時は新しい並びを上方向へスライドさせるため +step から 0 へ戻す
+            // 前へ（-1）時は新しい並びを下方向へスライドさせるため -step から 0 へ戻す
+            let startingOffset: CGFloat = direction > 0
+                ? layout.forwardStepDistance
+                : -layout.backwardStepDistance
 
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        let expectedToken = withTransaction(instant) {
-            viewModel.beginDrumRollSlideOffset(startingOffset)
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            expectedToken = withTransaction(instant) {
+                viewModel.beginDrumRollSlideOffset(startingOffset)
+            }
         }
 
-        // 同一トランザクション内での値相殺を避けるため次ターンで 0 への滑らかなスライドを開始する
+        // 同一トランザクション内での値相殺を避けるため次ターンで 0 への滑らかなスライドおよびフェード遷移を開始する
         let targetViewModel = viewModel
         DispatchQueue.main.async {
-            withAnimation(.easeOut(duration: 0.16)) {
+            withAnimation(.easeOut(duration: SwitcherStageManagerLayout.drumRollSlideDuration)) {
                 targetViewModel.completeDrumRollSlideOffsetIfCurrent(token: expectedToken)
+            } completion: {
+                Task { @MainActor in
+                    targetViewModel.finishDrumRollTransitionIfCurrent(token: expectedToken)
+                }
             }
         }
     }
@@ -462,10 +543,15 @@ public struct SwitcherStageManagerView: View {
     }
 
     /// 単体ウィンドウまたは複数ウィンドウグループの 1 セクションを構築する
-    /// - Parameter section: 描画対象のセクションモデル
+    /// - Parameters:
+    ///   - section: 描画対象のセクションモデル
+    ///   - drumRollTransition: ドラムロール移動中の退場・登場フェード遷移モデル（ランチャー時・静止時は nil）
     /// - Returns: グルーピング有無に応じたセクションビュー
     @ViewBuilder
-    private func sectionView(for section: SwitcherStageManagerSection) -> some View {
+    private func sectionView(
+        for section: SwitcherStageManagerSection,
+        drumRollTransition: SwitcherStageManagerDrumRollTransition? = nil
+    ) -> some View {
         if section.isMultiWindowGroup {
             let isGroupHighlighted = section.containsSelectedIndex(viewModel.selectedIndex)
             ZStack(alignment: .bottomLeading) {
@@ -475,7 +561,11 @@ public struct SwitcherStageManagerView: View {
                             in: section,
                             itemOffset: offset
                         )
-                        windowCard(for: item, presentation: presentation)
+                        windowCard(
+                            for: item,
+                            presentation: presentation,
+                            opacity: cardOpacity(for: item, transition: drumRollTransition)
+                        )
                     }
                 }
                 .padding(SwitcherStageManagerLayout.groupInnerPadding)
@@ -513,18 +603,42 @@ public struct SwitcherStageManagerView: View {
                 itemOffset: 0
             )
             // 単体ウィンドウおよびグルーピング OFF 時は外枠背景を一切持たず、3D キャプチャ＋左下アイコンのみを浮かせる
-            windowCard(for: item, presentation: presentation)
+            windowCard(
+                for: item,
+                presentation: presentation,
+                opacity: cardOpacity(for: item, transition: drumRollTransition)
+            )
         }
+    }
+
+    /// ドラムロールのフェードイン対象に一致するカードのみ進行度に応じた不透明度を返す
+    /// - Parameters:
+    ///   - item: 描画対象のウィンドウカード項目
+    ///   - transition: 現在のドラムロール遷移モデル（静止時は nil）
+    /// - Returns: カードに適用する不透明度（通常時は 1.0）
+    private func cardOpacity(
+        for item: SwitcherStageManagerCardItem,
+        transition: SwitcherStageManagerDrumRollTransition?
+    ) -> Double {
+        guard let enteringWindowID = transition?.enteringWindowID,
+              enteringWindowID == item.result.entry.id else {
+            return 1.0
+        }
+        return SwitcherStageManagerLayout.drumRollEnteringOpacity(
+            progress: viewModel.drumRollTransitionProgress
+        )
     }
 
     /// 個別ウィンドウカードを生成してタップ・ホバー操作を接続する
     /// - Parameters:
     ///   - item: 描画対象のウィンドウカード項目
     ///   - presentation: セクション内位置に応じた個別アイコン表示有無・余白・タイトル回避インセット定義
+    ///   - opacity: ドラムロール登場フェード時に適用する不透明度（既定 1.0）
     /// - Returns: インタラクション接続済みのステージマネージャカードビュー
     private func windowCard(
         for item: SwitcherStageManagerCardItem,
-        presentation: SwitcherStageManagerCardPresentation
+        presentation: SwitcherStageManagerCardPresentation,
+        opacity: Double = 1.0
     ) -> some View {
         StageManagerWindowCardView(
             result: item.result,
@@ -548,6 +662,7 @@ public struct SwitcherStageManagerView: View {
                 viewModel.updateHoveredWindow(id: item.result.entry.id, isHovered: hovering)
             }
         )
+        .opacity(opacity)
         .id(item.id)
         .contentShape(Rectangle())
         .onTapGesture {
