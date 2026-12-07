@@ -1074,9 +1074,9 @@ struct SwitcherStageManagerTests {
         #expect(abs(panel.frame.midY.rounded() - initialCenterY) <= 1.0)
     }
 
-    /// ドラムロールの連続キー移動時の開始オフセット引き継ぎ・減衰・上限クランプを検証する
-    @Test("ドラムロール連続移動時の開始オフセット計算が経過時間に応じた引き継ぎと上限クランプを正しく行う")
-    func stageManagerDrumRollContinuousSlideOffsetCalculation() {
+    /// ドラムロールの連続キー移動時の推定残りオフセット・開始オフセット引き継ぎ・不透明度およびフェード比率計算を検証する
+    @Test("ドラムロールの連続移動オフセット・退場登場不透明度・上下端フェード比率が仕様通り算出される")
+    func stageManagerDrumRollContinuousOffsetAndFadeMath() {
         let step = SwitcherStageManagerLayout.defaultCardStepDistance
         let duration = SwitcherStageManagerLayout.drumRollSlideDuration
 
@@ -1126,5 +1126,338 @@ struct SwitcherStageManagerTests {
             duration: duration
         )
         #expect(clamped == step * SwitcherStageManagerLayout.drumRollMaxAccumulatedStepMultiplier)
+
+        // 退場・登場カード不透明度は 0.0〜1.0 へクランプされ、退場は 1→0、登場は 0→1 へ変化すること
+        #expect(SwitcherStageManagerLayout.drumRollExitingOpacity(progress: -0.2) == 1.0)
+        #expect(SwitcherStageManagerLayout.drumRollExitingOpacity(progress: 0.0) == 1.0)
+        #expect(SwitcherStageManagerLayout.drumRollExitingOpacity(progress: 0.5) == 0.5)
+        #expect(SwitcherStageManagerLayout.drumRollExitingOpacity(progress: 1.0) == 0.0)
+        #expect(SwitcherStageManagerLayout.drumRollExitingOpacity(progress: 1.4) == 0.0)
+
+        #expect(SwitcherStageManagerLayout.drumRollEnteringOpacity(progress: -0.2) == 0.0)
+        #expect(SwitcherStageManagerLayout.drumRollEnteringOpacity(progress: 0.0) == 0.0)
+        #expect(SwitcherStageManagerLayout.drumRollEnteringOpacity(progress: 0.5) == 0.5)
+        #expect(SwitcherStageManagerLayout.drumRollEnteringOpacity(progress: 1.0) == 1.0)
+        #expect(SwitcherStageManagerLayout.drumRollEnteringOpacity(progress: 1.4) == 1.0)
+
+        // 上下端ソフトフェード比率: 非超過時は上下余白（scrollVerticalPadding）内に収まり、超過時は広めのフェード帯になること
+        let nonOverflowFade = SwitcherStageManagerLayout.drumRollEdgeFadeFraction(
+            viewportHeight: 506,
+            isOverflowing: false
+        )
+        let overflowFade = SwitcherStageManagerLayout.drumRollEdgeFadeFraction(
+            viewportHeight: 600,
+            isOverflowing: true
+        )
+        #expect(nonOverflowFade > 0)
+        #expect(nonOverflowFade * 506 < Double(SwitcherStageManagerLayout.scrollVerticalPadding))
+        #expect(overflowFade > nonOverflowFade)
+        #expect(overflowFade <= 0.14)
+    }
+
+    /// 1 枚・2 枚・3 枚・6 枚（片側超過）・12 枚（両側超過）・グルーピング ON・逆方向移動での退場／登場遷移算出を検証する
+    @Test("ドラムロール遷移算出が各枚数・移動方向・グルーピング条件で退場カード座標と登場 ID を正しく決定する")
+    func stageManagerDrumRollTransitionResolutionAcrossCardCounts() {
+        let now = Date()
+        func makeResults(_ count: Int, sameApp: Bool = false) -> [WindowSearchResult] {
+            (0..<count).map { idx in
+                WindowSearchResult(
+                    entry: Self.makeEntry(
+                        id: "w\(idx)",
+                        cgWindowID: UInt32(900 + idx),
+                        pid: sameApp ? 50 : Int32(50 + idx),
+                        bundleIdentifier: sameApp ? "com.apple.Safari" : "dev.example.app\(idx)",
+                        appName: sameApp ? "Safari" : "App\(idx)",
+                        title: "Window \(idx)",
+                        date: now.addingTimeInterval(TimeInterval(-idx))
+                    )
+                )
+            }
+        }
+
+        // 1. 1 枚のみ: 遷移なし
+        let oneResults = makeResults(1)
+        let oneLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: oneResults,
+            selectedIndex: 0,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        #expect(
+            SwitcherStageManagerLayout.buildDrumRollTransition(
+                previousLayout: oneLayout,
+                nextLayout: oneLayout,
+                direction: 1,
+                previousSlideOffset: 0,
+                resolvedSlideOffset: SwitcherStageManagerLayout.defaultCardStepDistance
+            ) == nil
+        )
+
+        // 2. 2 枚（中央 1・下 1）: Tab（上方向）で中央カードが上端へ退場し下側がフェードイン、Shift+Tab で対称動作
+        let twoResults = makeResults(2)
+        let twoPrev = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: twoResults,
+            selectedIndex: 0,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        let twoNext = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: twoResults,
+            selectedIndex: 1,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        let twoForwardOffset = twoNext.forwardStepDistance
+        let twoForwardTransition = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: twoPrev,
+            nextLayout: twoNext,
+            direction: 1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: twoForwardOffset
+        )
+        #expect(twoForwardTransition?.exitingEdge == .top)
+        #expect(twoForwardTransition?.exitingCard?.result.entry.id == "w0")
+        #expect(twoForwardTransition?.enteringWindowID == "w0")
+        // 開始フレーム位置が移動前の先頭（中央）カード位置と一致し、終了位置は 1 ステップ上になること
+        if let t = twoForwardTransition, let prevTopY = twoPrev.firstCardTopY {
+            #expect(abs((t.exitingCardTargetY + twoForwardOffset) - prevTopY) <= 0.5)
+            #expect(t.exitingCardTargetY < prevTopY)
+        }
+
+        let twoBackwardOffset = -twoNext.backwardStepDistance
+        let twoBackwardTransition = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: twoPrev,
+            nextLayout: twoNext,
+            direction: -1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: twoBackwardOffset
+        )
+        #expect(twoBackwardTransition?.exitingEdge == .bottom)
+        #expect(twoBackwardTransition?.exitingCard?.result.entry.id == "w1")
+        #expect(twoBackwardTransition?.enteringWindowID == "w1")
+        if let t = twoBackwardTransition, let prevBottomY = twoPrev.lastCardTopY {
+            #expect(abs((t.exitingCardTargetY + twoBackwardOffset) - prevBottomY) <= 0.5)
+            #expect(t.exitingCardTargetY > prevBottomY)
+        }
+
+        // 3. 3 枚: Tab で上端退場・下端登場、Shift+Tab で下端退場・上端登場
+        let threeResults = makeResults(3)
+        let threePrev = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: threeResults,
+            selectedIndex: 1,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        let threeNext = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: threeResults,
+            selectedIndex: 2,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        let threeForward = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: threePrev,
+            nextLayout: threeNext,
+            direction: 1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: threeNext.forwardStepDistance
+        )
+        #expect(threeForward?.exitingEdge == .top)
+        #expect(threeForward?.exitingCard?.result.entry.id == "w0")
+        #expect(threeForward?.enteringWindowID == "w0")
+
+        let threeBackTarget = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: threeResults,
+            selectedIndex: 0,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        let threeBackward = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: threePrev,
+            nextLayout: threeBackTarget,
+            direction: -1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: -threeBackTarget.backwardStepDistance
+        )
+        #expect(threeBackward?.exitingEdge == .bottom)
+        #expect(threeBackward?.exitingCard?.result.entry.id == "w2")
+        #expect(threeBackward?.enteringWindowID == "w2")
+
+        // 4. 6 枚（偶数・maxViewportHeight 852 で下側超過・上側ビューポート内収まり）: Tab 時に上端カードが退場生成されること
+        let sixResults = makeResults(6)
+        let sixPrev = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: sixResults,
+            selectedIndex: 2,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        let sixNext = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: sixResults,
+            selectedIndex: 3,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        #expect(sixPrev.isOverflowingViewport == true)
+        let sixForward = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: sixPrev,
+            nextLayout: sixNext,
+            direction: 1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: sixNext.forwardStepDistance
+        )
+        #expect(sixForward?.exitingEdge == .top)
+        #expect(sixForward?.exitingCard?.result.entry.id == "w0")
+
+        // 5. 12 枚（両側超過・オーバースキャン削減）: リング先頭・末尾は画面外のため一時退場・登場カードは不要（nil）
+        let twelveResults = makeResults(12)
+        let twelvePrev = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: twelveResults,
+            selectedIndex: 0,
+            isGrouped: false,
+            maxViewportHeight: 600
+        )
+        let twelveNext = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: twelveResults,
+            selectedIndex: 1,
+            isGrouped: false,
+            maxViewportHeight: 600
+        )
+        #expect(twelvePrev.isFirstRingCardIncluded == false)
+        #expect(twelveNext.isLastRingCardIncluded == false)
+        #expect(
+            SwitcherStageManagerLayout.buildDrumRollTransition(
+                previousLayout: twelvePrev,
+                nextLayout: twelveNext,
+                direction: 1,
+                previousSlideOffset: 0,
+                resolvedSlideOffset: twelveNext.forwardStepDistance
+            ) == nil
+        )
+
+        // 6. グルーピング ON: 複数ウィンドウグループ先頭カードが退場する際、グループ内表示ロールと開始 Y が一致すること
+        let groupedResults = makeResults(4, sameApp: true)
+        let groupedPrev = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: groupedResults,
+            selectedIndex: 1,
+            isGrouped: true,
+            maxViewportHeight: 852
+        )
+        let groupedNext = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: groupedResults,
+            selectedIndex: 2,
+            isGrouped: true,
+            maxViewportHeight: 852
+        )
+        let groupedForward = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: groupedPrev,
+            nextLayout: groupedNext,
+            direction: 1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: groupedNext.forwardStepDistance
+        )
+        #expect(groupedForward?.exitingCard?.result.entry.id == "w0")
+        #expect(groupedForward?.exitingCardPresentation.showsOverlayAppIcon == false)
+        if let t = groupedForward, let prevTopY = groupedPrev.firstCardTopY {
+            #expect(abs((t.exitingCardTargetY + groupedNext.forwardStepDistance) - prevTopY) <= 0.5)
+        }
+
+        // 7. 逆方向連打で残存オフセットが移動方向と逆向きになった場合は退場カードが逆走しないよう nil を返すこと
+        #expect(
+            SwitcherStageManagerLayout.buildDrumRollTransition(
+                previousLayout: threePrev,
+                nextLayout: threeBackTarget,
+                direction: -1,
+                previousSlideOffset: 300,
+                resolvedSlideOffset: 120
+            ) == nil
+        )
+    }
+
+    /// ViewModel 上でのドラムロール遷移生成・フェード進捗・トークン完了破棄・連打・グルーピング切替／キャンセル時リセットを検証する
+    @Test("SwitcherViewModel がドラムロール移動時の退場・登場フェード状態と完了・リセット制御を正しく管理する")
+    @MainActor
+    func switcherViewModelManagesDrumRollTransitionLifecycle() {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "w1", cgWindowID: 951, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "One", lastActivatedAt: now),
+            RawWindowCandidate(id: "w2", cgWindowID: 952, pid: 20, bundleIdentifier: "com.apple.dt.Xcode", applicationName: "Xcode", title: "Two", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "w3", cgWindowID: 953, pid: 30, bundleIdentifier: "com.apple.Terminal", applicationName: "Terminal", title: "Three", lastActivatedAt: now.addingTimeInterval(-2))
+        ]
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: false,
+            isLauncherGroupedByApp: false
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+
+        // 初期表示時は遷移なし・進捗 1.0（静止状態）
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.selectedIndex == 1)
+        #expect(viewModel.drumRollTransition == nil)
+        #expect(viewModel.drumRollTransitionProgress == 1.0)
+        #expect(viewModel.drumRollSlideOffsetY == 0)
+
+        // Tab（次へ）で 1 -> 2 へ移動: 移動前の先頭 w1 が退場カード、移動後の末尾 w1 が登場 ID として設定されること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.selectedIndex == 2)
+        #expect(viewModel.drumRollSlideOffsetY == SwitcherStageManagerLayout.defaultCardStepDistance)
+        #expect(viewModel.drumRollTransition?.exitingEdge == .top)
+        #expect(viewModel.drumRollTransition?.exitingCard?.result.entry.id == "w1")
+        #expect(viewModel.drumRollTransition?.enteringWindowID == "w1")
+        #expect(viewModel.drumRollTransitionProgress == 0.0)
+        let firstToken = viewModel.drumRollSlideToken
+
+        // 遷移中であっても NSHostingView の高さがビューポート高さを超えて膨張しないこと
+        let stageView = SwitcherStageManagerView(viewModel: viewModel)
+        let expectedViewportHeight = stageView.drumRollLayout.viewportHeight
+        let hostingView = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
+        hostingView.layoutSubtreeIfNeeded()
+        #expect(hostingView.fittingSize.height.rounded() == expectedViewportHeight.rounded())
+
+        // 連続してもう 1 回 Tab を押した場合、新しいトークンが発行され古いトークンの完了コールバックは無視されること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        let secondToken = viewModel.drumRollSlideToken
+        #expect(secondToken != firstToken)
+        #expect(viewModel.drumRollTransition?.exitingCard?.result.entry.id == "w2")
+        #expect(viewModel.drumRollTransitionProgress == 0.0)
+
+        viewModel.completeDrumRollSlideOffsetIfCurrent(token: firstToken)
+        viewModel.finishDrumRollTransitionIfCurrent(token: firstToken)
+        #expect(viewModel.drumRollTransition != nil)
+        #expect(viewModel.drumRollTransitionProgress == 0.0)
+
+        // 最新トークンで復帰開始すると offset=0・progress=1.0 になり、完了通知で一時退場カードが破棄されること
+        viewModel.completeDrumRollSlideOffsetIfCurrent(token: secondToken)
+        #expect(viewModel.drumRollSlideOffsetY == 0)
+        #expect(viewModel.drumRollTransitionProgress == 1.0)
+        #expect(viewModel.drumRollTransition != nil)
+
+        viewModel.finishDrumRollTransitionIfCurrent(token: secondToken)
+        #expect(viewModel.drumRollTransition == nil)
+        #expect(viewModel.drumRollTransitionProgress == 1.0)
+
+        // Shift+Tab（前へ）で下端退場・上端登場が設定され、グルーピング切替で即座にリセットされること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
+        #expect(viewModel.drumRollTransition?.exitingEdge == .bottom)
+        #expect(viewModel.drumRollTransitionProgress == 0.0)
+
+        viewModel.updateNormalSwitcherGrouping(true)
+        #expect(viewModel.drumRollTransition == nil)
+        #expect(viewModel.drumRollTransitionProgress == 1.0)
+        #expect(viewModel.drumRollSlideOffsetY == 0)
+
+        // キャンセル時にも確実にリセットされること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.drumRollTransition != nil)
+        viewModel.cancel()
+        #expect(viewModel.drumRollTransition == nil)
+        #expect(viewModel.drumRollTransitionProgress == 1.0)
     }
 }
