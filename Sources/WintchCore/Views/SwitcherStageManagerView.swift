@@ -5,6 +5,9 @@ public struct SwitcherStageManagerView: View {
     /// 現在の外観モード（ライト／ダークに応じて背面グレーグラデーションの濃度を調整）
     @Environment(\.colorScheme) private var colorScheme
 
+    /// OS の「視差効果を減らす」アクセシビリティ設定（有効時はドラムロールのスライドアニメーションを抑止）
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// スイッチャーの状態管理を行う ViewModel
     private let viewModel: SwitcherViewModel
 
@@ -60,9 +63,27 @@ public struct SwitcherStageManagerView: View {
         viewModel.isGroupingActiveForCurrentMode && !viewModel.displayedGroups.isEmpty
     }
 
+    /// 通常スイッチャー向けの選択カード中央固定・無限ループ（ドラムロール）レイアウトを使用すべきかどうか
+    internal var usesDrumRollLayout: Bool {
+        viewModel.mode == .normal
+    }
+
+    /// 通常スイッチャー向けの計算済みドラムロールレイアウト
+    internal var drumRollLayout: SwitcherStageManagerDrumRollLayout {
+        SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: viewModel.displayedResults,
+            selectedIndex: viewModel.selectedIndex,
+            isGrouped: isGrouped,
+            maxViewportHeight: maxScrollHeight
+        )
+    }
+
     /// 表示対象のウィンドウセクション配列
     internal var sections: [SwitcherStageManagerSection] {
-        SwitcherStageManagerLayout.buildSections(
+        if usesDrumRollLayout {
+            return drumRollLayout.sections
+        }
+        return SwitcherStageManagerLayout.buildSections(
             windowResults: viewModel.displayedResults,
             windowGroups: isGrouped ? viewModel.displayedGroups : nil
         )
@@ -93,6 +114,7 @@ public struct SwitcherStageManagerView: View {
                     .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
                     .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
                     .padding(.top, viewModel.mode == .launcher ? 0 : 12)
+                    .zIndex(1)
             }
 
             if let emptyState = viewModel.emptyState {
@@ -100,6 +122,8 @@ public struct SwitcherStageManagerView: View {
                     .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
                     .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
                     .padding(.bottom, 16)
+            } else if usesDrumRollLayout {
+                drumRollStageView
             } else {
                 stageScrollView
             }
@@ -224,6 +248,119 @@ public struct SwitcherStageManagerView: View {
                 }
             }
             .shadow(color: .black.opacity(0.22), radius: 8, x: 0, y: 3)
+    }
+
+    /// 通常スイッチャー用の選択カード中央固定・無限ループ（ドラムロール）ビュー
+    /// マウスホイールによる手動スクロールを無効化し、キー移動時にキャプチャ列全体を上下スライドさせる
+    private var drumRollStageView: some View {
+        let layout = drumRollLayout
+
+        return Color.clear
+            .frame(width: panelWidth, height: layout.viewportHeight)
+            .overlay(alignment: .topLeading) {
+                VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                    ForEach(layout.sections) { section in
+                        sectionView(for: section)
+                    }
+                }
+                .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
+                .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
+                .frame(width: panelWidth, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+                .offset(y: layout.contentTopOffsetY + viewModel.drumRollSlideOffsetY)
+            }
+            .contentShape(Rectangle())
+            .clipped()
+            .mask {
+                drumRollViewportMask(
+                    viewportHeight: layout.viewportHeight,
+                    isOverflowing: layout.isOverflowingViewport
+                )
+            }
+            .onAppear {
+                resetDrumRollSlideImmediately()
+            }
+            .onChange(of: viewModel.mode) { _, _ in
+                resetDrumRollSlideImmediately()
+            }
+            .onChange(of: viewModel.selectionStepSequence) { _, newSequence in
+                triggerDrumRollSlide(forSequence: newSequence)
+            }
+    }
+
+    /// ドラムロール領域がビューポート高さを超える場合のみ上下端に柔らかいフェードを適用するマスク
+    /// - Parameters:
+    ///   - viewportHeight: 現在のビューポート高さ（ポイント）
+    ///   - isOverflowing: コンテンツがビューポート高さを超過しているかどうか
+    /// - Returns: クリップ用マスクビュー
+    @ViewBuilder
+    private func drumRollViewportMask(
+        viewportHeight: CGFloat,
+        isOverflowing: Bool
+    ) -> some View {
+        if isOverflowing {
+            let fadeFraction = min(24.0 / max(viewportHeight, 1.0), 0.12)
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .black, location: fadeFraction),
+                    .init(color: .black, location: 1.0 - fadeFraction),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        } else {
+            Rectangle()
+        }
+    }
+
+    /// 初期表示時やモード切替時にドラムロールのスライドオフセットをアニメーションなしで即座に 0 へ戻す
+    private func resetDrumRollSlideImmediately() {
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            viewModel.resetDrumRollSlideOffset()
+        }
+    }
+
+    /// キー操作による選択移動方向に応じてキャプチャ列全体を連続方向へ上下スライドさせる
+    /// - Parameter newSequence: `SwitcherViewModel.selectionStepSequence` の最新値
+    private func triggerDrumRollSlide(forSequence newSequence: Int) {
+        guard usesDrumRollLayout,
+              newSequence > 0,
+              !reduceMotion,
+              viewModel.displayedResults.count >= 2 else {
+            resetDrumRollSlideImmediately()
+            return
+        }
+
+        let direction = viewModel.lastSelectionStepDirection
+        guard direction != 0 else {
+            resetDrumRollSlideImmediately()
+            return
+        }
+
+        let layout = drumRollLayout
+        // 次へ（+1）時は新しい並びを上方向へスライドさせるため +step から 0 へ戻す
+        // 前へ（-1）時は新しい並びを下方向へスライドさせるため -step から 0 へ戻す
+        let startingOffset: CGFloat = direction > 0
+            ? layout.forwardStepDistance
+            : -layout.backwardStepDistance
+
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        let expectedToken = withTransaction(instant) {
+            viewModel.beginDrumRollSlideOffset(startingOffset)
+        }
+
+        // 同一トランザクション内での値相殺を避けるため次ターンで 0 への滑らかなスライドを開始する
+        let targetViewModel = viewModel
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: 0.16)) {
+                targetViewModel.completeDrumRollSlideOffsetIfCurrent(token: expectedToken)
+            }
+        }
     }
 
     /// 縦 1 列の 3D ウィンドウキャプチャ一覧および（ランチャー時の）アプリ起動候補を表示する透過スクロール領域

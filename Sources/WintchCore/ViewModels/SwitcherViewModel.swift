@@ -131,6 +131,12 @@ public final class SwitcherViewModel {
     /// ステージマネージャ型で現在マウスホバー中のウィンドウ ID（未ホバー時・閉鎖時は nil）
     public private(set) var hoveredWindowID: String?
 
+    /// 通常スイッチャーのステージマネージャ型ドラムロール移動時に一時適用する垂直スライドオフセット（ポイント）
+    public private(set) var drumRollSlideOffsetY: CGFloat = 0
+
+    /// ドラムロールの連続キー入力時に古い非同期スライド復帰コールバックを破棄するための世代トークン
+    private var drumRollSlideToken: Int = 0
+
     /// アイコン型・キャプチャ表示型グリッドで現在適用中の 1 行あたり列数（上下矢印の行間移動計算に使用）
     public private(set) var gridColumnCount: Int = 1
 
@@ -178,6 +184,12 @@ public final class SwitcherViewModel {
 
     /// 現在ハイライト選択中のインデックス
     public private(set) var selectedIndex: Int = 0
+
+    /// キー操作による選択カーソル移動の単調増加カウンタ（2 件循環や連続入力時もスライド方向を一意に識別する）
+    public private(set) var selectionStepSequence: Int = 0
+
+    /// 直近のキー選択移動方向（次へ: +1、前へ: -1、初期表示・リセット直後: 0）
+    public private(set) var lastSelectionStepDirection: Int = 0
 
     /// パネル表示状態が変化した際に呼ばれる通知ハンドラ（互換用）
     public var onPresentationChanged: ((Bool) -> Void)?
@@ -512,6 +524,28 @@ public final class SwitcherViewModel {
         } else if hoveredWindowID == windowID {
             hoveredWindowID = nil
         }
+    }
+
+    /// ドラムロールのスライドオフセットを即座に 0 へリセットし、進行中の復帰アニメーションを無効化する
+    public func resetDrumRollSlideOffset() {
+        drumRollSlideToken &+= 1
+        drumRollSlideOffsetY = 0
+    }
+
+    /// ドラムロールのスライド開始オフセットを設定し、対応する世代トークンを返す
+    /// - Parameter offsetY: 開始時の垂直オフセット（ポイント）
+    /// - Returns: このスライド要求を識別する世代トークン
+    public func beginDrumRollSlideOffset(_ offsetY: CGFloat) -> Int {
+        drumRollSlideToken &+= 1
+        drumRollSlideOffsetY = offsetY
+        return drumRollSlideToken
+    }
+
+    /// 指定トークンが最新のスライド要求と一致する場合に限り、スライドオフセットを 0（中央確定位置）へ戻す
+    /// - Parameter token: `beginDrumRollSlideOffset(_:)` で発行された世代トークン
+    public func completeDrumRollSlideOffsetIfCurrent(token: Int) {
+        guard drumRollSlideToken == token else { return }
+        drumRollSlideOffsetY = 0
     }
 
     /// 権限剥奪・監視停止・アプリ終了時に進行中のキャプチャタスク・切り替え待機タスクを即座にキャンセルしキャッシュを全破棄する
@@ -1320,8 +1354,16 @@ public final class SwitcherViewModel {
         switch direction {
         case .up, .left:
             selectedIndex = SwitcherSelection.previousIndex(current: selectedIndex, count: count)
+            if count > 1 {
+                lastSelectionStepDirection = -1
+                selectionStepSequence &+= 1
+            }
         case .down, .right:
             selectedIndex = SwitcherSelection.nextIndex(current: selectedIndex, count: count)
+            if count > 1 {
+                lastSelectionStepDirection = 1
+                selectionStepSequence &+= 1
+            }
         }
         scheduleStageManagerPreviewUpdate()
     }
@@ -1484,6 +1526,9 @@ public final class SwitcherViewModel {
             ) ?? 0
         }
         presentationGeneration += 1
+        lastSelectionStepDirection = 0
+        selectionStepSequence = 0
+        resetDrumRollSlideOffset()
         hoveredWindowID = nil
         cancelStageManagerPreviewTask(clearSidePreview: true)
         livePreviewOriginalWindow = StageManagerPreviewPolicy.resolveOriginalFrontmostWindow(from: sorted)
@@ -1577,6 +1622,9 @@ public final class SwitcherViewModel {
         keepInFlightCaptureForPendingActivation: Bool = false
     ) {
         presentationGeneration += 1
+        lastSelectionStepDirection = 0
+        selectionStepSequence = 0
+        resetDrumRollSlideOffset()
         hoveredWindowID = nil
         cancelStageManagerPreviewTask(clearSidePreview: true)
         didLivePreviewInCurrentSession = false
