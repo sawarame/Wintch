@@ -34,6 +34,8 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
     }
 
     /// 選択状態・ホバー状態・OS の視差効果軽減設定からカードの視覚状態を算出する
+    /// サムネイル移動時に大きさや奥行きが変わってぎこちなく見えないよう、拡大率（1.0 倍）と 3D 傾き角度は状態間で一定に保ち、
+    /// 選択・ホバーの区別は影の強さと枠線・タイトルハイライトで表現する
     /// - Parameters:
     ///   - isSelected: カードが現在選択中かどうか
     ///   - isHovered: マウスカーソルがカード上にあるかどうか
@@ -44,10 +46,11 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
         isHovered: Bool,
         reduceMotion: Bool
     ) -> SwitcherStageManagerCardVisualState {
+        let fixedRotationDegrees: Double = reduceMotion ? 14 : 22
         if reduceMotion {
             if isSelected {
                 return SwitcherStageManagerCardVisualState(
-                    rotationDegrees: 0,
+                    rotationDegrees: fixedRotationDegrees,
                     scale: 1.0,
                     shadowRadius: 12,
                     shadowYOffset: 4
@@ -55,14 +58,14 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
             }
             if isHovered {
                 return SwitcherStageManagerCardVisualState(
-                    rotationDegrees: 8,
+                    rotationDegrees: fixedRotationDegrees,
                     scale: 1.0,
                     shadowRadius: 9,
                     shadowYOffset: 4
                 )
             }
             return SwitcherStageManagerCardVisualState(
-                rotationDegrees: 14,
+                rotationDegrees: fixedRotationDegrees,
                 scale: 1.0,
                 shadowRadius: 8,
                 shadowYOffset: 4
@@ -71,22 +74,22 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
 
         if isSelected {
             return SwitcherStageManagerCardVisualState(
-                rotationDegrees: 0,
-                scale: 1.04,
+                rotationDegrees: fixedRotationDegrees,
+                scale: 1.0,
                 shadowRadius: 14,
                 shadowYOffset: 6
             )
         }
         if isHovered {
             return SwitcherStageManagerCardVisualState(
-                rotationDegrees: 12,
-                scale: 1.02,
+                rotationDegrees: fixedRotationDegrees,
+                scale: 1.0,
                 shadowRadius: 12,
                 shadowYOffset: 5
             )
         }
         return SwitcherStageManagerCardVisualState(
-            rotationDegrees: 22,
+            rotationDegrees: fixedRotationDegrees,
             scale: 1.0,
             shadowRadius: 10,
             shadowYOffset: 5

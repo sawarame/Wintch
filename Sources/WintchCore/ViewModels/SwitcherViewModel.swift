@@ -675,6 +675,7 @@ public final class SwitcherViewModel {
             recalculateGridColumnCount()
         }
         if mode == .normal {
+            resetDrumRollSlideOffset()
             scheduleStageManagerPreviewUpdate()
         }
     }
