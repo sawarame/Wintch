@@ -20,6 +20,16 @@ public enum SwitcherPanelVerticalPlacement: Equatable, Sendable {
             false
         }
     }
+
+    /// リサイズ時に垂直方向の中央座標を維持するスタイルかどうか（通常スイッチャーのステージマネージャ型）
+    public var isVerticallyCenteredOnResize: Bool {
+        switch self {
+        case .leftCentered:
+            true
+        case .upperAnchored, .centered, .leftUpperAnchored:
+            false
+        }
+    }
 }
 
 /// スイッチャー／検索ランチャーパネルの垂直配置判定・座標計算・パネル横幅／一覧最大高さ算出を行う純粋ロジック群

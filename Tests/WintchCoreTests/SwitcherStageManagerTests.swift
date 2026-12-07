@@ -808,4 +808,240 @@ struct SwitcherStageManagerTests {
         #expect(hostingView.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
         #expect(hostingView.fittingSize.height > 200)
     }
+
+    /// ドラムロールの環状リングインデックス展開が 0〜5 枚で重複なく正しい循環順になることを検証する
+    @Test("ステージマネージャ型のドラムロール環状展開が重複なく 1 枚・偶数枚・奇数枚で仕様通りに並ぶ")
+    func stageManagerDrumRollRingOrderingAndNoDuplicates() {
+        #expect(SwitcherStageManagerLayout.drumRollRingIndices(count: 0, selectedIndex: 0) == [])
+        #expect(SwitcherStageManagerLayout.drumRollRingIndices(count: 1, selectedIndex: 0) == [0])
+
+        // 2 枚（偶数）: 選択中が中央、次候補が下側
+        #expect(SwitcherStageManagerLayout.drumRollRingIndices(count: 2, selectedIndex: 0) == [0, 1])
+        #expect(SwitcherStageManagerLayout.drumRollRingIndices(count: 2, selectedIndex: 1) == [1, 0])
+
+        // 3 枚（奇数）: 上 1・中央 1・下 1 の対称配置
+        #expect(SwitcherStageManagerLayout.drumRollRingIndices(count: 3, selectedIndex: 0) == [2, 0, 1])
+        #expect(SwitcherStageManagerLayout.drumRollRingIndices(count: 3, selectedIndex: 1) == [0, 1, 2])
+        #expect(SwitcherStageManagerLayout.drumRollRingIndices(count: 3, selectedIndex: 2) == [1, 2, 0])
+
+        // 4 枚（偶数）: 上 1・中央 1・下 2（次候補を下側へ優先）
+        #expect(SwitcherStageManagerLayout.drumRollRingIndices(count: 4, selectedIndex: 0) == [3, 0, 1, 2])
+        #expect(SwitcherStageManagerLayout.drumRollRingIndices(count: 4, selectedIndex: 1) == [0, 1, 2, 3])
+        #expect(SwitcherStageManagerLayout.drumRollRingIndices(count: 4, selectedIndex: 3) == [2, 3, 0, 1])
+
+        // 5 枚（奇数）: 上 2・中央 1・下 2 で全要素が一意に出現する
+        let fiveRing = SwitcherStageManagerLayout.drumRollRingIndices(count: 5, selectedIndex: 0)
+        #expect(fiveRing == [3, 4, 0, 1, 2])
+        #expect(Set(fiveRing).count == 5)
+    }
+
+    /// ドラムロールレイアウトの中央固定・枚数に応じた対称高さ・グルーピング境界分断・多数枚クリップを検証する
+    @Test("ステージマネージャ型のドラムロールレイアウトが選択カード中央固定・対称高さ・グループ境界分断・上限クランプを正しく計算する")
+    func stageManagerDrumRollCenteredViewportAndGroupingSplit() {
+        let now = Date()
+        let s1 = WindowSearchResult(entry: Self.makeEntry(id: "s1", cgWindowID: 1, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 1", date: now))
+        let s2 = WindowSearchResult(entry: Self.makeEntry(id: "s2", cgWindowID: 2, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 2", date: now.addingTimeInterval(-1)))
+        let s3 = WindowSearchResult(entry: Self.makeEntry(id: "s3", cgWindowID: 3, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 3", date: now.addingTimeInterval(-2)))
+        let x1 = WindowSearchResult(entry: Self.makeEntry(id: "x1", cgWindowID: 4, pid: 20, bundleIdentifier: "com.apple.dt.Xcode", appName: "Xcode", title: "Wintch", date: now.addingTimeInterval(-3)))
+
+        // 1 枚: 最小限のコンパクト高さかつ中央配置
+        let oneLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: [s1],
+            selectedIndex: 0,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        #expect(oneLayout.sections.count == 1)
+        #expect(oneLayout.viewportHeight == SwitcherStageManagerLayout.cardBodyHeight + SwitcherStageManagerLayout.scrollVerticalPadding * 2)
+        #expect(oneLayout.isOverflowingViewport == false)
+        #expect(abs((oneLayout.contentTopOffsetY + oneLayout.selectedCardCenterY) - (oneLayout.viewportHeight / 2.0)) <= 0.5)
+
+        // 2 枚（単体）: 偶数枚でも選択カード中心基準で上下対称な高さになり、選択カードが厳密に縦中央へ配置される
+        let twoLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: [s1, x1],
+            selectedIndex: 1,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        #expect(twoLayout.sections.map { $0.items[0].index } == [1, 0])
+        #expect(twoLayout.viewportHeight < 852)
+        #expect(twoLayout.viewportHeight > oneLayout.viewportHeight)
+        #expect(twoLayout.isOverflowingViewport == false)
+        #expect(abs((twoLayout.contentTopOffsetY + twoLayout.selectedCardCenterY) - (twoLayout.viewportHeight / 2.0)) <= 0.5)
+        #expect(twoLayout.forwardStepDistance == SwitcherStageManagerLayout.defaultCardStepDistance)
+        #expect(twoLayout.backwardStepDistance == SwitcherStageManagerLayout.defaultCardStepDistance)
+
+        // グルーピング ON かつループ境界で Safari 3 枚が上 1 枚（s3）・下 2 枚（s1, s2）に分断されるケース（x1 選択中）
+        let splitLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: [s1, s2, s3, x1],
+            selectedIndex: 3,
+            isGrouped: true,
+            maxViewportHeight: 852
+        )
+        #expect(splitLayout.sections.count == 3)
+        // 上側へ分断された 1 枚（s3）は単体カード扱い
+        #expect(splitLayout.sections[0].isMultiWindowGroup == false)
+        #expect(splitLayout.sections[0].items.map(\.index) == [2])
+        // 中央の選択カード（x1）は単体カード扱い
+        #expect(splitLayout.sections[1].isMultiWindowGroup == false)
+        #expect(splitLayout.sections[1].items.map(\.index) == [3])
+        // 下側で連続する 2 枚（s1, s2）はグループ枠として束ねられる
+        #expect(splitLayout.sections[2].isMultiWindowGroup == true)
+        #expect(splitLayout.sections[2].items.map(\.index) == [0, 1])
+        #expect(abs((splitLayout.contentTopOffsetY + splitLayout.selectedCardCenterY) - (splitLayout.viewportHeight / 2.0)) <= 0.5)
+
+        // グルーピング ON で複数ウィンドウグループ内のカード（s2: index 1）を選択中
+        let inGroupLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: [s1, s2, s3, x1],
+            selectedIndex: 1,
+            isGrouped: true,
+            maxViewportHeight: 852
+        )
+        #expect(inGroupLayout.sections.count == 2)
+        #expect(inGroupLayout.sections[0].isMultiWindowGroup == true)
+        #expect(inGroupLayout.sections[0].items.map(\.index) == [0, 1, 2])
+        #expect(inGroupLayout.sections[1].isMultiWindowGroup == false)
+        #expect(inGroupLayout.sections[1].items.map(\.index) == [3])
+        #expect(abs((inGroupLayout.contentTopOffsetY + inGroupLayout.selectedCardCenterY) - (inGroupLayout.viewportHeight / 2.0)) <= 0.5)
+        // グループ内カード間のステップ距離（146 + 12 = 158pt）が正確に反映されること
+        let expectedGroupStep = SwitcherStageManagerLayout.cardBodyHeight + SwitcherStageManagerLayout.groupCardSpacing
+        #expect(inGroupLayout.forwardStepDistance == expectedGroupStep)
+        #expect(inGroupLayout.backwardStepDistance == expectedGroupStep)
+
+        // 多数枚（15 枚）で最大高さ（600pt）を超過する場合: 上限クランプ・オーバーフロー検知・選択カード中央固定・オーバースキャン削減
+        let manyResults: [WindowSearchResult] = (0..<15).map { idx -> WindowSearchResult in
+            let entry = Self.makeEntry(
+                id: "w\(idx)",
+                cgWindowID: UInt32(100 + idx),
+                pid: Int32(100 + idx),
+                bundleIdentifier: "dev.example.app\(idx)",
+                appName: "App\(idx)",
+                title: "Window \(idx)",
+                date: now.addingTimeInterval(TimeInterval(-idx))
+            )
+            return WindowSearchResult(entry: entry)
+        }
+        let overflowLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: manyResults,
+            selectedIndex: 0,
+            isGrouped: false,
+            maxViewportHeight: 600
+        )
+        #expect(overflowLayout.viewportHeight == 600)
+        #expect(overflowLayout.isOverflowingViewport == true)
+        #expect(abs((overflowLayout.contentTopOffsetY + overflowLayout.selectedCardCenterY) - 300.0) <= 0.5)
+        #expect(overflowLayout.sections.contains(where: { $0.containsSelectedIndex(0) }))
+        #expect(overflowLayout.sections.count < 15)
+    }
+
+    /// ViewModel のステップ方向追跡・モード別ドラムロール適用範囲・多数枚時の NSHostingView 高さクランプを検証する
+    @Test("通常スイッチャーのみドラムロールが適用され、キー移動方向追跡と多数枚時の高さ上限が仕様通り動作する")
+    @MainActor
+    func stageManagerDrumRollDirectionTrackingAndModeScope() {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = (0..<12).map { idx -> RawWindowCandidate in
+            let timestamp = now.addingTimeInterval(TimeInterval(-idx))
+            return RawWindowCandidate(
+                id: "w\(idx)",
+                cgWindowID: UInt32(700 + idx),
+                pid: Int32(700 + idx),
+                bundleIdentifier: "dev.example.app\(idx)",
+                applicationName: "App\(idx)",
+                title: "Window \(idx)",
+                lastActivatedAt: timestamp
+            )
+        }
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: false,
+            isLauncherGroupedByApp: false
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+
+        // 通常スイッチャー起動: 初期表示はステップ 0・ドラムロール有効
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.selectionStepSequence == 0)
+        #expect(viewModel.lastSelectionStepDirection == 0)
+
+        let normalStageView = SwitcherStageManagerView(viewModel: viewModel)
+        #expect(normalStageView.usesDrumRollLayout == true)
+
+        // Tab（次へ）で +1、Shift+Tab（前へ）で -1 が記録されること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.selectionStepSequence == 1)
+        #expect(viewModel.lastSelectionStepDirection == 1)
+
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
+        #expect(viewModel.selectionStepSequence == 2)
+        #expect(viewModel.lastSelectionStepDirection == -1)
+
+        // 多数枚時でも NSHostingView の実測高さが maxScrollHeight を超えないこと（overlay による膨張防止）
+        let hostingView = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
+        hostingView.layoutSubtreeIfNeeded()
+        #expect(hostingView.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
+        #expect(hostingView.fittingSize.height.rounded() == normalStageView.maxScrollHeight.rounded())
+
+        // 検索ランチャーへ切り替えた場合はドラムロールが無効化され従来リストスクロールを維持すること
+        viewModel.cancel()
+        #expect(viewModel.selectionStepSequence == 0)
+        #expect(viewModel.lastSelectionStepDirection == 0)
+
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        let launcherStageView = SwitcherStageManagerView(viewModel: viewModel)
+        #expect(launcherStageView.usesDrumRollLayout == false)
+    }
+
+    /// 通常スイッチャーのステージマネージャ型（.leftCentered）でパネル高さが変化しても左端 X と縦中央 Y が維持されることを検証する
+    @Test("SwitcherPanel が通常スイッチャーのステージマネージャ型（leftCentered）リサイズ時に左端と縦中央を維持する")
+    @MainActor
+    func switcherPanelLeftCenteredPreservesVerticalCenterOnResize() {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "w1", cgWindowID: 801, pid: 10, applicationName: "Safari", title: "One", lastActivatedAt: now),
+            RawWindowCandidate(id: "w2", cgWindowID: 802, pid: 20, applicationName: "Xcode", title: "Two", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "w3", cgWindowID: 803, pid: 30, applicationName: "Terminal", title: "Three", lastActivatedAt: now.addingTimeInterval(-2))
+        ]
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager
+        )
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+
+        let panel = SwitcherPanel(contentView: SwitcherContentView(viewModel: viewModel))
+        panel.show(
+            mode: .normal,
+            activateApp: false,
+            makeKeyWindow: false,
+            verticalPlacement: .leftCentered
+        )
+        defer { panel.hidePanel(restorePreviousApp: false) }
+
+        #expect(SwitcherPanelVerticalPlacement.leftCentered.isVerticallyCenteredOnResize == true)
+        #expect(SwitcherPanelVerticalPlacement.leftUpperAnchored.isVerticallyCenteredOnResize == false)
+
+        let initialLeftX = panel.frame.minX.rounded()
+        let initialCenterY = panel.frame.midY.rounded()
+
+        // ウィンドウ終了等でパネル高さが縮んだ場合も左端 X と縦中央 Y が維持されること
+        panel.updateAnchoredSize(to: CGSize(width: SwitcherPanelLayout.stageManagerPanelWidth, height: 182))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        #expect(panel.frame.minX.rounded() == initialLeftX)
+        #expect(panel.frame.height.rounded() == 182)
+        #expect(abs(panel.frame.midY.rounded() - initialCenterY) <= 1.0)
+    }
 }
