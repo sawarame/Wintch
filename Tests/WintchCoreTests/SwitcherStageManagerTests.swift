@@ -1159,19 +1159,26 @@ struct SwitcherStageManagerTests {
     @Test("ドラムロール遷移算出が各枚数・移動方向・グルーピング条件で退場カード座標と登場 ID を正しく決定する")
     func stageManagerDrumRollTransitionResolutionAcrossCardCounts() {
         let now = Date()
+        /// テスト用のダミー検索結果配列を生成する
+        /// - Parameters:
+        ///   - count: 生成するウィンドウ件数
+        ///   - sameApp: 全ウィンドウを同一アプリ（Safari）として扱うかどうか
+        /// - Returns: 生成された `WindowSearchResult` の配列
         func makeResults(_ count: Int, sameApp: Bool = false) -> [WindowSearchResult] {
-            (0..<count).map { idx in
-                WindowSearchResult(
-                    entry: Self.makeEntry(
-                        id: "w\(idx)",
-                        cgWindowID: UInt32(900 + idx),
-                        pid: sameApp ? 50 : Int32(50 + idx),
-                        bundleIdentifier: sameApp ? "com.apple.Safari" : "dev.example.app\(idx)",
-                        appName: sameApp ? "Safari" : "App\(idx)",
-                        title: "Window \(idx)",
-                        date: now.addingTimeInterval(TimeInterval(-idx))
-                    )
+            (0..<count).map { (idx: Int) -> WindowSearchResult in
+                let pid: Int32 = sameApp ? 50 : Int32(50 + idx)
+                let bundleIdentifier = sameApp ? "com.apple.Safari" : "dev.example.app\(idx)"
+                let appName = sameApp ? "Safari" : "App\(idx)"
+                let entry = Self.makeEntry(
+                    id: "w\(idx)",
+                    cgWindowID: UInt32(900 + idx),
+                    pid: pid,
+                    bundleIdentifier: bundleIdentifier,
+                    appName: appName,
+                    title: "Window \(idx)",
+                    date: now.addingTimeInterval(TimeInterval(-idx))
                 )
+                return WindowSearchResult(entry: entry)
             }
         }
 
