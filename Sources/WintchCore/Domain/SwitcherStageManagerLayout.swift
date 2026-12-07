@@ -34,6 +34,8 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
     }
 
     /// 選択状態・ホバー状態・OS の視差効果軽減設定からカードの視覚状態を算出する
+    /// サムネイル移動時に大きさや奥行きが変わってぎこちなく見えないよう、拡大率（1.0 倍）と 3D 傾き角度は状態間で一定に保ち、
+    /// 選択・ホバーの区別は影の強さと枠線・タイトルハイライトで表現する
     /// - Parameters:
     ///   - isSelected: カードが現在選択中かどうか
     ///   - isHovered: マウスカーソルがカード上にあるかどうか
@@ -44,10 +46,11 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
         isHovered: Bool,
         reduceMotion: Bool
     ) -> SwitcherStageManagerCardVisualState {
+        let fixedRotationDegrees: Double = reduceMotion ? 14 : 22
         if reduceMotion {
             if isSelected {
                 return SwitcherStageManagerCardVisualState(
-                    rotationDegrees: 0,
+                    rotationDegrees: fixedRotationDegrees,
                     scale: 1.0,
                     shadowRadius: 12,
                     shadowYOffset: 4
@@ -55,14 +58,14 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
             }
             if isHovered {
                 return SwitcherStageManagerCardVisualState(
-                    rotationDegrees: 8,
+                    rotationDegrees: fixedRotationDegrees,
                     scale: 1.0,
                     shadowRadius: 9,
                     shadowYOffset: 4
                 )
             }
             return SwitcherStageManagerCardVisualState(
-                rotationDegrees: 14,
+                rotationDegrees: fixedRotationDegrees,
                 scale: 1.0,
                 shadowRadius: 8,
                 shadowYOffset: 4
@@ -71,22 +74,22 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
 
         if isSelected {
             return SwitcherStageManagerCardVisualState(
-                rotationDegrees: 0,
-                scale: 1.04,
+                rotationDegrees: fixedRotationDegrees,
+                scale: 1.0,
                 shadowRadius: 14,
                 shadowYOffset: 6
             )
         }
         if isHovered {
             return SwitcherStageManagerCardVisualState(
-                rotationDegrees: 12,
-                scale: 1.02,
+                rotationDegrees: fixedRotationDegrees,
+                scale: 1.0,
                 shadowRadius: 12,
                 shadowYOffset: 5
             )
         }
         return SwitcherStageManagerCardVisualState(
-            rotationDegrees: 22,
+            rotationDegrees: fixedRotationDegrees,
             scale: 1.0,
             shadowRadius: 10,
             shadowYOffset: 5
@@ -350,6 +353,47 @@ public enum SwitcherStageManagerLayout {
 
     /// 3D 回転時の透視投影の強さ（perspective）
     public static let cardPerspective: CGFloat = 0.65
+
+    /// ドラムロール 1 ステップ移動時のスライドアニメーション時間（秒）
+    public static let drumRollSlideDuration: TimeInterval = 0.16
+
+    /// 連続キー押下時に累積を許容する最大オフセット倍率（1 ステップ距離に対する倍率）
+    public static let drumRollMaxAccumulatedStepMultiplier: CGFloat = 2.5
+
+    /// 連続キー移動時にも直前のスライド途中位置を途切れず引き継ぐための開始オフセットを算出する
+    /// - Parameters:
+    ///   - stepOffset: 今回の 1 ステップ移動に伴うオフセット増分（次へ: 正、前へ: 負）
+    ///   - previousStartOffset: 直前のスライド開始時に設定されたオフセット値（未スライド時は 0）
+    ///   - elapsedTime: 直前の復帰アニメーション開始からの経過秒数（未開始のまま連続移動した場合は nil）
+    ///   - duration: スライドアニメーションの基準時間（秒）
+    /// - Returns: 今回のスライド開始点として適用すべきオフセット値（ポイント）
+    public static func resolvedDrumRollStartOffset(
+        stepOffset: CGFloat,
+        previousStartOffset: CGFloat,
+        elapsedTime: TimeInterval?,
+        duration: TimeInterval = drumRollSlideDuration
+    ) -> CGFloat {
+        guard stepOffset != 0 else { return 0 }
+        guard previousStartOffset != 0 else { return stepOffset }
+
+        let remainingOffset: CGFloat
+        if let elapsedTime {
+            guard duration > 0, elapsedTime >= 0, elapsedTime < duration else {
+                return stepOffset
+            }
+            // easeOut に近い減速カーブで現在の推定残り移動量を求める
+            let normalizedProgress = elapsedTime / duration
+            let remainingFraction = pow(1.0 - normalizedProgress, 3.0)
+            remainingOffset = previousStartOffset * CGFloat(remainingFraction)
+        } else {
+            // 直前のアニメーション開始前に次のキー入力が届いた場合は全量を引き継ぐ
+            remainingOffset = previousStartOffset
+        }
+
+        let combined = remainingOffset + stepOffset
+        let maxAbsOffset = abs(stepOffset) * drumRollMaxAccumulatedStepMultiplier
+        return min(max(combined, -maxAbsOffset), maxAbsOffset)
+    }
 
     /// パネル横幅およびグループ所属有無から、カード内サムネイルが使用可能な最大横幅を算出する
     /// - Parameters:

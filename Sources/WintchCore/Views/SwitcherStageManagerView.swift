@@ -267,7 +267,7 @@ public struct SwitcherStageManagerView: View {
                 .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
                 .frame(width: panelWidth, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)
-                .offset(y: layout.contentTopOffsetY + viewModel.drumRollSlideOffsetY)
+                .offset(y: layout.contentTopOffsetY + (reduceMotion ? 0 : viewModel.drumRollSlideOffsetY))
             }
             .contentShape(Rectangle())
             .clipped()
@@ -278,7 +278,9 @@ public struct SwitcherStageManagerView: View {
                 )
             }
             .onAppear {
-                resetDrumRollSlideImmediately()
+                if viewModel.selectionStepSequence == 0 || reduceMotion {
+                    resetDrumRollSlideImmediately()
+                }
             }
             .onChange(of: viewModel.mode) { _, _ in
                 resetDrumRollSlideImmediately()
@@ -341,23 +343,29 @@ public struct SwitcherStageManagerView: View {
             return
         }
 
-        let layout = drumRollLayout
-        // 次へ（+1）時は新しい並びを上方向へスライドさせるため +step から 0 へ戻す
-        // 前へ（-1）時は新しい並びを下方向へスライドさせるため -step から 0 へ戻す
-        let startingOffset: CGFloat = direction > 0
-            ? layout.forwardStepDistance
-            : -layout.backwardStepDistance
+        let expectedToken: Int
+        if viewModel.drumRollSlideOffsetY != 0 {
+            // ViewModel 側で選択変更と同期して設定済みのオフセット・トークンをそのまま引き継ぐ（1 フレームの逆戻り防止）
+            expectedToken = viewModel.drumRollSlideToken
+        } else {
+            let layout = drumRollLayout
+            // 次へ（+1）時は新しい並びを上方向へスライドさせるため +step から 0 へ戻す
+            // 前へ（-1）時は新しい並びを下方向へスライドさせるため -step から 0 へ戻す
+            let startingOffset: CGFloat = direction > 0
+                ? layout.forwardStepDistance
+                : -layout.backwardStepDistance
 
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        let expectedToken = withTransaction(instant) {
-            viewModel.beginDrumRollSlideOffset(startingOffset)
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            expectedToken = withTransaction(instant) {
+                viewModel.beginDrumRollSlideOffset(startingOffset)
+            }
         }
 
         // 同一トランザクション内での値相殺を避けるため次ターンで 0 への滑らかなスライドを開始する
         let targetViewModel = viewModel
         DispatchQueue.main.async {
-            withAnimation(.easeOut(duration: 0.16)) {
+            withAnimation(.easeOut(duration: SwitcherStageManagerLayout.drumRollSlideDuration)) {
                 targetViewModel.completeDrumRollSlideOffsetIfCurrent(token: expectedToken)
             }
         }

@@ -176,7 +176,7 @@ struct SwitcherStageManagerTests {
     /// 3D 傾き状態・セクション構築（グルーピング ON/OFF）・スクロール先・固定最大高さ判定の純粋ロジックを検証する
     @Test("ステージマネージャの 3D 視覚状態・セクション構築・スクロール先・固定高さ閾値が仕様通り動作する")
     func stageManagerLayoutPureLogic() {
-        // 3D 傾き・選択強調・ホバー・Reduce Motion 配慮
+        // 3D 傾き・拡大率は状態間で一定に保ち、影の強さで選択・ホバーを区別する（Reduce Motion 時は控えめな固定角度）
         let normalState = SwitcherStageManagerCardVisualState.resolve(
             isSelected: false,
             isHovered: false,
@@ -203,12 +203,18 @@ struct SwitcherStageManagerTests {
             reduceMotion: true
         )
 
-        #expect(normalState.rotationDegrees > hoveredState.rotationDegrees)
-        #expect(hoveredState.rotationDegrees > selectedState.rotationDegrees)
-        #expect(selectedState.rotationDegrees == 0)
-        #expect(selectedState.scale > normalState.scale)
-        #expect(reducedSelectedState.rotationDegrees == 0)
+        #expect(normalState.rotationDegrees == 22)
+        #expect(hoveredState.rotationDegrees == 22)
+        #expect(selectedState.rotationDegrees == 22)
+        #expect(normalState.scale == 1.0)
+        #expect(hoveredState.scale == 1.0)
+        #expect(selectedState.scale == 1.0)
+        #expect(selectedState.shadowRadius > hoveredState.shadowRadius)
+        #expect(hoveredState.shadowRadius > normalState.shadowRadius)
+        #expect(reducedSelectedState.rotationDegrees == 14)
+        #expect(reducedNormalState.rotationDegrees == 14)
         #expect(reducedSelectedState.scale == 1.0)
+        #expect(reducedNormalState.scale == 1.0)
         #expect(reducedNormalState.rotationDegrees < normalState.rotationDegrees)
 
         // グルーピング ON/OFF のセクション構築
@@ -975,14 +981,37 @@ struct SwitcherStageManagerTests {
         let normalStageView = SwitcherStageManagerView(viewModel: viewModel)
         #expect(normalStageView.usesDrumRollLayout == true)
 
-        // Tab（次へ）で +1、Shift+Tab（前へ）で -1 が記録されること
+        // Tab（次へ）で +1、Shift+Tab（前へ）で -1 が記録され、選択更新と同期してスライド開始オフセットが設定されること
+        let expectedStep = SwitcherStageManagerLayout.defaultCardStepDistance
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.selectionStepSequence == 1)
         #expect(viewModel.lastSelectionStepDirection == 1)
+        #expect(viewModel.drumRollSlideOffsetY == expectedStep)
 
-        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
+        // スライド復帰完了前に続けて Tab を押した場合は残り移動量へ加算され、途切れず連続移動すること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.selectionStepSequence == 2)
+        #expect(viewModel.lastSelectionStepDirection == 1)
+        #expect(viewModel.drumRollSlideOffsetY == expectedStep * 2)
+
+        // 最新トークンで復帰開始するとモデル値が 0 へ戻る（画面上は 0.16 秒かけて減衰中）
+        let activeToken = viewModel.drumRollSlideToken
+        viewModel.completeDrumRollSlideOffsetIfCurrent(token: activeToken)
+        #expect(viewModel.drumRollSlideOffsetY == 0)
+
+        // 2 ステップ前進の復帰開始直後に 1 ステップ逆戻り（Shift+Tab）すると、残存オフセット（約 +2step）と -1step が合成されワープせず連続位置になること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
+        #expect(viewModel.selectionStepSequence == 3)
         #expect(viewModel.lastSelectionStepDirection == -1)
+        #expect(viewModel.drumRollSlideOffsetY > 0)
+        #expect(viewModel.drumRollSlideOffsetY <= expectedStep)
+
+        // 前回スライドが完全に終了した状態から Shift+Tab（前へ）を押すと、負のオフセット（-step）から下方向へスライドすること
+        viewModel.resetDrumRollSlideOffset()
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
+        #expect(viewModel.selectionStepSequence == 4)
+        #expect(viewModel.lastSelectionStepDirection == -1)
+        #expect(viewModel.drumRollSlideOffsetY == -expectedStep)
 
         // 多数枚時でも NSHostingView の実測高さが maxScrollHeight を超えないこと（overlay による膨張防止）
         let hostingView = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
@@ -1043,5 +1072,59 @@ struct SwitcherStageManagerTests {
         #expect(panel.frame.minX.rounded() == initialLeftX)
         #expect(panel.frame.height.rounded() == 182)
         #expect(abs(panel.frame.midY.rounded() - initialCenterY) <= 1.0)
+    }
+
+    /// ドラムロールの連続キー移動時の開始オフセット引き継ぎ・減衰・上限クランプを検証する
+    @Test("ドラムロール連続移動時の開始オフセット計算が経過時間に応じた引き継ぎと上限クランプを正しく行う")
+    func stageManagerDrumRollContinuousSlideOffsetCalculation() {
+        let step = SwitcherStageManagerLayout.defaultCardStepDistance
+        let duration = SwitcherStageManagerLayout.drumRollSlideDuration
+
+        // 初回移動・前回完了後はそのまま 1 ステップ分のオフセットになること
+        #expect(
+            SwitcherStageManagerLayout.resolvedDrumRollStartOffset(
+                stepOffset: step,
+                previousStartOffset: 0,
+                elapsedTime: nil,
+                duration: duration
+            ) == step
+        )
+        #expect(
+            SwitcherStageManagerLayout.resolvedDrumRollStartOffset(
+                stepOffset: step,
+                previousStartOffset: step,
+                elapsedTime: duration,
+                duration: duration
+            ) == step
+        )
+
+        // アニメーション未開始の連続押下では前回オフセット全量が加算されること
+        #expect(
+            SwitcherStageManagerLayout.resolvedDrumRollStartOffset(
+                stepOffset: step,
+                previousStartOffset: step,
+                elapsedTime: nil,
+                duration: duration
+            ) == step * 2
+        )
+
+        // アニメーション途中の連続押下では減衰後の残り分が加算され、step より大きく step * 2 より小さい値になること
+        let midStep = SwitcherStageManagerLayout.resolvedDrumRollStartOffset(
+            stepOffset: step,
+            previousStartOffset: step,
+            elapsedTime: duration * 0.5,
+            duration: duration
+        )
+        #expect(midStep > step)
+        #expect(midStep < step * 2)
+
+        // 高速連打で過剰に累積した場合は最大倍率でクランプされること
+        let clamped = SwitcherStageManagerLayout.resolvedDrumRollStartOffset(
+            stepOffset: step,
+            previousStartOffset: step * 4,
+            elapsedTime: nil,
+            duration: duration
+        )
+        #expect(clamped == step * SwitcherStageManagerLayout.drumRollMaxAccumulatedStepMultiplier)
     }
 }
