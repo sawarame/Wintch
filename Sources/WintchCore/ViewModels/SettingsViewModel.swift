@@ -149,6 +149,9 @@ public final class SettingsViewModel {
         normalDisplayStyle.usesCapture || launcherDisplayStyle.usesCapture
     }
 
+    /// サイドバーの選択中メニューが変更された際に上位コーディネーターへ通知するコールバック
+    public var onSelectedTabChanged: ((SettingsTab) -> Void)?
+
     /// 通常スイッチャーの表示形式が変更された際に上位コーディネーターへ通知するコールバック
     public var onNormalDisplayStyleChanged: ((SwitcherDisplayStyle) -> Void)?
 
@@ -348,6 +351,7 @@ public final class SettingsViewModel {
         shortcutValidationFailure = nil
         shortcutValidationTarget = nil
         selectedTab = tab
+        onSelectedTabChanged?(tab)
     }
 
     /// ログイン時自動起動の有効・無効を切り替える
