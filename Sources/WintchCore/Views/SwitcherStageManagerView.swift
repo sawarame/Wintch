@@ -929,18 +929,17 @@ public struct SwitcherStageManagerView: View {
                 .background {
                     if renderLayer != .overlayOnly {
                         // 複数ウィンドウグループの透過背面枠は内部サムネイルと同一 3D 平面・共通消失点で傾けて描画する
-                        // 選択中グループの塗りつぶしは背後のスポットライト横帯が埋もれないよう透過寄りに抑える
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .fill(
                                 isGroupHighlighted
-                                    ? Color.accentColor.opacity(0.10)
+                                    ? Color.accentColor.opacity(0.16)
                                     : Color.black.opacity(0.18)
                             )
                             .overlay {
                                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                                     .strokeBorder(
                                         isGroupHighlighted
-                                            ? Color.accentColor.opacity(0.55)
+                                            ? Color.accentColor.opacity(0.65)
                                             : Color.white.opacity(0.20),
                                         lineWidth: isGroupHighlighted ? 1.5 : 1.0
                                     )
@@ -1878,108 +1877,37 @@ internal struct StageManagerWindowCardView: View {
     }
 }
 
-/// ステージマネージャ型で選択中ウィンドウカードの背後に敷く、左端アクセントバーおよび右方向・上下方向フェード付きのスポットライト横帯ハイライトビュー
-/// 左端（x = 0）から右端（panelWidth）および上下端へ滑らかに透明へ溶ける明るめの半透明ガラス／白系横帯として描画し、
-/// ライト・ダーク両外観モードおよび明るい壁紙上でも選択中 1 枚の視認性を高める
+/// ステージマネージャ型で選択中ウィンドウカードの左端に配置する縦向きアクセントカラーインジケーターバービュー
+/// 背景帯を持たせず左端のアクセントバーのみを描画することで、透過・3D パースの世界観を損なわずに選択位置を一目で判別できるようにする
 internal struct StageManagerSpotlightHighlightView: View {
-    /// 現在の外観モード（ライト／ダークに応じてガラス濃度・白系ハイライトおよびコントラストを調整）
+    /// 現在の外観モード（ライト／ダークに応じてアクセントバーのドロップシャドウ濃度を調整）
     @Environment(\.colorScheme) private var colorScheme
 
-    /// 横帯の縦幅（ポイント）
+    /// 選択インジケータースロットの縦幅（ポイント）
     let height: CGFloat
 
-    /// スポットライト横帯ハイライトビューを初期化する
-    /// - Parameter height: 横帯の縦幅（既定は `SwitcherStageManagerLayout.spotlightHeight`）
+    /// 左端アクセントインジケーターバービューを初期化する
+    /// - Parameter height: 選択インジケータースロットの縦幅（既定は `SwitcherStageManagerLayout.spotlightHeight`）
     init(height: CGFloat = SwitcherStageManagerLayout.spotlightHeight) {
         self.height = height
     }
 
     /// ビューの本体構築
     var body: some View {
-        ZStack(alignment: .leading) {
-            // 背景横帯全体（ガラス＋白系グラデーション＋ライトモード陰影）を右方向・上下端の双方へ滑らかに透明フェードさせる
-            ZStack {
-                // ベース 1: 半透明ガラス層（右方向へ滑らかに透明フェードさせ右端に四角い境界線を出さない）
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .opacity(colorScheme == .dark ? 0.52 : 0.68)
-                    .mask(horizontalFadeMask)
-
-                // ベース 2: ライトモードの白系壁紙上でも背景に溶けにくい繊細な陰影コントラスト層
-                if colorScheme == .light {
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.black.opacity(0.06), location: 0.0),
-                            .init(color: Color.black.opacity(0.03), location: 0.54),
-                            .init(color: Color.black.opacity(0.0), location: 0.88),
-                            .init(color: Color.black.opacity(0.0), location: 1.0)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                }
-
-                // ベース 3: サムネイルの色味と干渉しにくいニュートラルな白系明色グラデーション横帯
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.white.opacity(colorScheme == .dark ? 0.26 : 0.64), location: 0.0),
-                        .init(color: Color.white.opacity(colorScheme == .dark ? 0.18 : 0.46), location: 0.52),
-                        .init(color: Color.white.opacity(colorScheme == .dark ? 0.06 : 0.16), location: 0.82),
-                        .init(color: Color.white.opacity(0.0), location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            }
-            .mask(verticalFadeMask)
-
-            // 左端の縦向きアクセントカラーインジケーターバー（明るい壁紙上でも一目で選択位置を判別可能）
-            Capsule(style: .continuous)
-                .fill(Color.accentColor)
-                .frame(width: SwitcherStageManagerLayout.spotlightAccentBarWidth)
-                .padding(.vertical, SwitcherStageManagerLayout.spotlightAccentBarVerticalInset)
-                .padding(.leading, SwitcherStageManagerLayout.spotlightAccentBarLeadingInset)
-                .shadow(
-                    color: Color.accentColor.opacity(colorScheme == .dark ? 0.45 : 0.30),
-                    radius: 3,
-                    x: 0,
-                    y: 0
-                )
-        }
-        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
-        .allowsHitTesting(false)
-    }
-
-    /// ガラス層をパネル右端へ向かって滑らかに透明（不透明度 0.0）へフェードさせる水平マスク
-    private var horizontalFadeMask: some View {
-        LinearGradient(
-            stops: [
-                .init(color: .black, location: 0.0),
-                .init(color: .black.opacity(0.78), location: 0.56),
-                .init(color: .black.opacity(0.28), location: 0.84),
-                .init(color: .clear, location: 1.0)
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
-    }
-
-    /// 横帯の上端・下端をカード本体の明るい芯から滑らかに透明（不透明度 0.0）へ溶かす垂直マスク
-    private var verticalFadeMask: some View {
-        LinearGradient(
-            stops: [
-                .init(color: .clear, location: 0.0),
-                .init(color: .black.opacity(0.38), location: 0.04),
-                .init(color: .black.opacity(0.82), location: 0.09),
-                .init(color: .black, location: 0.14),
-                .init(color: .black, location: 0.86),
-                .init(color: .black.opacity(0.82), location: 0.91),
-                .init(color: .black.opacity(0.38), location: 0.96),
-                .init(color: .clear, location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
+        // 背景帯を描画せず左端の縦向きアクセントカラーインジケーターバーのみを表示する
+        Capsule(style: .continuous)
+            .fill(Color.accentColor)
+            .frame(width: SwitcherStageManagerLayout.spotlightAccentBarWidth)
+            .padding(.vertical, SwitcherStageManagerLayout.spotlightAccentBarVerticalInset)
+            .padding(.leading, SwitcherStageManagerLayout.spotlightAccentBarLeadingInset)
+            .shadow(
+                color: Color.accentColor.opacity(colorScheme == .dark ? 0.45 : 0.30),
+                radius: 3,
+                x: 0,
+                y: 0
+            )
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
+            .allowsHitTesting(false)
     }
 }
 

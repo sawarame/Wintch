@@ -2665,10 +2665,10 @@ struct SwitcherStageManagerTests {
     /// 通常スイッチャーおよび検索ランチャーにおけるスポットライト横帯ハイライトのジオメトリ・表示判定・上下ソフトフェードを検証する
     @Test("ステージマネージャ型のスポットライト横帯ジオメトリ算出（通常中央固定・ランチャー単体／グループ追従・非表示条件・上下フェード）が仕様通り動作する")
     func stageManagerSpotlightGeometryPureLogic() {
-        // 横帯の高さは 1 カードスロット（114pt）＋上下フェード余白（各 10pt）= 134pt
-        #expect(SwitcherStageManagerLayout.spotlightVerticalPadding == 10)
-        #expect(SwitcherStageManagerLayout.spotlightHeight == SwitcherStageManagerLayout.cardBodyHeight + 20)
-        #expect(SwitcherStageManagerLayout.spotlightHeight == 134)
+        // インジケーター領域の高さは 1 カードスロット（114pt・上下追加余白なし）
+        #expect(SwitcherStageManagerLayout.spotlightVerticalPadding == 0)
+        #expect(SwitcherStageManagerLayout.spotlightHeight == SwitcherStageManagerLayout.cardBodyHeight)
+        #expect(SwitcherStageManagerLayout.spotlightHeight == 114)
 
         let now = Date()
         let s1 = WindowSearchResult(entry: Self.makeEntry(id: "sp-s1", cgWindowID: 5001, pid: 51, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 1", date: now))
@@ -2755,15 +2755,15 @@ struct SwitcherStageManagerTests {
         #expect(SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: groupedSections, selectedIndex: 4) == nil)
         #expect(SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: groupedSections, selectedIndex: 5) == nil)
 
-        // 3. 検索ランチャー上下端ソフトフェード割合: 非スクロール時は 0、スクロール時は先頭カード上端（14pt）より外側に収まり、先頭横帯も上端 0 以上に収まること
+        // 3. 検索ランチャー上下端ソフトフェード割合: 非スクロール時は 0、スクロール時は先頭カードおよびインジケーター上端（14pt）より外側に収まること
         #expect(SwitcherStageManagerLayout.launcherScrollEdgeFadeFraction(viewportHeight: 700, isScrollable: false) == 0)
         #expect(SwitcherStageManagerLayout.launcherScrollEdgeFadeFraction(viewportHeight: 0, isScrollable: true) == 0)
         let fadeFraction = SwitcherStageManagerLayout.launcherScrollEdgeFadeFraction(viewportHeight: 700, isScrollable: true)
         #expect(fadeFraction > 0)
         let fadeHeightInPoints = CGFloat(fadeFraction) * 700
-        #expect(fadeHeightInPoints < SwitcherStageManagerLayout.scrollVerticalPadding)
         let firstFlatSpotlightTopY = (SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: flatSections, selectedIndex: 0)?.topY) ?? -1
-        #expect(firstFlatSpotlightTopY >= 0)
+        #expect(firstFlatSpotlightTopY == SwitcherStageManagerLayout.scrollVerticalPadding)
+        #expect(fadeHeightInPoints < firstFlatSpotlightTopY)
     }
 
     /// 通常スイッチャー・ドラッグ起動・検索ランチャー（ウィンドウ選択／アプリ起動候補選択／空状態）・ライト／ダーク双方でのスポットライト横帯制御とビュー構築を検証する

@@ -493,24 +493,24 @@ public enum SwitcherStageManagerLayout {
         previewHeight + cardBottomOverhang
     }
 
-    /// スポットライト横帯ハイライトが 1 ウィンドウカードスロットの上下に加えるフェード余白（各 10pt）
-    public static let spotlightVerticalPadding: CGFloat = 10
+    /// 選択インジケーター領域が 1 ウィンドウカードスロットの上下に加える余白（左端バーのみのため 0pt）
+    public static let spotlightVerticalPadding: CGFloat = 0
 
-    /// スポットライト横帯ハイライトの縦幅（1 カードスロット 114pt + 上下フェード余白 20pt = 134pt）
+    /// 選択インジケーター領域の縦幅（1 カードスロット 114pt）
     public static var spotlightHeight: CGFloat {
         cardBodyHeight + spotlightVerticalPadding * 2
     }
 
-    /// スポットライト横帯左端に配置するアクセントインジケーターバーの横幅（ポイント）
+    /// 左端に配置するアクセントインジケーターバーの横幅（ポイント）
     public static let spotlightAccentBarWidth: CGFloat = 3.5
 
-    /// スポットライト横帯左端アクセントバーの左端インセット（ポイント）
+    /// 左端アクセントバーの左端インセット（ポイント）
     public static let spotlightAccentBarLeadingInset: CGFloat = 2
 
-    /// スポットライト横帯左端アクセントバーの上下インセット（ポイント・上下フェード端を避けカード本体の明るい芯へ揃える）
-    public static let spotlightAccentBarVerticalInset: CGFloat = 14
+    /// 左端アクセントバーの上下インセット（ポイント・カードスロット上下に余白を残して収める）
+    public static let spotlightAccentBarVerticalInset: CGFloat = 6
 
-    /// 検索ランチャーでスポットライト横帯の位置・表示切替を追従させる際のアニメーション時間（秒）
+    /// 検索ランチャーで左端アクセントバーの位置・表示切替を追従させる際のアニメーション時間（秒）
     public static let spotlightTransitionDuration: TimeInterval = 0.14
 
     /// 検索ランチャーのスクロール領域上下端に適用するソフトフェード帯の高さ（ポイント・先頭カード上端 14pt を損なわない 8pt 幅）
