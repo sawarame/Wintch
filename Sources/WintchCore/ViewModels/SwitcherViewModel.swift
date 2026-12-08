@@ -166,6 +166,11 @@ public final class SwitcherViewModel {
         mode == .launcher && !displayedAppResults.isEmpty
     }
 
+    /// 検索ランチャーで空白以外の有効な検索キーワードが入力されているかどうか
+    public var hasActiveSearchQuery: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// 現在の表示セッションで保持している有効な通常ウィンドウが 1 件以上存在するか
     public var hasOpenWindows: Bool {
         !allEntries.isEmpty
