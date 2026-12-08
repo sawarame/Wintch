@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import QuartzCore
 import SwiftUI
 import Testing
 @testable import WintchCore
@@ -116,17 +117,19 @@ struct SwitcherStageManagerTests {
         #expect(SwitcherPanelVerticalPlacement.upperAnchored.isLeftAnchored == false)
         #expect(SwitcherPanelVerticalPlacement.centered.isLeftAnchored == false)
 
-        // 横幅計算（標準 296pt・狭幅 85% クランプ・極小画面保護・異常値フォールバック）
-        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 1440) == 296)
-        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 2560) == 296)
+        // 横幅計算（標準 248pt・狭幅 85% クランプ・極小画面保護 200pt・異常値フォールバック）
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 1440) == 248)
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 2560) == 248)
         #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 280) == 238)
-        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 200) == 200)
-        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 0) == 296)
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 250) == 213)
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 220) == 200)
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 180) == 180)
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: 0) == 248)
 
         // 左配置 Dock があるディスプレイ領域（minX = 70）での原点算出
         let visibleFrame = CGRect(x: 70, y: 20, width: 1370, height: 860)
-        let smallPanel = CGSize(width: 296, height: 320)
-        let tallPanel = CGSize(width: 296, height: 640)
+        let smallPanel = CGSize(width: 248, height: 320)
+        let tallPanel = CGSize(width: 248, height: 640)
 
         let normalOrigin = SwitcherPanelLayout.panelOrigin(
             panelSize: smallPanel,
@@ -633,7 +636,7 @@ struct SwitcherStageManagerTests {
         #expect(xcodeCard.titlePillLeadingInset == 0)
         #expect(xcodeCard.avoidsGroupOverlayIcon == false)
 
-        // 単体カードとグループ内カードの縦ライン座標（サムネイル左端 8pt・タイトル開始位置 44pt）が一致すること
+        // 単体カードとグループ内カードの縦ライン座標（サムネイル左端 6pt・タイトル開始位置 37pt）が一致すること
         let standaloneThumbnailLeftX = xcodeCard.thumbnailLeadingPadding
         let groupedThumbnailLeftX = SwitcherStageManagerLayout.groupInnerPadding + safariCard0.thumbnailLeadingPadding
         #expect(groupedThumbnailLeftX == standaloneThumbnailLeftX)
@@ -909,7 +912,7 @@ struct SwitcherStageManagerTests {
         #expect(inGroupLayout.sections[1].isMultiWindowGroup == false)
         #expect(inGroupLayout.sections[1].items.map(\.index) == [3])
         #expect(abs((inGroupLayout.contentTopOffsetY + inGroupLayout.selectedCardCenterY) - (inGroupLayout.viewportHeight / 2.0)) <= 0.5)
-        // グループ内カード間のステップ距離（146 + 12 = 158pt）が正確に反映されること
+        // グループ内カード間のステップ距離（114 + 9 = 123pt）が正確に反映されること
         let expectedGroupStep = SwitcherStageManagerLayout.cardBodyHeight + SwitcherStageManagerLayout.groupCardSpacing
         #expect(inGroupLayout.forwardStepDistance == expectedGroupStep)
         #expect(inGroupLayout.backwardStepDistance == expectedGroupStep)
@@ -1314,29 +1317,29 @@ struct SwitcherStageManagerTests {
         #expect(sixForward?.exitingEdge == .top)
         #expect(sixForward?.exitingCard?.result.entry.id == "w0")
 
-        // 5. 12 枚（両側超過・オーバースキャン削減）: リング先頭・末尾は画面外のため一時退場・登場カードは不要（nil）
-        let twelveResults = makeResults(12)
-        let twelvePrev = SwitcherStageManagerLayout.buildDrumRollLayout(
-            windowResults: twelveResults,
+        // 5. 15 枚（両側超過・オーバースキャン削減）: リング先頭・末尾は画面外のため一時退場・登場カードは不要（nil）
+        let fifteenResults = makeResults(15)
+        let fifteenPrev = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: fifteenResults,
             selectedIndex: 0,
             isGrouped: false,
-            maxViewportHeight: 600
+            maxViewportHeight: 520
         )
-        let twelveNext = SwitcherStageManagerLayout.buildDrumRollLayout(
-            windowResults: twelveResults,
+        let fifteenNext = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: fifteenResults,
             selectedIndex: 1,
             isGrouped: false,
-            maxViewportHeight: 600
+            maxViewportHeight: 520
         )
-        #expect(twelvePrev.isFirstRingCardIncluded == false)
-        #expect(twelveNext.isLastRingCardIncluded == false)
+        #expect(fifteenPrev.isFirstRingCardIncluded == false)
+        #expect(fifteenNext.isLastRingCardIncluded == false)
         #expect(
             SwitcherStageManagerLayout.buildDrumRollTransition(
-                previousLayout: twelvePrev,
-                nextLayout: twelveNext,
+                previousLayout: fifteenPrev,
+                nextLayout: fifteenNext,
                 direction: 1,
                 previousSlideOffset: 0,
-                resolvedSlideOffset: twelveNext.forwardStepDistance
+                resolvedSlideOffset: fifteenNext.forwardStepDistance
             ) == nil
         )
 
@@ -1466,5 +1469,307 @@ struct SwitcherStageManagerTests {
         viewModel.cancel()
         #expect(viewModel.drumRollTransition == nil)
         #expect(viewModel.drumRollTransitionProgress == 1.0)
+    }
+
+    /// ひと回り縮小後のステージマネージャ型寸法定数・最大サムネイル幅・縦ライン揃え整合性を検証する
+    @Test("ステージマネージャ型の縮小後レイアウト寸法と単体・グループ間の縦ライン揃えが仕様通り一致する")
+    func stageManagerShrunkLayoutDimensionsAndAlignment() {
+        #expect(SwitcherPanelLayout.stageManagerPanelWidth == 248)
+        #expect(SwitcherPanelLayout.absoluteMinStageManagerPanelWidth == 200)
+        #expect(SwitcherStageManagerLayout.previewHeight == 104)
+        #expect(SwitcherStageManagerLayout.overlayAppIconSize == 32)
+        #expect(SwitcherStageManagerLayout.standaloneThumbnailLeadingPadding == 6)
+        #expect(SwitcherStageManagerLayout.groupInnerPadding == 6)
+        #expect(SwitcherStageManagerLayout.overlayIconTitleSpacing == 5)
+        #expect(SwitcherStageManagerLayout.cardBottomOverhang == 10)
+        #expect(SwitcherStageManagerLayout.cardBodyHeight == 114)
+        #expect(SwitcherStageManagerLayout.sectionSpacing == 12)
+        #expect(SwitcherStageManagerLayout.groupCardSpacing == 9)
+        #expect(SwitcherStageManagerLayout.scrollLeadingPadding == 14)
+        #expect(SwitcherStageManagerLayout.scrollTrailingPadding == 30)
+        #expect(SwitcherStageManagerLayout.scrollVerticalPadding == 14)
+        #expect(SwitcherStageManagerLayout.defaultCardStepDistance == 126)
+
+        // 単体カードとグループ内カードのサムネイル最大幅・縦ライン揃えを確認
+        let standaloneMaxWidth = SwitcherStageManagerLayout.maxPreviewWidth(
+            panelWidth: SwitcherPanelLayout.stageManagerPanelWidth,
+            isMultiWindowGroup: false
+        )
+        let groupedMaxWidth = SwitcherStageManagerLayout.maxPreviewWidth(
+            panelWidth: SwitcherPanelLayout.stageManagerPanelWidth,
+            isMultiWindowGroup: true
+        )
+        #expect(standaloneMaxWidth == 198)
+        #expect(groupedMaxWidth == 192)
+        #expect(SwitcherStageManagerLayout.groupedTailTitleLeadingInset == 31)
+        #expect(
+            SwitcherStageManagerLayout.groupInnerPadding + SwitcherStageManagerLayout.groupedTailTitleLeadingInset
+                == SwitcherStageManagerLayout.overlayAppIconSize + SwitcherStageManagerLayout.overlayIconTitleSpacing
+        )
+
+        // 横長・縦長サムネイルが新しい最大枠内にアスペクト比維持で収まること
+        let wideFitted = SwitcherStageManagerLayout.fittedThumbnailSize(
+            imageSize: CGSize(width: 1920, height: 1080),
+            maxWidth: groupedMaxWidth,
+            maxHeight: SwitcherStageManagerLayout.previewHeight
+        )
+        #expect(wideFitted.height == 104)
+        #expect(wideFitted.width == 185)
+
+        let portraitFitted = SwitcherStageManagerLayout.fittedThumbnailSize(
+            imageSize: CGSize(width: 600, height: 1200),
+            maxWidth: groupedMaxWidth,
+            maxHeight: SwitcherStageManagerLayout.previewHeight
+        )
+        #expect(portraitFitted.height == 104)
+        #expect(portraitFitted.width == 52)
+    }
+
+    /// 共通消失点による全体 3D パース変換の 1 点透視幾何学・左辺軸揃え・グループ背面枠整合・Reduce Motion・極端位置クランプを検証する
+    @Test("共通消失点 3D 射影変換が中央対称・上部右下がり・下部右上がり・同一消失点収束・背面枠整合・クランプを満たす")
+    func stageManagerSharedVanishingPointProjectionGeometry() {
+        /// 投影後の水平辺 2 点（パネル座標系）を結ぶ直線と x = targetX の交点 Y を算出するヘルパー
+        /// - Parameters:
+        ///   - targetX: 交点を求める X 座標
+        ///   - p0: 直線上の始点
+        ///   - p1: 直線上の終点
+        /// - Returns: 指定 X 座標における直線上の Y 座標
+        func lineY(atX targetX: CGFloat, from p0: CGPoint, to p1: CGPoint) -> CGFloat {
+            let dx = p1.x - p0.x
+            let slope = (p1.y - p0.y) / dx
+            return p0.y + slope * (targetX - p0.x)
+        }
+
+        let viewportHeight: CGFloat = 600
+        let vanishingPointY = viewportHeight / 2.0
+        let cameraDistance = SwitcherStageManagerLayout.sharedPerspectiveCameraDistance
+        let normalAngle = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: false
+        ).rotationDegrees
+        let reducedAngle = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: true
+        ).rotationDegrees
+
+        let cardHeight = SwitcherStageManagerLayout.previewHeight
+        let wideWidth: CGFloat = 192
+        let portraitWidth: CGFloat = 60
+        let expectedVanishingX = cameraDistance / tan(CGFloat(normalAngle * .pi / 180.0))
+
+        // 1. 縦中央カード: 左辺不動・右辺縮小・上下対称
+        let centerTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: vanishingPointY,
+            viewportHeight: viewportHeight,
+            rotationDegrees: normalAngle
+        )
+        let centerTL = SwitcherStageManagerLayout.projectPoint(CGPoint(x: 0, y: 0), using: centerTransform)
+        let centerBL = SwitcherStageManagerLayout.projectPoint(CGPoint(x: 0, y: cardHeight), using: centerTransform)
+        let centerTR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: 0), using: centerTransform)
+        let centerBR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: cardHeight), using: centerTransform)
+
+        #expect(abs(centerTL.x) < 0.001)
+        #expect(abs(centerTL.y) < 0.001)
+        #expect(abs(centerBL.x) < 0.001)
+        #expect(abs(centerBL.y - cardHeight) < 0.001)
+        #expect(centerTR.x > 0 && centerTR.x < wideWidth)
+        #expect(abs(centerTR.x - centerBR.x) < 0.001)
+        // 中央カードは上辺の下がり幅と下辺の上がり幅が厳密に対称
+        #expect(centerTR.y > 0)
+        #expect(centerBR.y < cardHeight)
+        #expect(abs(centerTR.y - (cardHeight - centerBR.y)) < 0.001)
+
+        // 2. 中央より上のカード: 上辺・下辺ともに右下がり（右端 Y > 左端 Y）
+        let topCardCenterY: CGFloat = 110
+        let topCardMinY = topCardCenterY - cardHeight / 2.0
+        let topTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: topCardCenterY,
+            viewportHeight: viewportHeight,
+            rotationDegrees: normalAngle
+        )
+        let topTR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: 0), using: topTransform)
+        let topBR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: cardHeight), using: topTransform)
+        #expect(topTR.y > 0)
+        #expect(topBR.y > cardHeight)
+        #expect(topTR.y > (topBR.y - cardHeight))
+
+        // 3. 中央より下のカード: 上辺・下辺ともに右上がり（右端 Y < 左端 Y）
+        let bottomCardCenterY: CGFloat = 490
+        let bottomCardMinY = bottomCardCenterY - cardHeight / 2.0
+        let bottomTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: bottomCardCenterY,
+            viewportHeight: viewportHeight,
+            rotationDegrees: normalAngle
+        )
+        let bottomTR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: 0), using: bottomTransform)
+        let bottomBR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: cardHeight), using: bottomTransform)
+        #expect(bottomTR.y < 0)
+        #expect(bottomBR.y < cardHeight)
+        #expect(abs(bottomBR.y - cardHeight) > abs(bottomTR.y))
+
+        // 4. 上部・中央・下部・縦長すべての水平辺延長線が同一の共通消失点 (expectedVanishingX, viewportHeight / 2) へ収束する
+        let portraitTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: topCardCenterY,
+            viewportHeight: viewportHeight,
+            rotationDegrees: normalAngle
+        )
+        let portraitTL = SwitcherStageManagerLayout.projectPoint(CGPoint(x: 0, y: 0), using: portraitTransform)
+        let portraitTR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: portraitWidth, y: 0), using: portraitTransform)
+        #expect(abs(portraitTL.x) < 0.001)
+
+        let topEdgeConvergenceY = lineY(
+            atX: expectedVanishingX,
+            from: CGPoint(x: 0, y: topCardMinY),
+            to: CGPoint(x: topTR.x, y: topCardMinY + topTR.y)
+        )
+        let topBottomEdgeConvergenceY = lineY(
+            atX: expectedVanishingX,
+            from: CGPoint(x: 0, y: topCardMinY + cardHeight),
+            to: CGPoint(x: topBR.x, y: topCardMinY + topBR.y)
+        )
+        let portraitTopConvergenceY = lineY(
+            atX: expectedVanishingX,
+            from: CGPoint(x: portraitTL.x, y: topCardMinY + portraitTL.y),
+            to: CGPoint(x: portraitTR.x, y: topCardMinY + portraitTR.y)
+        )
+        let bottomEdgeConvergenceY = lineY(
+            atX: expectedVanishingX,
+            from: CGPoint(x: 0, y: bottomCardMinY + cardHeight),
+            to: CGPoint(x: bottomBR.x, y: bottomCardMinY + bottomBR.y)
+        )
+        #expect(abs(topEdgeConvergenceY - vanishingPointY) < 0.01)
+        #expect(abs(topBottomEdgeConvergenceY - vanishingPointY) < 0.01)
+        #expect(abs(portraitTopConvergenceY - vanishingPointY) < 0.01)
+        #expect(abs(bottomEdgeConvergenceY - vanishingPointY) < 0.01)
+
+        // 5. グルーピング ON 時の透過背面枠（rotationAxisOffsetX = groupInnerPadding）が内部サムネイルと同一 3D 平面へ写像される
+        let groupPad = SwitcherStageManagerLayout.groupInnerPadding
+        let groupMinY: CGFloat = 120
+        let groupHeight: CGFloat = groupPad * 2 + SwitcherStageManagerLayout.cardBodyHeight * 2 + SwitcherStageManagerLayout.groupCardSpacing
+        let groupTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: groupHeight,
+            elementCenterY: groupMinY + groupHeight / 2.0,
+            viewportHeight: viewportHeight,
+            rotationDegrees: normalAngle,
+            rotationAxisOffsetX: groupPad
+        )
+        let firstCardThumbMinY = groupMinY + groupPad
+        let firstCardTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: firstCardThumbMinY + cardHeight / 2.0,
+            viewportHeight: viewportHeight,
+            rotationDegrees: normalAngle,
+            rotationAxisOffsetX: 0
+        )
+        // 内部サムネイル右上の点 (wideWidth, 0) はグループ背面枠ローカルでは (groupPad + wideWidth, groupPad) にある
+        let thumbProjected = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: 0), using: firstCardTransform)
+        let groupProjected = SwitcherStageManagerLayout.projectPoint(CGPoint(x: groupPad + wideWidth, y: groupPad), using: groupTransform)
+        // パネル座標系（サムネイル原点 X = groupPad, Y = firstCardThumbMinY、背面枠原点 X = 0, Y = groupMinY）で厳密一致すること
+        #expect(abs((groupPad + thumbProjected.x) - groupProjected.x) < 0.01)
+        #expect(abs((firstCardThumbMinY + thumbProjected.y) - (groupMinY + groupProjected.y)) < 0.01)
+
+        // 6. Reduce Motion 有効時は通常時より傾き量および縮小量が控えめであること
+        let reducedTopTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: topCardCenterY,
+            viewportHeight: viewportHeight,
+            rotationDegrees: reducedAngle
+        )
+        let reducedTopTR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: 0), using: reducedTopTransform)
+        #expect(reducedTopTR.y > 0)
+        #expect(reducedTopTR.y < topTR.y)
+        #expect(reducedTopTR.x > topTR.x)
+
+        // 7. 極端なスクロール位置・オーバースキャン外でも安全クランプにより反転・発散しないこと
+        let extremeTopTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: -10_000,
+            viewportHeight: viewportHeight,
+            rotationDegrees: normalAngle
+        )
+        let extremeBottomTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: 10_000,
+            viewportHeight: viewportHeight,
+            rotationDegrees: normalAngle
+        )
+        let clampedPositiveOffset = SwitcherStageManagerLayout.clampedVanishingPointOffsetY(
+            elementCenterY: 10_000,
+            viewportHeight: viewportHeight
+        )
+        #expect(clampedPositiveOffset == max(viewportHeight * SwitcherStageManagerLayout.sharedPerspectiveMaxOffsetRatio, SwitcherStageManagerLayout.sharedPerspectiveMinMaxOffset))
+        for transform in [extremeTopTransform, extremeBottomTransform] {
+            let pTL = SwitcherStageManagerLayout.projectPoint(CGPoint(x: 0, y: 0), using: transform)
+            let pTR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: 0), using: transform)
+            let pBR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: cardHeight), using: transform)
+            #expect(pTR.x.isFinite && pTR.y.isFinite && pBR.y.isFinite)
+            #expect(pTR.x > pTL.x)
+            #expect(pBR.y > pTR.y)
+        }
+
+        // 8. 異常入力（viewportHeight <= 0 / NaN / 角度 0）で安全にフォールバックすること
+        let zeroViewportTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: 100,
+            viewportHeight: 0,
+            rotationDegrees: normalAngle
+        )
+        let zeroTR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: 0), using: zeroViewportTransform)
+        let zeroBR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: wideWidth, y: cardHeight), using: zeroViewportTransform)
+        #expect(abs(zeroTR.y - (cardHeight - zeroBR.y)) < 0.001)
+
+        let zeroAngleTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: 100,
+            viewportHeight: viewportHeight,
+            rotationDegrees: 0
+        )
+        #expect(CATransform3DIsIdentity(zeroAngleTransform))
+    }
+
+    /// セクション配列から算出するコンテンツ基準 Y 座標メトリクス（単体・グループ混在）を検証する
+    @Test("contentLayoutMetrics が単体・複数グループ混在セクションの各フレームとサムネイル下端 Y 座標を正確に算出する")
+    func stageManagerContentLayoutMetricsForGroupedAndSingleSections() {
+        let s1 = WindowSearchResult(entry: Self.makeEntry(id: "s1", cgWindowID: 1, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 1"))
+        let s2 = WindowSearchResult(entry: Self.makeEntry(id: "s2", cgWindowID: 2, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 2"))
+        let x1 = WindowSearchResult(entry: Self.makeEntry(id: "x1", cgWindowID: 3, pid: 20, bundleIdentifier: "com.apple.dt.Xcode", appName: "Xcode", title: "Project"))
+
+        let results = [s1, s2, x1]
+        let groups = WindowAppGrouping.group(results)
+        let sections = SwitcherStageManagerLayout.buildSections(
+            windowResults: results,
+            windowGroups: groups
+        )
+
+        let metrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: sections)
+        let pad = SwitcherStageManagerLayout.groupInnerPadding
+        let cardH = SwitcherStageManagerLayout.cardBodyHeight
+        let previewH = SwitcherStageManagerLayout.previewHeight
+        let groupGap = SwitcherStageManagerLayout.groupCardSpacing
+        let sectionGap = SwitcherStageManagerLayout.sectionSpacing
+
+        // セクション 0（2 枚グループ）
+        let groupFrame = metrics.sectionFramesByID[sections[0].id]
+        let expectedGroupHeight = pad * 2 + cardH * 2 + groupGap
+        #expect(groupFrame?.minY == 0)
+        #expect(groupFrame?.height == expectedGroupHeight)
+        #expect(groupFrame?.midY == expectedGroupHeight / 2.0)
+
+        #expect(metrics.thumbnailBottomYByCardID[sections[0].items[0].id] == pad + previewH)
+        #expect(metrics.thumbnailBottomYByCardID[sections[0].items[1].id] == pad + cardH + groupGap + previewH)
+
+        // セクション 1（単体カード）
+        let singleMinY = expectedGroupHeight + sectionGap
+        let singleFrame = metrics.sectionFramesByID[sections[1].id]
+        #expect(singleFrame?.minY == singleMinY)
+        #expect(singleFrame?.height == cardH)
+        #expect(metrics.thumbnailBottomYByCardID[sections[1].items[0].id] == singleMinY + previewH)
+        #expect(metrics.totalHeight == singleMinY + cardH)
     }
 }

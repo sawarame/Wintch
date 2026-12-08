@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import QuartzCore
 
 /// ステージマネージャ型カード 1 枚に適用する 3D 傾き・拡大率・影の視覚状態を表す値型
 public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
@@ -128,7 +129,7 @@ public struct SwitcherStageManagerCardPresentation: Equatable, Sendable {
     /// カード自身の左下アプリアイコン右上に通知バッジを表示するかどうか（単体カード時のみ true）
     public let showsOverlayBadge: Bool
 
-    /// カード内サムネイルの左余白（ポイント・単体カードは 8pt、グループ内カードは背面枠パディングと揃えるため 0pt）
+    /// カード内サムネイルの左余白（ポイント・単体カードは 6pt、グループ内カードは背面枠パディングと揃えるため 0pt）
     public let thumbnailLeadingPadding: CGFloat
 
     /// タイトルカプセルのカード内左インセット（ポイント・グループ末尾カードのみグループ左下アイコン回避分を確保）
@@ -369,33 +370,90 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
     )
 }
 
+/// ステージマネージャ型一覧内の各セクション（グループ背面枠）および各カードのコンテンツ上端基準レイアウト座標
+public struct SwitcherStageManagerContentLayoutMetrics: Equatable, Sendable {
+    /// 1 セクション（グループ背面枠）のコンテンツ上端基準フレーム情報
+    public struct SectionFrame: Equatable, Sendable {
+        /// コンテンツ上端からのセクション開始 Y 座標（ポイント）
+        public let minY: CGFloat
+
+        /// セクション全体の高さ（ポイント）
+        public let height: CGFloat
+
+        /// コンテンツ上端からのセクション縦中央 Y 座標（ポイント）
+        public var midY: CGFloat {
+            minY + height / 2.0
+        }
+
+        /// セクションフレーム情報を初期化する
+        /// - Parameters:
+        ///   - minY: コンテンツ上端からの開始 Y 座標（ポイント）
+        ///   - height: セクション全体の高さ（ポイント）
+        public init(minY: CGFloat, height: CGFloat) {
+            self.minY = minY
+            self.height = height
+        }
+    }
+
+    /// セクション ID ごとのコンテンツ上端基準フレーム辞書
+    public let sectionFramesByID: [String: SectionFrame]
+
+    /// カード識別子（`SwitcherStageManagerCardItem.id`）ごとのコンテンツ上端基準サムネイル下端 Y 座標辞書
+    public let thumbnailBottomYByCardID: [String: CGFloat]
+
+    /// 全セクションの合計コンテンツ高さ（ポイント）
+    public let totalHeight: CGFloat
+
+    /// コンテンツレイアウト座標モデルを初期化する
+    /// - Parameters:
+    ///   - sectionFramesByID: セクション ID ごとのフレーム辞書
+    ///   - thumbnailBottomYByCardID: カード ID ごとのサムネイル下端 Y 座標辞書
+    ///   - totalHeight: 全セクションの合計高さ（ポイント）
+    public init(
+        sectionFramesByID: [String: SectionFrame],
+        thumbnailBottomYByCardID: [String: CGFloat],
+        totalHeight: CGFloat
+    ) {
+        self.sectionFramesByID = sectionFramesByID
+        self.thumbnailBottomYByCardID = thumbnailBottomYByCardID
+        self.totalHeight = totalHeight
+    }
+
+    /// 空のレイアウト座標モデル
+    public static let empty = SwitcherStageManagerContentLayoutMetrics(
+        sectionFramesByID: [:],
+        thumbnailBottomYByCardID: [:],
+        totalHeight: 0
+    )
+}
+
 /// ステージマネージャ型表示のセクション構築・スクロール先解決・高さ推定を行う純粋ビジネスロジック群
 public enum SwitcherStageManagerLayout {
-    /// カード内プレビュー領域の固定高さ（ポイント）
-    public static let previewHeight: CGFloat = 134
+    /// カード内プレビュー領域の固定最大高さ（ポイント）
+    public static let previewHeight: CGFloat = 104
 
     /// サムネイル左下に重ねるアプリアイコンのサイズ（ポイント）
-    public static let overlayAppIconSize: CGFloat = 38
+    public static let overlayAppIconSize: CGFloat = 32
 
     /// 単体カードでサムネイル左下にアイコンを重ねるためのサムネイル左余白（ポイント）
-    public static let standaloneThumbnailLeadingPadding: CGFloat = 8
+    public static let standaloneThumbnailLeadingPadding: CGFloat = 6
 
     /// 左下アプリアイコンとタイトルカプセルの水平間隔（ポイント）
-    public static let overlayIconTitleSpacing: CGFloat = 6
+    public static let overlayIconTitleSpacing: CGFloat = 5
 
     /// 複数ウィンドウグループの末尾カードでグループ左下アイコンを回避するためのタイトル左インセット（ポイント）
-    /// グループ背面枠の左パディング（8pt）と合わせて単体カードのタイトル開始位置（38 + 6 = 44pt）と縦ラインを揃える
+    /// グループ背面枠の左パディング（6pt）と合わせて単体カードのタイトル開始位置（32 + 5 = 37pt）と縦ラインを揃える
     public static var groupedTailTitleLeadingInset: CGFloat {
         max(overlayAppIconSize + overlayIconTitleSpacing - groupInnerPadding, 0)
     }
 
     /// カード下部タイトルカプセルの目安高さ（ポイント）
-    public static let cardTitleHeight: CGFloat = 20
+    public static let cardTitleHeight: CGFloat = 18
 
     /// プレビュー領域とタイトル領域の重なり・余白を含む下部オーバーハング高さ（ポイント）
-    public static let cardBottomOverhang: CGFloat = 12
+    public static let cardBottomOverhang: CGFloat = 10
 
-    /// 1 ウィンドウカードあたりの基本高さ（プレビュー + 下部オーバーハング = 146pt）
+    /// 1 ウィンドウカードあたりの基本高さ（プレビュー + 下部オーバーハング = 114pt）
     public static var cardBodyHeight: CGFloat {
         previewHeight + cardBottomOverhang
     }
@@ -406,28 +464,180 @@ public enum SwitcherStageManagerLayout {
     }
 
     /// セクション間の垂直間隔（ポイント）
-    public static let sectionSpacing: CGFloat = 16
+    public static let sectionSpacing: CGFloat = 12
 
     /// 複数ウィンドウグループ内のカード間垂直間隔（ポイント）
-    public static let groupCardSpacing: CGFloat = 12
+    public static let groupCardSpacing: CGFloat = 9
 
     /// 複数ウィンドウグループ背面枠の内側パディング（ポイント）
-    public static let groupInnerPadding: CGFloat = 8
+    public static let groupInnerPadding: CGFloat = 6
 
     /// スクロールコンテンツの左余白（ポイント・画面左端からの視覚的余白および左下アイコン重ね・影のクリップ防止）
-    public static let scrollLeadingPadding: CGFloat = 18
+    public static let scrollLeadingPadding: CGFloat = 14
 
     /// スクロールコンテンツの右余白（ポイント・背景グラデーションが透明へ滑らかに溶けるフェード領域）
-    public static let scrollTrailingPadding: CGFloat = 38
+    public static let scrollTrailingPadding: CGFloat = 30
 
     /// スクロールコンテンツの基準水平余白（互換用）
     public static let scrollHorizontalPadding: CGFloat = scrollLeadingPadding
 
-    /// スクロールコンテンツの上部・下部余白（各 18pt・背景の上下ソフトフェード領域を含む）
-    public static let scrollVerticalPadding: CGFloat = 18
+    /// スクロールコンテンツの上部・下部余白（各 14pt・背景の上下ソフトフェード領域を含む）
+    public static let scrollVerticalPadding: CGFloat = 14
 
-    /// 3D 回転時の透視投影の強さ（perspective）
-    public static let cardPerspective: CGFloat = 0.65
+    /// 共通消失点 1 点透視のカメラ焦点距離（ポイント・大きいほど遠近感が穏やかになる）
+    public static let sharedPerspectiveCameraDistance: CGFloat = 520
+
+    /// ビューポート高さに対する共通消失点オフセット安全クランプ比率（ビューポート内要素には非介入、画面外の極端位置のみ保護）
+    public static let sharedPerspectiveMaxOffsetRatio: CGFloat = 0.85
+
+    /// 極小ビューポート時でも共通消失点オフセットが過剰に頭打ちにならない最小安全クランプ距離（ポイント）
+    public static let sharedPerspectiveMinMaxOffset: CGFloat = 480
+
+    /// 共通消失点 3D 回転角度の安全クランプ上限（度）
+    public static let sharedPerspectiveMaxRotationDegrees: Double = 60
+
+    /// 共通回転軸の水平オフセット許容上限（ポイント・透視除算の分母反転を防止）
+    public static let sharedPerspectiveMaxAxisOffsetX: CGFloat = 64
+
+    /// 要素中心のビューポート縦中央からの垂直オフセットを安全な範囲へクランプする
+    /// ビューポート内の要素はそのまま厳密な 1 点透視を維持し、オーバースキャンや極端なスクロール位置での射影破綻を防ぐ
+    /// - Parameters:
+    ///   - elementCenterY: ビューポート上端を 0 とした要素の垂直中心 Y 座標（ポイント）
+    ///   - viewportHeight: 共通消失点の基準となるビューポート高さ（ポイント）
+    /// - Returns: 安全範囲内へクランプされた垂直オフセット（中央より上は負、下は正、未確定・異常値時は 0）
+    public static func clampedVanishingPointOffsetY(
+        elementCenterY: CGFloat,
+        viewportHeight: CGFloat
+    ) -> CGFloat {
+        guard viewportHeight.isFinite, viewportHeight > 0, elementCenterY.isFinite else {
+            return 0
+        }
+        let vanishingPointY = viewportHeight / 2.0
+        let rawDeltaY = elementCenterY - vanishingPointY
+        let maxAbsDeltaY = max(
+            viewportHeight * sharedPerspectiveMaxOffsetRatio,
+            sharedPerspectiveMinMaxOffset
+        )
+        return min(max(rawDeltaY, -maxAbsDeltaY), maxAbsDeltaY)
+    }
+
+    /// ビューポート縦中央を共通消失点とした 1 点透視 3D 射影変換（`CATransform3D`）を生成する
+    /// 共通の左辺回転軸（`rotationAxisOffsetX`）を基準に右辺を奥へ傾け、全サムネイルおよびグループ背面枠の水平辺延長線を同一消失点へ収束させる
+    /// - Parameters:
+    ///   - elementHeight: 変換対象要素のローカル高さ（ポイント）
+    ///   - elementCenterY: ビューポート上端を 0 とした対象要素の中心 Y 座標（ポイント）
+    ///   - viewportHeight: ビューポート全体の高さ（ポイント・0 以下の場合は中央対称フォールバック）
+    ///   - rotationDegrees: Y 軸まわりの回転角度（度・正の値で左辺が手前、右辺が奥へ傾く）
+    ///   - rotationAxisOffsetX: 要素ローカル左端から共通回転軸までの水平オフセット（サムネイルは 0、グループ背面枠は `groupInnerPadding`）
+    ///   - cameraDistance: カメラから投影面までの焦点距離（ポイント）
+    /// - Returns: SwiftUI `ProjectionTransform` へ直接適用可能な 3D 射影変換行列
+    public static func sharedVanishingPointTransform3D(
+        elementHeight: CGFloat,
+        elementCenterY: CGFloat,
+        viewportHeight: CGFloat,
+        rotationDegrees: Double,
+        rotationAxisOffsetX: CGFloat = 0,
+        cameraDistance: CGFloat = sharedPerspectiveCameraDistance
+    ) -> CATransform3D {
+        guard rotationDegrees.isFinite, abs(rotationDegrees) >= 0.001 else {
+            return CATransform3DIdentity
+        }
+
+        let clampedDegrees = min(
+            max(rotationDegrees, -sharedPerspectiveMaxRotationDegrees),
+            sharedPerspectiveMaxRotationDegrees
+        )
+        let safeHeight = (elementHeight.isFinite && elementHeight > 0) ? elementHeight : 0
+        let safeCameraDistance = (cameraDistance.isFinite && cameraDistance > 0)
+            ? max(cameraDistance, 120)
+            : sharedPerspectiveCameraDistance
+        let rawAxisX = rotationAxisOffsetX.isFinite ? rotationAxisOffsetX : 0
+        let maxSafeAxisX = min(sharedPerspectiveMaxAxisOffsetX, safeCameraDistance * 0.25)
+        let axisX = min(max(rawAxisX, 0), maxSafeAxisX)
+
+        // 要素ローカル座標での共通消失点 Y 座標（中央カードは safeHeight / 2、上部カードは > safeHeight / 2、下部カードは < safeHeight / 2）
+        let deltaY = clampedVanishingPointOffsetY(
+            elementCenterY: elementCenterY,
+            viewportHeight: viewportHeight
+        )
+        let localVanishingPointY = (safeHeight / 2.0) - deltaY
+        let radians = CGFloat(clampedDegrees * .pi / 180.0)
+
+        // 行ベクトル変換（CATransform3DConcat(A, B) は A の後に B を適用）:
+        // 1. 共通回転軸・消失点 Y を原点へ移動 → 2. Y 軸回転 → 3. 透視投影 → 4. 元の位置へ戻す
+        let moveToOrigin = CATransform3DMakeTranslation(-axisX, -localVanishingPointY, 0)
+        let rotateY = CATransform3DMakeRotation(radians, 0, 1, 0)
+        var perspective = CATransform3DIdentity
+        perspective.m34 = -1.0 / safeCameraDistance
+        let moveBack = CATransform3DMakeTranslation(axisX, localVanishingPointY, 0)
+
+        let rotated = CATransform3DConcat(moveToOrigin, rotateY)
+        let projected = CATransform3DConcat(rotated, perspective)
+        return CATransform3DConcat(projected, moveBack)
+    }
+
+    /// 2D ローカル座標上の点へ `CATransform3D` の透視射影（`z = 0`）を適用し、投影後の 2D 座標を返す
+    /// - Parameters:
+    ///   - point: 変換前の 2D ローカル座標
+    ///   - transform: 適用する `CATransform3D` 射影行列
+    /// - Returns: 同次除算後の投影 2D 座標（特異値時は元の座標）
+    public static func projectPoint(
+        _ point: CGPoint,
+        using transform: CATransform3D
+    ) -> CGPoint {
+        let x = point.x * transform.m11 + point.y * transform.m21 + transform.m41
+        let y = point.x * transform.m12 + point.y * transform.m22 + transform.m42
+        let w = point.x * transform.m14 + point.y * transform.m24 + transform.m44
+        guard w.isFinite, abs(w) > 1e-6 else {
+            return point
+        }
+        return CGPoint(x: x / w, y: y / w)
+    }
+
+    /// セクション配列から、各セクション（グループ背面枠）および各カードサムネイルのコンテンツ上端基準 Y 座標を算出する
+    /// - Parameter sections: 上から下へ並ぶ表示セクション配列
+    /// - Returns: 各セクションのフレームおよび各カードサムネイル下端 Y 座標の辞書
+    public static func contentLayoutMetrics(
+        for sections: [SwitcherStageManagerSection]
+    ) -> SwitcherStageManagerContentLayoutMetrics {
+        guard !sections.isEmpty else { return .empty }
+
+        var sectionFramesByID: [String: SwitcherStageManagerContentLayoutMetrics.SectionFrame] = [:]
+        sectionFramesByID.reserveCapacity(sections.count)
+        var thumbnailBottomYByCardID: [String: CGFloat] = [:]
+        var currentY: CGFloat = 0
+
+        for (sectionIndex, section) in sections.enumerated() {
+            if sectionIndex > 0 {
+                currentY += sectionSpacing
+            }
+            let sectionMinY = currentY
+            if section.isMultiWindowGroup {
+                currentY += groupInnerPadding
+            }
+            for (itemOffset, item) in section.items.enumerated() {
+                if itemOffset > 0 {
+                    currentY += groupCardSpacing
+                }
+                // カード本体は下端揃えで下部オーバーハング分を空けてサムネイルを配置するため、サムネイル下端は cardMinY + previewHeight
+                thumbnailBottomYByCardID[item.id] = currentY + previewHeight
+                currentY += cardBodyHeight
+            }
+            if section.isMultiWindowGroup {
+                currentY += groupInnerPadding
+            }
+            sectionFramesByID[section.id] = SwitcherStageManagerContentLayoutMetrics.SectionFrame(
+                minY: sectionMinY,
+                height: currentY - sectionMinY
+            )
+        }
+
+        return SwitcherStageManagerContentLayoutMetrics(
+            sectionFramesByID: sectionFramesByID,
+            thumbnailBottomYByCardID: thumbnailBottomYByCardID,
+            totalHeight: currentY
+        )
+    }
 
     /// ドラムロール 1 ステップ移動時のスライドおよびフェードアニメーション時間（秒）
     public static let drumRollSlideDuration: TimeInterval = 0.16
