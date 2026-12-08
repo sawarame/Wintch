@@ -904,6 +904,91 @@ struct WindowMenuPairingTests {
         #expect(mismatched == nil)
     }
 
+    /// 画面外の極端座標へ退避された未表示・無タイトル CGWindow が needsMenuEnrichment および
+    /// applyMenuTitles のペアリング対象から除外され、別スペース実ウィンドウのタイトルを横取りしないことを検証する
+    @Test("極端画面外退避 CGWindow はメニュー補完対象から除外され実ウィンドウのタイトルを横取りしない")
+    func excludesFarOffscreenParkedWindowFromMenuEnrichmentAndPairing() {
+        let screens = [WindowBounds(x: 0, y: 0, width: 1920, height: 1080)]
+        let parkedExtreme = RawWindowCandidate(
+            id: "cg-7701",
+            cgWindowID: 7701,
+            pid: 9400,
+            bundleIdentifier: "org.jkiss.dbeaver.core.product",
+            applicationName: "DBeaver",
+            title: nil,
+            cgWindowName: "PartRenderingEngine's limbo",
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 10000, width: 1200, height: 675),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 1
+        )
+        let parkedRelativeToScreen = RawWindowCandidate(
+            id: "cg-7702",
+            cgWindowID: 7702,
+            pid: 9400,
+            bundleIdentifier: "com.example.app",
+            applicationName: "ExampleApp",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 3000, width: 1200, height: 675),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 2
+        )
+        let realOffspace = RawWindowCandidate(
+            id: "cg-7703",
+            cgWindowID: 7703,
+            pid: 9400,
+            bundleIdentifier: "com.example.app",
+            applicationName: "ExampleApp",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 120, y: 80, width: 1280, height: 800),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 10
+        )
+
+        // needsMenuEnrichment は極端退避ウィンドウを補完不要と判定し、通常領域の別スペース候補のみ対象にする
+        #expect(!WindowMenuCandidatePairing.needsMenuEnrichment(parkedExtreme))
+        #expect(!WindowMenuCandidatePairing.needsMenuEnrichment(parkedExtreme, screenBounds: screens))
+        #expect(!WindowMenuCandidatePairing.needsMenuEnrichment(parkedRelativeToScreen, screenBounds: screens))
+        #expect(WindowMenuCandidatePairing.needsMenuEnrichment(realOffspace, screenBounds: screens))
+
+        // Z オーダー上位に極端退避ウィンドウが存在しても、Window メニューのタイトルは通常領域の実ウィンドウへ割り当てられる
+        let menuItems = [
+            WindowMenuItemSnapshot(
+                title: "Main Workspace",
+                identifier: "makeKeyAndOrderFront:",
+                mark: "✓",
+                index: 5
+            )
+        ]
+        let paired = WindowMenuCandidatePairing.applyMenuTitles(
+            to: [parkedExtreme, parkedRelativeToScreen, realOffspace],
+            menuItems: menuItems,
+            screenBounds: screens
+        )
+        #expect(paired.count == 1)
+        #expect(paired[0].id == "cg-7703")
+        #expect(paired[0].title == "Main Workspace")
+    }
+
     /// テスト用 RawWindowCandidate 生成ヘルパー
     /// - Parameters:
     ///   - id: ウィンドウ識別子

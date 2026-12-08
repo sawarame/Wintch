@@ -2069,4 +2069,380 @@ struct WindowFilterTests {
         )
         #expect(WindowFilter.filterAndMap([otherApp420Offscreen]).map(\.id) == ["cg-9420"])
     }
+
+    /// DBeaver の PartRenderingEngine's limbo に相当する極端画面外退避 CGWindow が
+    /// kCGWindowName の有無・解像度依存サイズ・負の極端座標にかかわらず除外され、
+    /// 本物の DBeaver ウィンドウ（現在スペース AX・最小化・別スペース／フルスクリーン cg-*）は保持されることを検証する
+    @Test("DBeaver の極端画面外退避 CGWindow を kCGWindowName の有無にかかわらず除外し本物のウィンドウは保持する")
+    func excludesFarOffscreenParkedDBeaverLimboWhilePreservingRealWindows() {
+        let screens = [WindowBounds(x: 0, y: 0, width: 1920, height: 1080)]
+
+        let limboWithCGName = RawWindowCandidate(
+            id: "cg-7001",
+            cgWindowID: 7001,
+            pid: 9100,
+            bundleIdentifier: "org.jkiss.dbeaver.core.product",
+            applicationName: "DBeaver",
+            title: nil,
+            cgWindowName: "PartRenderingEngine's limbo",
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 10000, width: 1200, height: 675),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 10
+        )
+        let limboWithoutCGName = RawWindowCandidate(
+            id: "cg-7002",
+            cgWindowID: 7002,
+            pid: 9100,
+            bundleIdentifier: "org.jkiss.dbeaver.core.product",
+            applicationName: "DBeaver",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 10000, width: 1200, height: 675),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 11
+        )
+        let limboOtherResolutionSize = RawWindowCandidate(
+            id: "cg-7003",
+            cgWindowID: 7003,
+            pid: 9100,
+            bundleIdentifier: "org.jkiss.dbeaver.core.product",
+            applicationName: "DBeaver",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 10000, width: 1600, height: 900),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 12
+        )
+        let limboNegativeExtreme = RawWindowCandidate(
+            id: "cg-7004",
+            cgWindowID: 7004,
+            pid: 9100,
+            bundleIdentifier: "org.jkiss.dbeaver.core.product",
+            applicationName: "DBeaver",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: -10000, y: -10000, width: 1200, height: 675),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 13
+        )
+
+        // 1. 極端退避座標の limbo 候補は screenBounds 指定時・未指定時とも、kCGWindowName 有無を問わず除外される
+        for limbo in [limboWithCGName, limboWithoutCGName, limboOtherResolutionSize, limboNegativeExtreme] {
+            #expect(WindowFilter.isFarOffscreenParkedWindow(limbo, screenBounds: screens))
+            #expect(WindowFilter.isFarOffscreenParkedWindow(limbo))
+            #expect(!WindowFilter.isValid(limbo, screenBounds: screens))
+            #expect(!WindowFilter.isValid(limbo))
+        }
+        #expect(
+            WindowFilter.filterAndMap(
+                [limboWithCGName, limboWithoutCGName, limboOtherResolutionSize, limboNegativeExtreme],
+                screenBounds: screens
+            ).isEmpty
+        )
+
+        // 2. 本物の DBeaver ウィンドウ（現在スペース AX・最小化 AX・別スペース cg-*・フルスクリーン cg-*）はすべて保持される
+        let realSameSpaceAX = RawWindowCandidate(
+            id: "ax-9100-main",
+            cgWindowID: 7101,
+            pid: 9100,
+            bundleIdentifier: "org.jkiss.dbeaver.core.product",
+            applicationName: "DBeaver",
+            title: "DBeaver 25.0 - Main",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 100, y: 60, width: 1440, height: 900),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            isMinimized: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: true,
+            zOrderIndex: 1
+        )
+        let realMinimizedAX = RawWindowCandidate(
+            id: "ax-9100-min",
+            cgWindowID: 7102,
+            pid: 9100,
+            bundleIdentifier: "org.jkiss.dbeaver.core.product",
+            applicationName: "DBeaver",
+            title: "DBeaver 25.0 - Minimized",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 160, y: 120, width: 1200, height: 800),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            isMinimized: true,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false,
+            zOrderIndex: 2
+        )
+        let realOtherSpaceCG = RawWindowCandidate(
+            id: "cg-7103",
+            cgWindowID: 7103,
+            pid: 9100,
+            bundleIdentifier: "org.jkiss.dbeaver.core.product",
+            applicationName: "DBeaver",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 200, y: 90, width: 1280, height: 820),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 3
+        )
+        let realFullscreenOtherSpaceCG = RawWindowCandidate(
+            id: "cg-7104",
+            cgWindowID: 7104,
+            pid: 9100,
+            bundleIdentifier: "org.jkiss.dbeaver.core.product",
+            applicationName: "DBeaver",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 0, width: 1920, height: 1080),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 4
+        )
+
+        let result = WindowFilter.filterAndMap(
+            [
+                realSameSpaceAX,
+                realMinimizedAX,
+                realOtherSpaceCG,
+                realFullscreenOtherSpaceCG,
+                limboWithCGName,
+                limboWithoutCGName
+            ],
+            screenBounds: screens
+        )
+        #expect(result.map(\.id) == ["ax-9100-main", "ax-9100-min", "cg-7103", "cg-7104"])
+    }
+
+    /// 極端画面外退避座標の除外における安全ガード（hasAXInfo == true・isOnScreen == true・非空 title）が
+    /// いずれか 1 つでも満たされる場合に誤除外しないこと、および空白のみの title は空扱いとなることを検証する
+    @Test("極端退避座標除外の安全ガードが実ウィンドウを誤除外しない")
+    func respectsSafetyGuardsForFarOffscreenParkedWindows() {
+        let screens = [WindowBounds(x: 0, y: 0, width: 1920, height: 1080)]
+        let farBounds = WindowBounds(x: 0, y: 10000, width: 1200, height: 675)
+
+        let axCaptured = RawWindowCandidate(
+            id: "ax-9201",
+            cgWindowID: 9201,
+            pid: 9201,
+            bundleIdentifier: "com.example.ax",
+            applicationName: "AXApp",
+            title: nil,
+            layer: 0,
+            bounds: farBounds,
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false,
+            zOrderIndex: 1
+        )
+        let onScreenCG = RawWindowCandidate(
+            id: "cg-9202",
+            cgWindowID: 9202,
+            pid: 9202,
+            bundleIdentifier: "com.example.onscreen",
+            applicationName: "OnScreenApp",
+            title: nil,
+            layer: 0,
+            bounds: farBounds,
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true,
+            zOrderIndex: 2
+        )
+        let titledOffscreenCG = RawWindowCandidate(
+            id: "cg-9203",
+            cgWindowID: 9203,
+            pid: 9203,
+            bundleIdentifier: "com.example.titled",
+            applicationName: "TitledApp",
+            title: "Project Window",
+            layer: 0,
+            bounds: farBounds,
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 3
+        )
+        let whitespaceTitleOffscreenCG = RawWindowCandidate(
+            id: "cg-9204",
+            cgWindowID: 9204,
+            pid: 9204,
+            bundleIdentifier: "com.example.whitespace",
+            applicationName: "WhitespaceApp",
+            title: "  \n\t ",
+            layer: 0,
+            bounds: farBounds,
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 4
+        )
+
+        #expect(!WindowFilter.isFarOffscreenParkedWindow(axCaptured, screenBounds: screens))
+        #expect(WindowFilter.isValid(axCaptured, screenBounds: screens))
+
+        #expect(!WindowFilter.isFarOffscreenParkedWindow(onScreenCG, screenBounds: screens))
+
+        #expect(!WindowFilter.isFarOffscreenParkedWindow(titledOffscreenCG, screenBounds: screens))
+        #expect(WindowFilter.isValid(titledOffscreenCG, screenBounds: screens))
+
+        #expect(WindowFilter.isFarOffscreenParkedWindow(whitespaceTitleOffscreenCG, screenBounds: screens))
+        #expect(!WindowFilter.isValid(whitespaceTitleOffscreenCG, screenBounds: screens))
+
+        let result = WindowFilter.filterAndMap(
+            [axCaptured, onScreenCG, titledOffscreenCG, whitespaceTitleOffscreenCG],
+            screenBounds: screens
+        )
+        #expect(result.map(\.id) == ["ax-9201", "cg-9202", "cg-9203"])
+    }
+
+    /// マルチディスプレイのサブ画面上ウィンドウ、外接矩形から安全マージン（1000pt）未満のはみ出しウィンドウ、
+    /// および screenBounds 未指定時のフォールバック閾値（±8000pt）の境界値を検証する
+    @Test("マルチディスプレイ・安全マージン境界値・フォールバック閾値境界値を正確に判定する")
+    func evaluatesMultiDisplayAndMarginBoundariesForFarOffscreenParkedWindows() {
+        let screens = [
+            WindowBounds(x: 0, y: 0, width: 1920, height: 1080),
+            WindowBounds(x: -2560, y: -360, width: 2560, height: 1440),
+            WindowBounds(x: 1920, y: 0, width: 2560, height: 1440)
+        ]
+        // 外接矩形: x = -2560 ... 4480, y = -360 ... 1440
+
+        func makeOffscreenCG(id: String, bounds: WindowBounds) -> RawWindowCandidate {
+            RawWindowCandidate(
+                id: id,
+                cgWindowID: 8000,
+                pid: 9300,
+                bundleIdentifier: "com.example.multi",
+                applicationName: "MultiDisplayApp",
+                title: nil,
+                cgWindowName: nil,
+                layer: 0,
+                bounds: bounds,
+                alpha: 1.0,
+                isRegularApplication: true,
+                isSelf: false,
+                axSubrole: nil,
+                hasAXInfo: false,
+                isOnScreen: false,
+                zOrderIndex: 1
+            )
+        }
+
+        // サブ画面上および画面端からわずかに外れたウィンドウは保持する
+        let leftSubDisplay = makeOffscreenCG(id: "left-sub", bounds: WindowBounds(x: -2400, y: -200, width: 1200, height: 800))
+        let rightSubDisplay = makeOffscreenCG(id: "right-sub", bounds: WindowBounds(x: 2200, y: 100, width: 1200, height: 800))
+        let slightOverflow = makeOffscreenCG(id: "slight-overflow", bounds: WindowBounds(x: 4200, y: 1200, width: 800, height: 600))
+        let nearOutsideBelow = makeOffscreenCG(id: "near-below", bounds: WindowBounds(x: 100, y: 2439, width: 800, height: 600))
+        let nearOutsideAbove = makeOffscreenCG(id: "near-above", bounds: WindowBounds(x: 100, y: -1959, width: 800, height: 600))
+        let nearOutsideRight = makeOffscreenCG(id: "near-right", bounds: WindowBounds(x: 5479, y: 100, width: 800, height: 600))
+        let nearOutsideLeft = makeOffscreenCG(id: "near-left", bounds: WindowBounds(x: -4359, y: 100, width: 800, height: 600))
+
+        for candidate in [
+            leftSubDisplay,
+            rightSubDisplay,
+            slightOverflow,
+            nearOutsideBelow,
+            nearOutsideAbove,
+            nearOutsideRight,
+            nearOutsideLeft
+        ] {
+            #expect(!WindowFilter.isFarOffscreenParkedWindow(candidate, screenBounds: screens))
+            #expect(WindowFilter.isValid(candidate, screenBounds: screens))
+        }
+
+        // 外接矩形から安全マージン（1000pt）以上離れた 4 方向はすべて除外する
+        let farBelow = makeOffscreenCG(id: "far-below", bounds: WindowBounds(x: 100, y: 2440, width: 800, height: 600))
+        let farAbove = makeOffscreenCG(id: "far-above", bounds: WindowBounds(x: 100, y: -1960, width: 800, height: 600))
+        let farRight = makeOffscreenCG(id: "far-right", bounds: WindowBounds(x: 5480, y: 100, width: 800, height: 600))
+        let farLeft = makeOffscreenCG(id: "far-left", bounds: WindowBounds(x: -4360, y: 100, width: 800, height: 600))
+
+        for candidate in [farBelow, farAbove, farRight, farLeft] {
+            #expect(WindowFilter.isFarOffscreenParkedWindow(candidate, screenBounds: screens))
+            #expect(!WindowFilter.isValid(candidate, screenBounds: screens))
+        }
+
+        // screenBounds 未指定時のフォールバック閾値（±8000pt）の境界値検証
+        let fallbackJustInsidePosX = makeOffscreenCG(id: "fb-in-px", bounds: WindowBounds(x: 7999, y: 100, width: 800, height: 600))
+        let fallbackJustInsideNegX = makeOffscreenCG(id: "fb-in-nx", bounds: WindowBounds(x: -8799, y: 100, width: 800, height: 600))
+        let fallbackJustInsidePosY = makeOffscreenCG(id: "fb-in-py", bounds: WindowBounds(x: 100, y: 7999, width: 800, height: 600))
+        let fallbackJustInsideNegY = makeOffscreenCG(id: "fb-in-ny", bounds: WindowBounds(x: 100, y: -8599, width: 800, height: 600))
+        for candidate in [
+            fallbackJustInsidePosX,
+            fallbackJustInsideNegX,
+            fallbackJustInsidePosY,
+            fallbackJustInsideNegY
+        ] {
+            #expect(!WindowFilter.isFarOffscreenParkedWindow(candidate))
+            #expect(WindowFilter.isValid(candidate))
+        }
+
+        let fallbackOutsidePosX = makeOffscreenCG(id: "fb-out-px", bounds: WindowBounds(x: 8000, y: 100, width: 800, height: 600))
+        let fallbackOutsideNegX = makeOffscreenCG(id: "fb-out-nx", bounds: WindowBounds(x: -8800, y: 100, width: 800, height: 600))
+        let fallbackOutsidePosY = makeOffscreenCG(id: "fb-out-py", bounds: WindowBounds(x: 100, y: 8000, width: 800, height: 600))
+        let fallbackOutsideNegY = makeOffscreenCG(id: "fb-out-ny", bounds: WindowBounds(x: 100, y: -8600, width: 800, height: 600))
+        for candidate in [
+            fallbackOutsidePosX,
+            fallbackOutsideNegX,
+            fallbackOutsidePosY,
+            fallbackOutsideNegY
+        ] {
+            #expect(WindowFilter.isFarOffscreenParkedWindow(candidate))
+            #expect(!WindowFilter.isValid(candidate))
+        }
+    }
 }

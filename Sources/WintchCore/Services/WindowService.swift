@@ -721,7 +721,8 @@ public final class WindowService: WindowServicing {
         }
 
         // 3. AX で捕捉できなかった別スペース等の cg-* 候補に対し、アプリの「ウィンドウ」メニューからタイトルを補完し余剰ゴーストを整理する
-        return enrichCandidatesWithWindowMenu(candidates)
+        let screenBounds = currentDisplayBounds()
+        return enrichCandidatesWithWindowMenu(candidates, screenBounds: screenBounds)
     }
 
     /// ライブ前面表示またはその直後の猶予期間により MRU 更新・フォーカス遷移通知を抑止すべきか判定する
@@ -3702,13 +3703,21 @@ public final class WindowService: WindowServicing {
     }
 
     /// AX で未捕捉の CGWindow 補完候補（別スペース等）またはタイトル空の標準 AX 候補を含む PID に対して、アプリの「ウィンドウ」メニューからタイトルを補完する
-    /// - Parameter candidates: 構築済みの生ウィンドウ候補一覧
+    /// - Parameters:
+    ///   - candidates: 構築済みの生ウィンドウ候補一覧
+    ///   - screenBounds: 接続中ディスプレイの矩形一覧（CGWindow 座標系）
     /// - Returns: タイトル補完および余剰ゴースト候補整理済みの候補一覧
-    private func enrichCandidatesWithWindowMenu(_ candidates: [RawWindowCandidate]) -> [RawWindowCandidate] {
+    private func enrichCandidatesWithWindowMenu(
+        _ candidates: [RawWindowCandidate],
+        screenBounds: [WindowBounds]
+    ) -> [RawWindowCandidate] {
         // 実質サイズを持ちスイッチャー対象となり得る cg-* 候補、またはタイトル空の標準 AX 候補が存在する PID のみ対象とする
         let targetPIDs = Set(
             candidates.compactMap { candidate -> Int32? in
-                guard WindowMenuCandidatePairing.needsMenuEnrichment(candidate) else { return nil }
+                guard WindowMenuCandidatePairing.needsMenuEnrichment(
+                    candidate,
+                    screenBounds: screenBounds
+                ) else { return nil }
                 return candidate.pid
             }
         )
@@ -3753,7 +3762,8 @@ public final class WindowService: WindowServicing {
                 enriched.append(
                     contentsOf: WindowMenuCandidatePairing.applyMenuTitles(
                         to: group,
-                        menuItems: menuSnapshots
+                        menuItems: menuSnapshots,
+                        screenBounds: screenBounds
                     )
                 )
             } else {
