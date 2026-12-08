@@ -144,8 +144,23 @@ public final class WindowService: WindowServicing {
     /// 起動直後の初期バックグラウンド全スキャンが完了したかどうか
     private var hasCompletedInitialBackgroundScan = false
 
-    /// 操作スペース切り替え後のバックグラウンド全体再走査が完了するまでフルスクリーン置換を抑制するフラグ
-    private var hasPendingSpaceChange = false
+    /// 操作スペース切り替え後のバックグラウンド全体再走査が完了するまでフルスクリーン置換およびライブ前面表示を抑制するフラグ
+    public private(set) var hasPendingSpaceChange = false
+
+    /// 直近の操作スペース切り替え（`activeSpaceDidChangeNotification`）を検知した単調増加時刻
+    private var lastSpaceChangeAt: ContinuousClock.Instant?
+
+    /// 視覚効果あり環境でスペース切替直後にライブ前面表示およびキャンセル復元を抑止する保護期間
+    private let spaceChangeProtectionDuration: Duration
+
+    /// ライブ前面表示・復元直前のリアルタイム再検証結果をテストから差し替えるフック（通常稼働時は nil）
+    internal var livePreviewVerificationOverride: ((WindowEntry) -> StageManagerLivePreviewVerificationResult)?
+
+    /// ライブ前面表示・復元の実前面化処理をテストから観測・差し替えるフック（通常稼働時は nil）
+    internal var livePreviewBringToFrontHandler: ((WindowEntry) -> Void)?
+
+    /// ライブ前面表示のスペース切替保護判定で参照する「視差効果を減らす」設定のテスト用差し替えフック（通常稼働時は nil）
+    internal var livePreviewReduceMotionProvider: (() -> Bool)?
 
     /// 直近の `fetchCGWindowInfos()` で WindowServer 上に確認された全 CGWindow ID 集合（キャッシュ誤消去防止用）
     private var lastObservedCGWindowIDs: Set<UInt32>?
@@ -215,7 +230,12 @@ public final class WindowService: WindowServicing {
     private nonisolated static let electronFrameworkRelativePath = "Contents/Frameworks/Electron Framework.framework"
 
     /// WindowService を初期化する
-    public init() {}
+    /// - Parameter spaceChangeProtectionDuration: 視覚効果あり環境でスペース切替直後にライブ前面表示を抑止する保護期間（既定値は 600ms）
+    public init(
+        spaceChangeProtectionDuration: Duration = WindowCaptureValidationPolicy.defaultSpaceChangeCooldownDuration
+    ) {
+        self.spaceChangeProtectionDuration = spaceChangeProtectionDuration
+    }
 
     /// OS の「視差効果を減らす」アクセシビリティ設定が有効かどうかを返す
     /// - Returns: 視差効果を減らす設定が ON の場合は true
@@ -330,6 +350,7 @@ public final class WindowService: WindowServicing {
                 Task { @MainActor [weak self] in
                     guard let self, self.isObserving else { return }
                     self.hasPendingSpaceChange = true
+                    self.lastSpaceChangeAt = ContinuousClock.now
                     self.onWindowLifecycleEvent?(.activeSpaceDidChange)
                     self.scheduleBackgroundScanAllRegularApps(
                         debounce: Self.spaceChangeDebounceDuration
@@ -345,6 +366,7 @@ public final class WindowService: WindowServicing {
         isObserving = false
         hasCompletedInitialBackgroundScan = false
         hasPendingSpaceChange = false
+        lastSpaceChangeAt = nil
 
         pendingSpaceScanTask?.cancel()
         pendingSpaceScanTask = nil
@@ -720,20 +742,135 @@ public final class WindowService: WindowServicing {
         return false
     }
 
+    /// テスト用にスペース切替検知時刻とバックグラウンド再走査未完了状態を設定する
+    /// - Parameters:
+    ///   - timestamp: 記録するスペース切替時刻（クリア時は nil）
+    ///   - hasPendingSpaceChange: 再走査未完了状態にする場合は true
+    internal func simulateSpaceChangeForTesting(
+        at timestamp: ContinuousClock.Instant?,
+        hasPendingSpaceChange: Bool
+    ) {
+        self.lastSpaceChangeAt = timestamp
+        self.hasPendingSpaceChange = hasPendingSpaceChange
+    }
+
+    /// 対象ウィンドウが現在操作スペース上に実表示中であり、ライブ前面表示または復元を安全に実行できるかリアルタイム再検証する
+    /// - Parameter entry: 検証対象のウィンドウ項目
+    /// - Returns: 実行可否および判明した最新表示状態
+    public func verifyWindowForLivePreview(_ entry: WindowEntry) -> StageManagerLivePreviewVerificationResult {
+        verifyWindowForLivePreview(entry, now: ContinuousClock.now)
+    }
+
+    /// 判定基準時刻を指定して対象ウィンドウのライブ前面表示・復元可否をリアルタイム再検証する
+    /// - Parameters:
+    ///   - entry: 検証対象のウィンドウ項目
+    ///   - now: 判定基準となる単調増加時刻
+    /// - Returns: 実行可否および判明した最新表示状態
+    internal func verifyWindowForLivePreview(
+        _ entry: WindowEntry,
+        now: ContinuousClock.Instant
+    ) -> StageManagerLivePreviewVerificationResult {
+        let isBlockedBySpaceChange = StageManagerPreviewPolicy.isLivePreviewBlockedBySpaceChange(
+            hasPendingSpaceChange: hasPendingSpaceChange,
+            now: now,
+            lastSpaceChangeAt: lastSpaceChangeAt,
+            spaceChangeCooldown: spaceChangeProtectionDuration,
+            isReduceMotionEnabled: livePreviewReduceMotionProvider?() ?? isReduceMotionEnabled()
+        )
+        if isBlockedBySpaceChange {
+            return .blocked(updatedIsOnScreen: nil, updatedIsMinimized: nil)
+        }
+
+        if let livePreviewVerificationOverride {
+            return livePreviewVerificationOverride(entry)
+        }
+
+        let app = NSRunningApplication(processIdentifier: entry.pid)
+        let isApplicationRunning = app != nil && !(app?.isTerminated ?? true)
+        let isApplicationHidden = app?.isHidden ?? false
+        let cached = lookupCachedWindowForLivePreview(entry)
+        let resolvedCGWindowID = entry.cgWindowID ?? cached?.cgWindowID
+        let isOnScreenNow: Bool? = resolvedCGWindowID.flatMap { windowID in
+            isCGWindowOnScreenNow(windowID: windowID, pid: entry.pid)
+        }
+
+        return StageManagerPreviewPolicy.evaluateLivePreviewVerification(
+            isBlockedBySpaceChange: false,
+            isApplicationRunning: isApplicationRunning,
+            isApplicationHidden: isApplicationHidden,
+            isEntryMinimized: entry.isMinimized,
+            hasCachedAXWindow: cached != nil,
+            isPresentInLatestAXScan: cached?.isPresentInLatestAXScan ?? false,
+            isInPrimaryAXWindowsList: cached?.isInPrimaryAXWindowsList ?? false,
+            isFloatingAXWindow: Self.isFloatingAXSubrole(cached?.subrole),
+            isCachedAXMinimized: cached?.isMinimized ?? false,
+            isCGWindowOnScreenNow: isOnScreenNow
+        )
+    }
+
     /// ステージマネージャ型のライブプレビュー用に、MRU 履歴を更新せず現在操作スペース上の対象ウィンドウを一時的に最前面表示する
+    /// 実行直前の再検証で現在スペース上に実表示中と確証できない場合は、前面化も MRU 抑止も行わず `.blocked` を返す
     /// - Parameter entry: ライブ前面表示するウィンドウ項目
-    public func previewWindow(_ entry: WindowEntry) {
+    /// - Returns: 実行直前の再検証結果（前面化を実行した場合は `.eligible`）
+    @discardableResult
+    public func previewWindow(_ entry: WindowEntry) -> StageManagerLivePreviewVerificationResult {
+        previewWindow(entry, now: ContinuousClock.now)
+    }
+
+    /// 判定基準時刻を指定してライブ前面表示を実行する（テスト用入口を含む）
+    /// - Parameters:
+    ///   - entry: ライブ前面表示するウィンドウ項目
+    ///   - now: 判定基準となる単調増加時刻
+    /// - Returns: 実行直前の再検証結果（前面化を実行した場合は `.eligible`）
+    @discardableResult
+    internal func previewWindow(
+        _ entry: WindowEntry,
+        now: ContinuousClock.Instant
+    ) -> StageManagerLivePreviewVerificationResult {
+        let verification = verifyWindowForLivePreview(entry, now: now)
+        guard verification == .eligible else {
+            return verification
+        }
+
         isSuppressingMRUForLivePreview = true
         livePreviewSuppressionGraceUntil = nil
         bringWindowToFrontWithoutUpdatingMRU(entry)
+        return .eligible
     }
 
     /// ライブプレビュー実施後のキャンセル時に、MRU 履歴を更新せず元のウィンドウを最前面へ復元する
+    /// 復元対象が現在スペース上に実表示中と確証できない場合は前面化を実行せず、進行中だった MRU 抑止の適切な解除のみを行う
     /// - Parameter entry: 復元対象の元ウィンドウ項目
-    public func restoreWindowAfterPreview(_ entry: WindowEntry) {
+    /// - Returns: 実際に前面化復元を実行した場合は true、安全にスキップした場合は false
+    @discardableResult
+    public func restoreWindowAfterPreview(_ entry: WindowEntry) -> Bool {
+        restoreWindowAfterPreview(entry, now: ContinuousClock.now)
+    }
+
+    /// 判定基準時刻を指定してキャンセル時復元を実行する（テスト用入口を含む）
+    /// - Parameters:
+    ///   - entry: 復元対象の元ウィンドウ項目
+    ///   - now: 判定基準となる単調増加時刻
+    /// - Returns: 実際に前面化復元を実行した場合は true、安全にスキップした場合は false
+    @discardableResult
+    internal func restoreWindowAfterPreview(
+        _ entry: WindowEntry,
+        now: ContinuousClock.Instant
+    ) -> Bool {
+        let wasSuppressing = isSuppressingMRUForLivePreview
         isSuppressingMRUForLivePreview = false
-        livePreviewSuppressionGraceUntil = ContinuousClock.now + Self.livePreviewSuppressionGraceDuration
+
+        let verification = verifyWindowForLivePreview(entry, now: now)
+        guard verification == .eligible else {
+            if wasSuppressing {
+                livePreviewSuppressionGraceUntil = now + Self.livePreviewSuppressionGraceDuration
+            }
+            return false
+        }
+
+        livePreviewSuppressionGraceUntil = now + Self.livePreviewSuppressionGraceDuration
         bringWindowToFrontWithoutUpdatingMRU(entry)
+        return true
     }
 
     /// ライブプレビュー用の MRU 更新抑止状態を解除する（OS 通知の遅延到着を吸収する猶予期間を設ける）
@@ -745,27 +882,72 @@ public final class WindowService: WindowServicing {
         }
     }
 
+    /// キャッシュ済みの AX ウィンドウ一覧からライブ前面表示・復元対象のウィンドウを検索する
+    /// - Parameter entry: 検索対象のウィンドウ項目
+    /// - Returns: 一致したキャッシュエントリ（存在しない場合は nil）
+    private func lookupCachedWindowForLivePreview(_ entry: WindowEntry) -> CachedAXWindow? {
+        guard let list = cachedWindowsByPID[entry.pid] else {
+            return nil
+        }
+        if let exact = list.first(where: { $0.id == entry.id }) {
+            return exact
+        }
+        if let cgWindowID = entry.cgWindowID,
+           let cgMatched = list.first(where: { $0.cgWindowID == cgWindowID }) {
+            return cgMatched
+        }
+        return nil
+    }
+
+    /// 指定ウィンドウの CoreGraphics ウィンドウ ID が現在 WindowServer 上で画面表示中かを軽量確認する
+    /// - Parameters:
+    ///   - windowID: 確認対象の CoreGraphics ウィンドウ ID
+    ///   - pid: 所有アプリケーションのプロセス ID
+    /// - Returns: 画面表示中であれば true、画面外・別スペース・最小化・消滅済みであれば false、WindowServer 応答取得失敗時は nil
+    private func isCGWindowOnScreenNow(windowID: UInt32, pid: Int32) -> Bool? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let rawList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        for dict in rawList {
+            guard let ownerPID = dict[kCGWindowOwnerPID as String] as? Int32,
+                  ownerPID == pid,
+                  let currentWindowID = dict[kCGWindowNumber as String] as? UInt32,
+                  currentWindowID == windowID,
+                  let layer = dict[kCGWindowLayer as String] as? Int,
+                  Self.allowedCGWindowLayers.contains(layer) else {
+                continue
+            }
+            let alpha = (dict[kCGWindowAlpha as String] as? Double) ?? 1.0
+            guard alpha > 0.0 else {
+                return false
+            }
+            let isOnscreen = (dict[kCGWindowIsOnscreen as String] as? Bool) ?? true
+            return isOnscreen
+        }
+        return false
+    }
+
     /// MRU 時刻を一切書き換えずに、公開 API のみで現在スペース上の対象ウィンドウを最前面へ移動する
     /// - Parameter entry: 前面化するウィンドウ項目
     private func bringWindowToFrontWithoutUpdatingMRU(_ entry: WindowEntry) {
         pendingActivationFollowUpTask?.cancel()
         pendingActivationFollowUpTask = nil
 
-        var targetAX: AXUIElement?
-        if let list = cachedWindowsByPID[entry.pid] {
-            if let exact = list.first(where: { $0.id == entry.id }) {
-                targetAX = exact.axElement
-            } else if let cgWindowID = entry.cgWindowID,
-                      let cgMatched = list.first(where: { $0.cgWindowID == cgWindowID }) {
-                targetAX = cgMatched.axElement
-            }
+        if let livePreviewBringToFrontHandler {
+            livePreviewBringToFrontHandler(entry)
+            return
         }
 
-        let app = NSRunningApplication(processIdentifier: entry.pid)
-        app?.activate(options: [])
-        if let targetAX {
-            raiseAXWindow(targetAX, unminimize: false)
+        guard let cached = lookupCachedWindowForLivePreview(entry),
+              let app = NSRunningApplication(processIdentifier: entry.pid),
+              !app.isTerminated,
+              !app.isHidden else {
+            return
         }
+
+        app.activate(options: [])
+        raiseAXWindow(cached.axElement, unminimize: false)
     }
 
     /// 指定されたウィンドウを最前面にアクティブ化する（必要なら操作スペース移動・最小化解除を行う）

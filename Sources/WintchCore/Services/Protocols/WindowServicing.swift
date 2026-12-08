@@ -71,13 +71,27 @@ public protocol WindowServicing: AnyObject {
     /// - Parameter entry: アクティブ化対象のウィンドウ項目
     func activateWindow(_ entry: WindowEntry)
 
+    /// 操作スペース切り替え後のバックグラウンド全体再走査が未完了かどうか
+    var hasPendingSpaceChange: Bool { get }
+
+    /// 対象ウィンドウが現在操作スペース上に実表示中であり、ライブ前面表示または復元を安全に実行できるかリアルタイム再検証する
+    /// - Parameter entry: 検証対象のウィンドウ項目
+    /// - Returns: 実行可否および判明した最新表示状態
+    func verifyWindowForLivePreview(_ entry: WindowEntry) -> StageManagerLivePreviewVerificationResult
+
     /// ステージマネージャ型のライブプレビュー用に、MRU 履歴を更新せず現在操作スペース上の対象ウィンドウを一時的に最前面表示する
+    /// 実行直前の再検証で現在スペース上の実表示中と確証できない場合は前面化および MRU 抑止を実行せず `.blocked` を返す
     /// - Parameter entry: ライブ前面表示するウィンドウ項目
-    func previewWindow(_ entry: WindowEntry)
+    /// - Returns: 実行直前の再検証結果（前面化を実行した場合は `.eligible`）
+    @discardableResult
+    func previewWindow(_ entry: WindowEntry) -> StageManagerLivePreviewVerificationResult
 
     /// ライブプレビュー実施後のキャンセル時に、MRU 履歴を更新せず元のウィンドウを最前面へ復元する
+    /// 実行直前の再検証で復元対象が現在スペース上に実表示中と確証できない場合は前面化をスキップし、MRU 抑止状態の適切な解除のみ行う
     /// - Parameter entry: 復元対象の元ウィンドウ項目
-    func restoreWindowAfterPreview(_ entry: WindowEntry)
+    /// - Returns: 実際に前面化復元を実行した場合は true、安全にスキップした場合は false
+    @discardableResult
+    func restoreWindowAfterPreview(_ entry: WindowEntry) -> Bool
 
     /// ライブプレビュー用の MRU 更新抑止状態を解除する（OS 通知の遅延到着を吸収する猶予期間を設ける）
     func endLivePreviewSuppression()
@@ -124,13 +138,38 @@ public extension WindowServicing {
         nil
     }
 
+    /// デフォルト実装としてスペース切替再走査未完了ではない状態（false）を返す（テストモック互換用）
+    var hasPendingSpaceChange: Bool {
+        false
+    }
+
+    /// デフォルト実装としてエントリの現在スペース表示状態に基づく再検証結果を返す（テストモック互換用）
+    /// - Parameter entry: 検証対象のウィンドウ項目
+    /// - Returns: 非最小化かつ `isOnScreen == true` であれば `.eligible`、それ以外は `.blocked`
+    func verifyWindowForLivePreview(_ entry: WindowEntry) -> StageManagerLivePreviewVerificationResult {
+        StageManagerPreviewPolicy.isWindowVisibleInCurrentSpace(entry)
+            ? .eligible
+            : .blocked(
+                updatedIsOnScreen: entry.isOnScreen == true ? false : nil,
+                updatedIsMinimized: entry.isMinimized ? true : nil
+            )
+    }
+
     /// デフォルト実装（テストモック互換用：何もしない）
     /// - Parameter entry: ライブ前面表示対象のウィンドウ項目
-    func previewWindow(_ entry: WindowEntry) {}
+    /// - Returns: 既定では `.eligible`
+    @discardableResult
+    func previewWindow(_ entry: WindowEntry) -> StageManagerLivePreviewVerificationResult {
+        .eligible
+    }
 
     /// デフォルト実装（テストモック互換用：何もしない）
     /// - Parameter entry: 復元対象の元ウィンドウ項目
-    func restoreWindowAfterPreview(_ entry: WindowEntry) {}
+    /// - Returns: 既定では true
+    @discardableResult
+    func restoreWindowAfterPreview(_ entry: WindowEntry) -> Bool {
+        true
+    }
 
     /// デフォルト実装（テストモック互換用：何もしない）
     func endLivePreviewSuppression() {}
