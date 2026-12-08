@@ -67,6 +67,23 @@ final class MockWindowService: WindowServicing {
     var stubbedReduceMotionEnabled = false
     /// macOS のステージマネージャ有効状態スタブ（既定は false＝OFF）
     var stubbedSystemStageManagerEnabled = false
+    /// 操作スペース切り替え後のバックグラウンド全体再走査未完了状態スタブ（既定は false）
+    var stubbedHasPendingSpaceChange = false
+    /// ウィンドウ ID ごとのライブ前面表示・復元リアルタイム再検証スタブ（優先適用）
+    var stubbedLivePreviewVerificationResults: [String: StageManagerLivePreviewVerificationResult] = [:]
+    /// ライブ前面表示・復元リアルタイム再検証のカスタムフック（最優先適用）
+    var livePreviewVerificationHandler: ((WindowEntry) -> StageManagerLivePreviewVerificationResult)?
+    /// verifyWindowForLivePreview の呼び出し回数
+    var verifyWindowForLivePreviewCallCount = 0
+    /// リアルタイム再検証によりライブ前面表示がスキップされたウィンドウ履歴
+    var skippedPreviewWindows: [WindowEntry] = []
+    /// リアルタイム再検証によりキャンセル時復元がスキップされたウィンドウ履歴
+    var skippedRestoreAfterPreviewWindows: [WindowEntry] = []
+
+    /// 操作スペース切り替え後のバックグラウンド全体再走査が未完了かどうかを返す
+    var hasPendingSpaceChange: Bool {
+        stubbedHasPendingSpaceChange
+    }
 
     /// 監視開始を記録する
     func startObserving() {
@@ -96,16 +113,55 @@ final class MockWindowService: WindowServicing {
         activatedWindows.append(entry)
     }
 
-    /// 対象ウィンドウのライブ前面表示要求を記録する
-    /// - Parameter entry: ライブ前面表示対象ウィンドウ
-    func previewWindow(_ entry: WindowEntry) {
-        previewedWindows.append(entry)
+    /// 対象ウィンドウが現在操作スペース上に実表示中かをスタブ設定に従って検証する
+    /// - Parameter entry: 検証対象のウィンドウ項目
+    /// - Returns: スタブまたはハンドラが決定した再検証結果
+    func verifyWindowForLivePreview(_ entry: WindowEntry) -> StageManagerLivePreviewVerificationResult {
+        verifyWindowForLivePreviewCallCount += 1
+        if let livePreviewVerificationHandler {
+            return livePreviewVerificationHandler(entry)
+        }
+        if let stubbed = stubbedLivePreviewVerificationResults[entry.id] {
+            return stubbed
+        }
+        if stubbedHasPendingSpaceChange {
+            return .blocked(updatedIsOnScreen: nil, updatedIsMinimized: nil)
+        }
+        return StageManagerPreviewPolicy.isWindowVisibleInCurrentSpace(entry)
+            ? .eligible
+            : .blocked(
+                updatedIsOnScreen: entry.isOnScreen == true ? false : nil,
+                updatedIsMinimized: entry.isMinimized ? true : nil
+            )
     }
 
-    /// ライブプレビュー後の復元要求を記録する
+    /// 対象ウィンドウのライブ前面表示要求をリアルタイム再検証付きで記録する
+    /// - Parameter entry: ライブ前面表示対象ウィンドウ
+    /// - Returns: 再検証結果（実行した場合は `.eligible`）
+    @discardableResult
+    func previewWindow(_ entry: WindowEntry) -> StageManagerLivePreviewVerificationResult {
+        let verification = verifyWindowForLivePreview(entry)
+        guard verification == .eligible else {
+            skippedPreviewWindows.append(entry)
+            return verification
+        }
+        previewedWindows.append(entry)
+        return .eligible
+    }
+
+    /// ライブプレビュー後の復元要求をリアルタイム再検証付きで記録する
     /// - Parameter entry: 復元対象の元ウィンドウ
-    func restoreWindowAfterPreview(_ entry: WindowEntry) {
+    /// - Returns: 復元を実行した場合は true、安全にスキップした場合は false
+    @discardableResult
+    func restoreWindowAfterPreview(_ entry: WindowEntry) -> Bool {
+        let verification = verifyWindowForLivePreview(entry)
+        guard verification == .eligible else {
+            skippedRestoreAfterPreviewWindows.append(entry)
+            endLivePreviewSuppressionCallCount += 1
+            return false
+        }
         restoredAfterPreviewWindows.append(entry)
+        return true
     }
 
     /// ライブプレビュー用 MRU 抑止解除の呼び出しを記録する

@@ -1103,10 +1103,18 @@ public final class SwitcherViewModel {
         }
     }
 
-    /// 操作スペース切り替え通知を記録し、視覚効果あり環境で進行中のフォーカス遷移キャプチャがあれば
-    /// アニメーション完了後へ再スケジュールまたは安全中断する
+    /// 操作スペース切り替え通知を記録し、パネル表示中であれば待機中のライブ前面表示を抑止して再評価するとともに、
+    /// 視覚効果あり環境で進行中のフォーカス遷移キャプチャがあればアニメーション完了後へ再スケジュールまたは安全中断する
     private func handleActiveSpaceDidChange() {
         lastSpaceChangeAt = ContinuousClock.now
+
+        if mode != .inactive {
+            // 操作スペースが切り替わったため、旧スペースでの直近ライブ前面化記録を破棄し、
+            // 待機中のライブ前面表示デバウンスタスクが誤発動しないよう安全側へ再評価する
+            lastLivePreviewedWindowID = nil
+            scheduleStageManagerPreviewUpdate()
+        }
+
         guard !windowService.isReduceMotionEnabled(),
               focusCaptureTask != nil else {
             return
@@ -1570,10 +1578,13 @@ public final class SwitcherViewModel {
             return
         }
 
-        let restoreTarget = didLivePreviewInCurrentSession ? livePreviewOriginalWindow : nil
+        let shouldSkipRestoreForSpaceChange = isLivePreviewBlockedBySpaceChange()
+        let restoreTarget = (didLivePreviewInCurrentSession && !shouldSkipRestoreForSpaceChange)
+            ? livePreviewOriginalWindow
+            : nil
         dismiss(reason: reason)
         if let restoreTarget {
-            windowService.restoreWindowAfterPreview(restoreTarget)
+            _ = windowService.restoreWindowAfterPreview(restoreTarget)
         } else {
             windowService.endLivePreviewSuppression()
         }
@@ -1679,7 +1690,9 @@ public final class SwitcherViewModel {
         cancelStageManagerPreviewTask(clearSidePreview: true)
         livePreviewOriginalWindow = StageManagerPreviewPolicy.resolveOriginalFrontmostWindow(from: sorted)
         didLivePreviewInCurrentSession = false
-        lastLivePreviewedWindowID = livePreviewOriginalWindow?.id
+        // スペース切替保護期間中の起動では初期スナップショットの isOnScreen を信用できないため、
+        // 保護解除後の初回選択で必ずリアルタイム再検証を通過させる
+        lastLivePreviewedWindowID = isLivePreviewBlockedBySpaceChange() ? nil : livePreviewOriginalWindow?.id
         livePreviewResignSuppressionUntil = nil
         let activeDragSession = isDragSession && targetMode == .normal
         isDragSessionForCurrentPresentation = activeDragSession
@@ -2314,6 +2327,21 @@ public final class SwitcherViewModel {
         }
     }
 
+    /// 現在のスペース切替直後の不安定期間（再走査未完了またはアニメーション保護期間）によりライブ前面表示を抑止すべきか判定する
+    /// - Parameter now: 判定基準時刻（既定値は現在時刻）
+    /// - Returns: ライブ前面表示を抑止し右側プレビューへフォールバックすべき場合は true
+    private func isLivePreviewBlockedBySpaceChange(
+        now: ContinuousClock.Instant = ContinuousClock.now
+    ) -> Bool {
+        StageManagerPreviewPolicy.isLivePreviewBlockedBySpaceChange(
+            hasPendingSpaceChange: windowService.hasPendingSpaceChange,
+            now: now,
+            lastSpaceChangeAt: lastSpaceChangeAt,
+            spaceChangeCooldown: spaceChangeCaptureCooldownDuration,
+            isReduceMotionEnabled: windowService.isReduceMotionEnabled()
+        )
+    }
+
     /// ステージマネージャ型の現在の選択対象に応じてライブ前面表示または右側プレビューをスケジュールする
     /// - Parameter isInitialPresentation: パネル起動直後の初回スケジュールかどうか
     private func scheduleStageManagerPreviewUpdate(isInitialPresentation: Bool = false) {
@@ -2330,6 +2358,7 @@ public final class SwitcherViewModel {
             normalDisplayStyle: normalDisplayStyle,
             launcherDisplayStyle: launcherDisplayStyle,
             isDragSession: isDragSessionForCurrentPresentation,
+            isLivePreviewBlockedBySpaceChange: isLivePreviewBlockedBySpaceChange(),
             selectedWindowResult: selectedResult
         )
 
@@ -2377,25 +2406,54 @@ public final class SwitcherViewModel {
                     normalDisplayStyle: self.normalDisplayStyle,
                     launcherDisplayStyle: self.launcherDisplayStyle,
                     isDragSession: self.isDragSessionForCurrentPresentation,
+                    isLivePreviewBlockedBySpaceChange: self.isLivePreviewBlockedBySpaceChange(),
                     selectedWindowResult: latestResult
                 )
-                guard case let .sideCapture(resolvedResult, resolvedBadge) = latestAction else {
-                    return
+                switch latestAction {
+                case let .sideCapture(resolvedResult, resolvedBadge):
+                    self.applyStageManagerSidePreview(result: resolvedResult, badge: resolvedBadge)
+                case .liveBringToFront:
+                    self.performLivePreview(for: latestResult)
+                case .none:
+                    self.clearStageManagerSidePreview()
                 }
-                self.applyStageManagerSidePreview(result: resolvedResult, badge: resolvedBadge)
             }
 
         case let .liveBringToFront(entry):
+            guard let selectedResult else {
+                clearStageManagerSidePreview()
+                return
+            }
+
+            // 直近の前面化済みウィンドウへ戻った場合でも、別スペース退避や最小化をリアルタイム再検証してからスキップを確定する
+            if lastLivePreviewedWindowID == entry.id {
+                let verification = windowService.verifyWindowForLivePreview(entry)
+                switch verification {
+                case .eligible:
+                    clearStageManagerSidePreview()
+                    return
+                case let .blocked(updatedIsOnScreen, updatedIsMinimized):
+                    let updatedResult = updateEntryVisibility(
+                        for: selectedResult,
+                        updatedIsOnScreen: updatedIsOnScreen,
+                        updatedIsMinimized: updatedIsMinimized
+                    )
+                    lastLivePreviewedWindowID = nil
+                    applyStageManagerSidePreview(
+                        result: updatedResult,
+                        badge: StageManagerPreviewWindowStatusBadge.resolve(for: updatedResult.entry)
+                    )
+                    return
+                }
+            }
+
+            if stageManagerPreviewDebounceDuration <= .zero {
+                performLivePreview(for: selectedResult)
+                return
+            }
+
             // 同スペースの実ウィンドウプレビューへ切り替える際は右側プレビューを即座に閉じる
             clearStageManagerSidePreview()
-
-            guard lastLivePreviewedWindowID != entry.id else {
-                return
-            }
-            if stageManagerPreviewDebounceDuration <= .zero {
-                performLivePreview(for: entry)
-                return
-            }
 
             let previewGeneration = stageManagerPreviewGeneration
             let sessionGeneration = presentationGeneration
@@ -2422,24 +2480,156 @@ public final class SwitcherViewModel {
                     normalDisplayStyle: self.normalDisplayStyle,
                     launcherDisplayStyle: self.launcherDisplayStyle,
                     isDragSession: self.isDragSessionForCurrentPresentation,
+                    isLivePreviewBlockedBySpaceChange: self.isLivePreviewBlockedBySpaceChange(),
                     selectedWindowResult: latestResult
                 )
-                guard case let .liveBringToFront(resolvedEntry) = latestAction else {
-                    return
+                switch latestAction {
+                case .liveBringToFront:
+                    self.performLivePreview(for: latestResult)
+                case let .sideCapture(resolvedResult, resolvedBadge):
+                    self.applyStageManagerSidePreview(result: resolvedResult, badge: resolvedBadge)
+                case .none:
+                    self.clearStageManagerSidePreview()
                 }
-                self.performLivePreview(for: resolvedEntry)
             }
         }
     }
 
-    /// 公開 API のみを用いて対象ウィンドウを MRU 非汚染で最前面へライブ表示し、パネルのキー状態を維持する
-    /// - Parameter entry: ライブ前面表示するウィンドウ項目
-    private func performLivePreview(for entry: WindowEntry) {
+    /// 公開 API のみを用いて対象ウィンドウが現在操作スペース上に実表示中かを実行直前に再検証し、
+    /// 確証できた場合のみ MRU 非汚染で最前面へライブ表示する。確証できない場合は右側キャプチャプレビューへ自動フォールバックする
+    /// - Parameter result: ライブ前面表示を試行するウィンドウ検索結果
+    private func performLivePreview(for result: WindowSearchResult) {
+        let entry = result.entry
+
+        // スペース切替直後の不安定期間中は安全側に倒してライブ前面表示を抑止し右側プレビューへフォールバックする
+        if isLivePreviewBlockedBySpaceChange() {
+            applyStageManagerSidePreview(
+                result: result,
+                badge: StageManagerPreviewWindowStatusBadge.resolve(for: entry)
+            )
+            return
+        }
+
+        // activate() に起因する同期的な resignKey を取りこぼさないよう事前設定し、スキップ時は元状態へ復元する
+        let previousResignSuppressionUntil = livePreviewResignSuppressionUntil
         livePreviewResignSuppressionUntil = ContinuousClock.now + Self.livePreviewResignSuppressionDuration
-        didLivePreviewInCurrentSession = true
-        lastLivePreviewedWindowID = entry.id
-        windowService.previewWindow(entry)
-        onPanelKeyRestoreWithoutActivationNeeded?()
+
+        let verification = windowService.previewWindow(entry)
+        switch verification {
+        case .eligible:
+            clearStageManagerSidePreview()
+            didLivePreviewInCurrentSession = true
+            lastLivePreviewedWindowID = entry.id
+            onPanelKeyRestoreWithoutActivationNeeded?()
+
+        case let .blocked(updatedIsOnScreen, updatedIsMinimized):
+            livePreviewResignSuppressionUntil = previousResignSuppressionUntil
+            let updatedResult = updateEntryVisibility(
+                for: result,
+                updatedIsOnScreen: updatedIsOnScreen,
+                updatedIsMinimized: updatedIsMinimized
+            )
+            if lastLivePreviewedWindowID == entry.id {
+                lastLivePreviewedWindowID = nil
+            }
+            applyStageManagerSidePreview(
+                result: updatedResult,
+                badge: StageManagerPreviewWindowStatusBadge.resolve(for: updatedResult.entry)
+            )
+        }
+    }
+
+    /// リアルタイム再検証で判明した最新の表示状態（`isOnScreen` / `isMinimized`）を、
+    /// 一覧の候補構成・並び順・選択カーソル位置を変えずにセッション内の保持エントリへ同期する
+    /// - Parameters:
+    ///   - result: 同期対象のウィンドウ検索結果
+    ///   - updatedIsOnScreen: 更新後の現在スペース画面表示状態（更新不要時は nil）
+    ///   - updatedIsMinimized: 更新後の最小化状態（更新不要時は nil）
+    /// - Returns: 最新の表示状態を反映したウィンドウ検索結果
+    private func updateEntryVisibility(
+        for result: WindowSearchResult,
+        updatedIsOnScreen: Bool?,
+        updatedIsMinimized: Bool?
+    ) -> WindowSearchResult {
+        guard updatedIsOnScreen != nil || updatedIsMinimized != nil else {
+            return result
+        }
+
+        let targetID = result.entry.id
+        let updatedEntry = result.entry.updatingVisibility(
+            isOnScreen: updatedIsOnScreen,
+            isMinimized: updatedIsMinimized
+        )
+        guard updatedEntry != result.entry else {
+            return result
+        }
+
+        if let index = allEntries.firstIndex(where: { $0.id == targetID }) {
+            allEntries[index] = allEntries[index].updatingVisibility(
+                isOnScreen: updatedIsOnScreen,
+                isMinimized: updatedIsMinimized
+            )
+        }
+
+        var syncedResult = WindowSearchResult(
+            entry: updatedEntry,
+            score: result.score,
+            matchedAppNameRanges: result.matchedAppNameRanges,
+            matchedTitleRanges: result.matchedTitleRanges
+        )
+        if let index = displayedResults.firstIndex(where: { $0.entry.id == targetID }) {
+            let current = displayedResults[index]
+            let nextEntry = current.entry.updatingVisibility(
+                isOnScreen: updatedIsOnScreen,
+                isMinimized: updatedIsMinimized
+            )
+            let nextResult = WindowSearchResult(
+                entry: nextEntry,
+                score: current.score,
+                matchedAppNameRanges: current.matchedAppNameRanges,
+                matchedTitleRanges: current.matchedTitleRanges
+            )
+            displayedResults[index] = nextResult
+            syncedResult = nextResult
+        }
+
+        if !displayedGroups.isEmpty {
+            displayedGroups = displayedGroups.map { group in
+                guard group.results.contains(where: { $0.entry.id == targetID }) else {
+                    return group
+                }
+                let updatedGroupResults = group.results.map { item -> WindowSearchResult in
+                    guard item.entry.id == targetID else { return item }
+                    return WindowSearchResult(
+                        entry: item.entry.updatingVisibility(
+                            isOnScreen: updatedIsOnScreen,
+                            isMinimized: updatedIsMinimized
+                        ),
+                        score: item.score,
+                        matchedAppNameRanges: item.matchedAppNameRanges,
+                        matchedTitleRanges: item.matchedTitleRanges
+                    )
+                }
+                return WindowAppGroup(
+                    id: group.id,
+                    applicationName: group.applicationName,
+                    representativePID: group.representativePID,
+                    bundleIdentifier: group.bundleIdentifier,
+                    matchedAppNameRanges: group.matchedAppNameRanges,
+                    results: updatedGroupResults,
+                    startIndex: group.startIndex
+                )
+            }
+        }
+
+        if let original = livePreviewOriginalWindow, original.id == targetID {
+            livePreviewOriginalWindow = original.updatingVisibility(
+                isOnScreen: updatedIsOnScreen,
+                isMinimized: updatedIsMinimized
+            )
+        }
+
+        return syncedResult
     }
 
     /// 右側大きめキャプチャプレビューの表示内容を更新し、パネル表示・再配置を通知する

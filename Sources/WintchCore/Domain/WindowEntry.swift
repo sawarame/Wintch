@@ -89,4 +89,32 @@ public struct WindowEntry: Identifiable, Equatable, Sendable {
         let trimmed = applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? AppStrings(language: language).unknownApplication : trimmed
     }
+
+    /// 候補構成や並び順を変えずに、表示状態（画面表示中・最小化状態）のみを更新した新しい `WindowEntry` を返す
+    /// - Parameters:
+    ///   - updatedIsOnScreen: 更新後の現在スペース画面表示状態（変更しない場合は nil）
+    ///   - updatedIsMinimized: 更新後の最小化状態（変更しない場合は nil）
+    /// - Returns: 指定された表示状態を反映した `WindowEntry`
+    public func updatingVisibility(
+        isOnScreen updatedIsOnScreen: Bool? = nil,
+        isMinimized updatedIsMinimized: Bool? = nil
+    ) -> WindowEntry {
+        let nextIsOnScreen = updatedIsOnScreen ?? isOnScreen
+        let nextIsMinimized = updatedIsMinimized ?? isMinimized
+        if nextIsOnScreen == isOnScreen && nextIsMinimized == isMinimized {
+            return self
+        }
+        return WindowEntry(
+            id: id,
+            cgWindowID: cgWindowID,
+            pid: pid,
+            bundleIdentifier: bundleIdentifier,
+            applicationName: applicationName,
+            windowTitle: windowTitle,
+            isMinimized: nextIsMinimized,
+            isOnScreen: nextIsOnScreen,
+            lastActivatedAt: lastActivatedAt,
+            zOrderIndex: zOrderIndex
+        )
+    }
 }

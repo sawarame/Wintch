@@ -694,11 +694,15 @@ struct SwitcherStageManagerPreviewTests {
         viewModel.cancel()
     }
 
-    /// WindowService のライブプレビュー用 MRU 抑止状態と猶予期限・確定時即時解除を検証する
-    @Test("WindowService のライブプレビュー MRU 抑止状態が preview・restore・activate で仕様通りに遷移する")
+    /// WindowService のライブプレビュー用 MRU 抑止状態と猶予期限・確定時即時解除・未検証時の安全スキップを検証する
+    @Test("WindowService のライブプレビュー MRU 抑止状態が preview・restore・activate で仕様通りに遷移し未検証対象をスキップする")
     @MainActor
     func windowServiceLivePreviewMRUSuppressionLifecycle() {
         let service = WindowService()
+        var broughtToFrontIDs: [String] = []
+        service.livePreviewBringToFrontHandler = { entry in
+            broughtToFrontIDs.append(entry.id)
+        }
         let dummyEntry = Self.makeEntry(
             id: "w-mru",
             cgWindowID: 601,
@@ -710,13 +714,22 @@ struct SwitcherStageManagerPreviewTests {
 
         #expect(service.isLivePreviewMRUSuppressionActive() == false)
 
-        // ライブ前面表示中は常に抑止 ON
-        service.previewWindow(dummyEntry)
+        // 実在・現在スペース表示中と確証できない対象は前面化も MRU 抑止も実行しないこと
+        let unverifiedResult = service.previewWindow(dummyEntry)
+        #expect(unverifiedResult == .blocked(updatedIsOnScreen: false, updatedIsMinimized: nil))
+        #expect(service.isLivePreviewMRUSuppressionActive() == false)
+        #expect(broughtToFrontIDs.isEmpty)
+
+        // 現在スペース実表示中と確証できた対象のみライブ前面化し、MRU 抑止を ON にすること
+        service.livePreviewVerificationOverride = { _ in .eligible }
+        #expect(service.previewWindow(dummyEntry) == .eligible)
         #expect(service.isLivePreviewMRUSuppressionActive() == true)
+        #expect(broughtToFrontIDs == ["w-mru"])
 
         // 復元時は猶予期間内のみ抑止 ON、猶予経過後は自動で OFF
         let restoreTime = ContinuousClock.now
-        service.restoreWindowAfterPreview(dummyEntry)
+        #expect(service.restoreWindowAfterPreview(dummyEntry, now: restoreTime) == true)
+        #expect(broughtToFrontIDs == ["w-mru", "w-mru"])
         #expect(service.isLivePreviewMRUSuppressionActive(now: restoreTime) == true)
         #expect(
             service.isLivePreviewMRUSuppressionActive(
@@ -725,7 +738,7 @@ struct SwitcherStageManagerPreviewTests {
         )
 
         // 確定（activateWindow）時は即座に抑止解除
-        service.previewWindow(dummyEntry)
+        #expect(service.previewWindow(dummyEntry) == .eligible)
         #expect(service.isLivePreviewMRUSuppressionActive() == true)
         service.activateWindow(dummyEntry)
         #expect(service.isLivePreviewMRUSuppressionActive() == false)
@@ -984,5 +997,563 @@ struct SwitcherStageManagerPreviewTests {
         // previewHeight (104pt) に対する実画像幅 (~78pt) に収まり、maxPreviewWidth いっぱいへ引き伸ばされないこと
         #expect(fittingSize.height <= SwitcherStageManagerLayout.previewHeight + 1)
         #expect(fittingSize.width >= expectedWidth - 5 && fittingSize.width <= expectedWidth + 5)
+    }
+
+    /// StageManagerPreviewPolicy のスペース切替保護判定およびリアルタイム再検証の純粋ロジックを網羅検証する
+    @Test("StageManagerPreviewPolicy のスペース切替保護とリアルタイム再検証ポリシーが全条件で安全に判定される")
+    func stageManagerLivePreviewSpaceProtectionAndVerificationPolicy() {
+        let t0 = ContinuousClock.now
+        let cooldown: Duration = .milliseconds(600)
+
+        // 1. バックグラウンド全体再走査未完了（hasPendingSpaceChange == true）時は視差設定にかかわらず常に抑止
+        #expect(
+            StageManagerPreviewPolicy.isLivePreviewBlockedBySpaceChange(
+                hasPendingSpaceChange: true,
+                now: t0 + .seconds(10),
+                lastSpaceChangeAt: nil,
+                spaceChangeCooldown: cooldown,
+                isReduceMotionEnabled: false
+            ) == true
+        )
+        #expect(
+            StageManagerPreviewPolicy.isLivePreviewBlockedBySpaceChange(
+                hasPendingSpaceChange: true,
+                now: t0,
+                lastSpaceChangeAt: nil,
+                spaceChangeCooldown: cooldown,
+                isReduceMotionEnabled: true
+            ) == true
+        )
+
+        // 2. 視覚効果あり（Reduce Motion OFF）時はクールダウン期限まで抑止し、期限到達後に解除
+        #expect(
+            StageManagerPreviewPolicy.isLivePreviewBlockedBySpaceChange(
+                hasPendingSpaceChange: false,
+                now: t0 + .milliseconds(599),
+                lastSpaceChangeAt: t0,
+                spaceChangeCooldown: cooldown,
+                isReduceMotionEnabled: false
+            ) == true
+        )
+        #expect(
+            StageManagerPreviewPolicy.isLivePreviewBlockedBySpaceChange(
+                hasPendingSpaceChange: false,
+                now: t0 + .milliseconds(600),
+                lastSpaceChangeAt: t0,
+                spaceChangeCooldown: cooldown,
+                isReduceMotionEnabled: false
+            ) == false
+        )
+
+        // 3. 視差効果を減らす ON かつ再走査完了時は追加のアニメーションクールダウンを待たず許可
+        #expect(
+            StageManagerPreviewPolicy.isLivePreviewBlockedBySpaceChange(
+                hasPendingSpaceChange: false,
+                now: t0 + .milliseconds(10),
+                lastSpaceChangeAt: t0,
+                spaceChangeCooldown: cooldown,
+                isReduceMotionEnabled: true
+            ) == false
+        )
+
+        // 4. resolveAction はスペース切替保護期間中に通常ウィンドウでも右側プレビューへフォールバックする
+        let onScreenEntry = Self.makeEntry(
+            id: "w-current",
+            cgWindowID: 1001,
+            pid: 100,
+            appName: "Safari",
+            title: "Active",
+            isOnScreen: true
+        )
+        let onScreenResult = WindowSearchResult(entry: onScreenEntry)
+        #expect(
+            StageManagerPreviewPolicy.resolveAction(
+                mode: .normal,
+                normalDisplayStyle: .stageManager,
+                launcherDisplayStyle: .list,
+                isDragSession: false,
+                isLivePreviewBlockedBySpaceChange: true,
+                selectedWindowResult: onScreenResult
+            ) == .sideCapture(onScreenResult, badge: nil)
+        )
+
+        // 5. evaluateLivePreviewVerification の純粋条件分岐
+        // 全条件を満たす通常ウィンドウは .eligible
+        #expect(
+            StageManagerPreviewPolicy.evaluateLivePreviewVerification(
+                isBlockedBySpaceChange: false,
+                isApplicationRunning: true,
+                isApplicationHidden: false,
+                isEntryMinimized: false,
+                hasCachedAXWindow: true,
+                isPresentInLatestAXScan: true,
+                isInPrimaryAXWindowsList: true,
+                isFloatingAXWindow: false,
+                isCachedAXMinimized: false,
+                isCGWindowOnScreenNow: true
+            ) == .eligible
+        )
+        // フローティングウィンドウは kAXWindowsAttribute 本体外でも最新 AX 在籍＋オン画面確認で .eligible
+        #expect(
+            StageManagerPreviewPolicy.evaluateLivePreviewVerification(
+                isBlockedBySpaceChange: false,
+                isApplicationRunning: true,
+                isApplicationHidden: false,
+                isEntryMinimized: false,
+                hasCachedAXWindow: true,
+                isPresentInLatestAXScan: true,
+                isInPrimaryAXWindowsList: false,
+                isFloatingAXWindow: true,
+                isCachedAXMinimized: false,
+                isCGWindowOnScreenNow: true
+            ) == .eligible
+        )
+        // スペース切替保護期間中は既存表示状態を書き換えずに抑止
+        #expect(
+            StageManagerPreviewPolicy.evaluateLivePreviewVerification(
+                isBlockedBySpaceChange: true,
+                isApplicationRunning: true,
+                isApplicationHidden: false,
+                isEntryMinimized: false,
+                hasCachedAXWindow: true,
+                isPresentInLatestAXScan: true,
+                isInPrimaryAXWindowsList: true,
+                isFloatingAXWindow: false,
+                isCachedAXMinimized: false,
+                isCGWindowOnScreenNow: true
+            ) == .blocked(updatedIsOnScreen: nil, updatedIsMinimized: nil)
+        )
+        // WindowServer 上で画面外（別スペース等）なら isOnScreen = false 付きで抑止
+        #expect(
+            StageManagerPreviewPolicy.evaluateLivePreviewVerification(
+                isBlockedBySpaceChange: false,
+                isApplicationRunning: true,
+                isApplicationHidden: false,
+                isEntryMinimized: false,
+                hasCachedAXWindow: true,
+                isPresentInLatestAXScan: true,
+                isInPrimaryAXWindowsList: true,
+                isFloatingAXWindow: false,
+                isCachedAXMinimized: false,
+                isCGWindowOnScreenNow: false
+            ) == .blocked(updatedIsOnScreen: false, updatedIsMinimized: nil)
+        )
+        // 最新 AX スキャン不在（別スペースへ退避済み）なら CGWindow が一時 true でも isOnScreen = false 付きで抑止
+        #expect(
+            StageManagerPreviewPolicy.evaluateLivePreviewVerification(
+                isBlockedBySpaceChange: false,
+                isApplicationRunning: true,
+                isApplicationHidden: false,
+                isEntryMinimized: false,
+                hasCachedAXWindow: true,
+                isPresentInLatestAXScan: false,
+                isInPrimaryAXWindowsList: false,
+                isFloatingAXWindow: false,
+                isCachedAXMinimized: false,
+                isCGWindowOnScreenNow: true
+            ) == .blocked(updatedIsOnScreen: false, updatedIsMinimized: nil)
+        )
+        // 非フローティングで kAXWindowsAttribute 本体不在（別スペースの focused 補完等）は安全側に抑止
+        #expect(
+            StageManagerPreviewPolicy.evaluateLivePreviewVerification(
+                isBlockedBySpaceChange: false,
+                isApplicationRunning: true,
+                isApplicationHidden: false,
+                isEntryMinimized: false,
+                hasCachedAXWindow: true,
+                isPresentInLatestAXScan: true,
+                isInPrimaryAXWindowsList: false,
+                isFloatingAXWindow: false,
+                isCachedAXMinimized: false,
+                isCGWindowOnScreenNow: true
+            ) == .blocked(updatedIsOnScreen: nil, updatedIsMinimized: nil)
+        )
+        // 最小化済み（キャッシュまたはエントリ）は isOnScreen = false, isMinimized = true で抑止
+        #expect(
+            StageManagerPreviewPolicy.evaluateLivePreviewVerification(
+                isBlockedBySpaceChange: false,
+                isApplicationRunning: true,
+                isApplicationHidden: false,
+                isEntryMinimized: false,
+                hasCachedAXWindow: true,
+                isPresentInLatestAXScan: true,
+                isInPrimaryAXWindowsList: true,
+                isFloatingAXWindow: false,
+                isCachedAXMinimized: true,
+                isCGWindowOnScreenNow: false
+            ) == .blocked(updatedIsOnScreen: false, updatedIsMinimized: true)
+        )
+        // 非表示アプリ（Cmd+H）や未稼働アプリも抑止
+        #expect(
+            StageManagerPreviewPolicy.evaluateLivePreviewVerification(
+                isBlockedBySpaceChange: false,
+                isApplicationRunning: true,
+                isApplicationHidden: true,
+                isEntryMinimized: false,
+                hasCachedAXWindow: true,
+                isPresentInLatestAXScan: true,
+                isInPrimaryAXWindowsList: true,
+                isFloatingAXWindow: false,
+                isCachedAXMinimized: false,
+                isCGWindowOnScreenNow: true
+            ) == .blocked(updatedIsOnScreen: false, updatedIsMinimized: nil)
+        )
+        // CGWindow が取得不能（nil）の場合は安全側に抑止
+        #expect(
+            StageManagerPreviewPolicy.evaluateLivePreviewVerification(
+                isBlockedBySpaceChange: false,
+                isApplicationRunning: true,
+                isApplicationHidden: false,
+                isEntryMinimized: false,
+                hasCachedAXWindow: true,
+                isPresentInLatestAXScan: true,
+                isInPrimaryAXWindowsList: true,
+                isFloatingAXWindow: false,
+                isCachedAXMinimized: false,
+                isCGWindowOnScreenNow: nil
+            ) == .blocked(updatedIsOnScreen: nil, updatedIsMinimized: nil)
+        )
+    }
+
+    /// WindowService がスペース切替保護期間中・別スペース対象に対して previewWindow / restoreWindowAfterPreview を安全スキップすることを検証する
+    @Test("WindowService はスペース切替保護中および別スペース対象で前面化とキャンセル復元を安全にスキップする")
+    @MainActor
+    func windowServiceBlocksPreviewAndRestoreDuringSpaceChangeOrWhenOffscreen() {
+        let service = WindowService(spaceChangeProtectionDuration: .milliseconds(600))
+        var broughtToFrontIDs: [String] = []
+        service.livePreviewBringToFrontHandler = { entry in
+            broughtToFrontIDs.append(entry.id)
+        }
+        service.livePreviewReduceMotionProvider = { false }
+        service.livePreviewVerificationOverride = { _ in .eligible }
+
+        let target = Self.makeEntry(
+            id: "w-target",
+            cgWindowID: 1101,
+            pid: 200,
+            appName: "Xcode",
+            title: "Editor",
+            isOnScreen: true
+        )
+        let t0 = ContinuousClock.now
+
+        // 1. スペース切替直後（再走査未完了＋クールダウン中）は previewWindow をスキップし MRU 抑止を有効化しない
+        service.simulateSpaceChangeForTesting(at: t0, hasPendingSpaceChange: true)
+        #expect(service.hasPendingSpaceChange == true)
+        #expect(service.previewWindow(target, now: t0 + .milliseconds(100)) == .blocked(updatedIsOnScreen: nil, updatedIsMinimized: nil))
+        #expect(broughtToFrontIDs.isEmpty)
+        #expect(service.isLivePreviewMRUSuppressionActive(now: t0 + .milliseconds(100)) == false)
+
+        // 2. 再走査完了後も視覚効果ありのクールダウン期間内は引き続き抑止
+        service.simulateSpaceChangeForTesting(at: t0, hasPendingSpaceChange: false)
+        #expect(service.previewWindow(target, now: t0 + .milliseconds(400)) == .blocked(updatedIsOnScreen: nil, updatedIsMinimized: nil))
+        #expect(broughtToFrontIDs.isEmpty)
+        #expect(service.isLivePreviewMRUSuppressionActive(now: t0 + .milliseconds(400)) == false)
+
+        // 3. クールダウン経過後は通常どおりライブ前面化を実行
+        let afterCooldown = t0 + .milliseconds(650)
+        #expect(service.previewWindow(target, now: afterCooldown) == .eligible)
+        #expect(broughtToFrontIDs == ["w-target"])
+        #expect(service.isLivePreviewMRUSuppressionActive(now: afterCooldown) == true)
+
+        // 4. ライブ前面化後のキャンセル復元時に復元対象が別スペースへ移っていた場合は前面化をスキップし、MRU 抑止の猶予解除のみ行う
+        service.livePreviewVerificationOverride = { _ in
+            .blocked(updatedIsOnScreen: false, updatedIsMinimized: nil)
+        }
+        let cancelTime = afterCooldown + .milliseconds(50)
+        #expect(service.restoreWindowAfterPreview(target, now: cancelTime) == false)
+        #expect(broughtToFrontIDs == ["w-target"])
+        // 直前までライブ前面化していたため、猶予期間内は MRU 抑止が継続し経過後に自動解除されること
+        #expect(service.isLivePreviewMRUSuppressionActive(now: cancelTime) == true)
+        #expect(
+            service.isLivePreviewMRUSuppressionActive(
+                now: cancelTime + WindowService.livePreviewSuppressionGraceDuration + .milliseconds(10)
+            ) == false
+        )
+
+        // 5. スペース切替保護期間中のキャンセル復元も前面化を安全スキップすること
+        service.livePreviewVerificationOverride = { _ in .eligible }
+        let t2 = cancelTime + .seconds(2)
+        #expect(service.previewWindow(target, now: t2) == .eligible)
+        #expect(broughtToFrontIDs == ["w-target", "w-target"])
+        service.simulateSpaceChangeForTesting(at: t2 + .milliseconds(20), hasPendingSpaceChange: true)
+        #expect(service.restoreWindowAfterPreview(target, now: t2 + .milliseconds(50)) == false)
+        #expect(broughtToFrontIDs == ["w-target", "w-target"])
+    }
+
+    /// 起動時スナップショットで isOnScreen == true だった別スペースウィンドウを選択しても、
+    /// 実行前再検証によりライブ前面化せず右側プレビュー（別スペース／最小化ラベル付き）へフォールバックし、
+    /// 候補構成・並び順・カーソル位置を変えずにセッション内状態が同期されることを検証する
+    @Test("起動時に一時 isOnScreen == true の別スペースウィンドウは実行前再検証で右側プレビューへフォールバックし状態が同期される")
+    @MainActor
+    func staleOnScreenWindowFallsBackToSidePreviewAndSyncsSessionStateWithoutMovingCursor() {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            Self.makeCandidate(
+                id: "w-current-1",
+                cgWindowID: 1201,
+                pid: 300,
+                bundleIdentifier: "com.example.alpha",
+                appName: "Alpha",
+                title: "Current Space A",
+                isOnScreen: true,
+                date: now.addingTimeInterval(30),
+                zOrderIndex: 0
+            ),
+            Self.makeCandidate(
+                id: "w-stale-other-space",
+                cgWindowID: 1202,
+                pid: 301,
+                bundleIdentifier: "com.example.beta",
+                appName: "Beta",
+                title: "Stale Other Space",
+                isOnScreen: true,
+                date: now.addingTimeInterval(20),
+                zOrderIndex: 1
+            ),
+            Self.makeCandidate(
+                id: "w-stale-minimized",
+                cgWindowID: 1203,
+                pid: 301,
+                bundleIdentifier: "com.example.beta",
+                appName: "Beta",
+                title: "Stale Minimized",
+                isOnScreen: true,
+                date: now.addingTimeInterval(15),
+                zOrderIndex: 2
+            ),
+            Self.makeCandidate(
+                id: "w-current-2",
+                cgWindowID: 1204,
+                pid: 302,
+                bundleIdentifier: "com.example.gamma",
+                appName: "Gamma",
+                title: "Current Space B",
+                isOnScreen: true,
+                date: now.addingTimeInterval(10),
+                zOrderIndex: 3
+            )
+        ]
+        // 起動時スナップショットは全件 isOnScreen == true だが、実行直前再検証では 2 番目が別スペース・3 番目が最小化と判明する
+        windowService.stubbedLivePreviewVerificationResults = [
+            "w-stale-other-space": .blocked(updatedIsOnScreen: false, updatedIsMinimized: nil),
+            "w-stale-minimized": .blocked(updatedIsOnScreen: false, updatedIsMinimized: true)
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .list,
+            isNormalSwitcherGroupedByApp: true,
+            stageManagerPreviewDebounceDuration: .zero
+        )
+
+        var keyRestoreCount = 0
+        viewModel.onPanelKeyRestoreWithoutActivationNeeded = {
+            keyRestoreCount += 1
+        }
+
+        // 起動直後は MRU 2 番目（w-stale-other-space、index == 1）が選択され、ライブ前面化せず右側プレビューへフォールバック
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        let initialIDs = viewModel.displayedResults.map(\.entry.id)
+        #expect(initialIDs == ["w-current-1", "w-stale-other-space", "w-stale-minimized", "w-current-2"])
+        #expect(viewModel.selectedIndex == 1)
+        #expect(windowService.previewedWindows.isEmpty)
+        #expect(windowService.skippedPreviewWindows.map(\.id) == ["w-stale-other-space"])
+        #expect(keyRestoreCount == 0)
+        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-stale-other-space")
+        #expect(viewModel.stageManagerSidePreviewBadge == .otherSpace)
+        // セッション内エントリ（displayedResults / displayedGroups）へ最新状態が反映され、順序とカーソルは維持されること
+        #expect(viewModel.displayedResults[1].entry.isOnScreen == false)
+        #expect(viewModel.displayedGroups[1].results[0].entry.isOnScreen == false)
+        #expect(viewModel.displayedResults.map(\.entry.id) == initialIDs)
+
+        // ライブ前面化を 1 回も実行していないため、Esc キャンセルしても復元は呼ばれず抑止解除のみ行われること
+        viewModel.handleHotKeyEvent(.escapePressed)
+        #expect(windowService.restoredAfterPreviewWindows.isEmpty)
+        #expect(windowService.endLivePreviewSuppressionCallCount == 1)
+
+        // 再起動して 2 番目→3 番目（最小化）→4 番目（現在スペース）→2 番目へ戻った際の一貫性を検証
+        windowService.skippedPreviewWindows.removeAll()
+        windowService.verifyWindowForLivePreviewCallCount = 0
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.stageManagerSidePreviewBadge == .otherSpace)
+
+        // 3 番目（w-stale-minimized）へ移動すると最小化ラベル付き右側プレビューへフォールバックし状態同期
+        viewModel.moveSelection(.down)
+        #expect(viewModel.selectedIndex == 2)
+        #expect(viewModel.displayedResults.map(\.entry.id) == initialIDs)
+        #expect(windowService.previewedWindows.isEmpty)
+        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-stale-minimized")
+        #expect(viewModel.stageManagerSidePreviewBadge == .minimized)
+        #expect(viewModel.displayedResults[2].entry.isMinimized == true)
+        #expect(viewModel.displayedGroups[1].results[1].entry.isMinimized == true)
+
+        // 4 番目（w-current-2）は現在スペース実表示中のため通常どおりライブ前面化される
+        viewModel.moveSelection(.down)
+        #expect(viewModel.selectedIndex == 3)
+        #expect(windowService.previewedWindows.map(\.id) == ["w-current-2"])
+        #expect(viewModel.stageManagerSidePreviewResult == nil)
+        #expect(keyRestoreCount == 1)
+
+        // 2 番目（w-stale-other-space）へ戻ると同期済み isOnScreen == false により追加の previewWindow を試みず即座に右側プレビューへ切替
+        let skippedCountBeforeRevisit = windowService.skippedPreviewWindows.count
+        viewModel.moveSelection(.up)
+        viewModel.moveSelection(.up)
+        #expect(viewModel.selectedIndex == 1)
+        #expect(windowService.skippedPreviewWindows.count == skippedCountBeforeRevisit)
+        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-stale-other-space")
+        #expect(viewModel.stageManagerSidePreviewBadge == .otherSpace)
+    }
+
+    /// スペース切替直後の不安定期間およびパネル表示中の activeSpaceDidChange 受信時に
+    /// ライブ前面表示が抑止されて右側プレビューへフォールバックし、保護解除後の移動でライブ前面化が再開されることを検証する
+    @Test("スペース切替直後の不安定期間とパネル表示中切替でライブ前面化が抑止され、安定後に再開される")
+    @MainActor
+    func spaceChangeProtectionBlocksLivePreviewAndResumesAfterStabilization() async {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedReduceMotionEnabled = false
+        windowService.stubbedCandidates = [
+            Self.makeCandidate(
+                id: "w-1",
+                cgWindowID: 1301,
+                pid: 400,
+                bundleIdentifier: "com.example.one",
+                appName: "One",
+                title: "Window One",
+                isOnScreen: true,
+                date: now.addingTimeInterval(30),
+                zOrderIndex: 0
+            ),
+            Self.makeCandidate(
+                id: "w-2",
+                cgWindowID: 1302,
+                pid: 401,
+                bundleIdentifier: "com.example.two",
+                appName: "Two",
+                title: "Window Two",
+                isOnScreen: true,
+                date: now.addingTimeInterval(20),
+                zOrderIndex: 1
+            ),
+            Self.makeCandidate(
+                id: "w-3",
+                cgWindowID: 1303,
+                pid: 402,
+                bundleIdentifier: "com.example.three",
+                appName: "Three",
+                title: "Window Three",
+                isOnScreen: true,
+                date: now.addingTimeInterval(10),
+                zOrderIndex: 2
+            )
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .list,
+            isNormalSwitcherGroupedByApp: false,
+            spaceChangeCaptureCooldownDuration: .milliseconds(160),
+            stageManagerPreviewDebounceDuration: .milliseconds(40)
+        )
+
+        // 1. スペース切替直後（再走査未完了＋クールダウン中）に起動した場合、ライブ前面化されず右側プレビューへフォールバック
+        windowService.stubbedHasPendingSpaceChange = true
+        windowService.simulateActiveSpaceDidChange()
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        await Self.waitUntil { viewModel.stageManagerSidePreviewResult?.entry.id == "w-2" }
+        #expect(windowService.previewedWindows.isEmpty)
+
+        // 2. 再走査完了・クールダウン経過後に候補移動すると、通常どおりライブ前面化が再開される
+        windowService.stubbedHasPendingSpaceChange = false
+        try? await Task.sleep(for: .milliseconds(190))
+        viewModel.moveSelection(.down)
+        await Self.waitUntil { windowService.previewedWindows.map(\.id) == ["w-3"] }
+        #expect(viewModel.stageManagerSidePreviewResult == nil)
+
+        // 3. パネル表示中に候補移動してライブ前面化デバウンス待機中の状態で activeSpaceDidChange を受信した場合、
+        //    待機中デバウンスが誤発動せず右側プレビューへ切り替わること
+        viewModel.moveSelection(.up)
+        #expect(viewModel.selectedIndex == 1)
+        windowService.stubbedHasPendingSpaceChange = true
+        windowService.simulateActiveSpaceDidChange()
+        try? await Task.sleep(for: .milliseconds(90))
+        #expect(windowService.previewedWindows.map(\.id) == ["w-3"])
+        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-2")
+
+        // 4. スペース切替保護期間中の Esc キャンセルでは復元対象を前面化せず抑止解除のみ行うこと
+        viewModel.handleHotKeyEvent(.escapePressed)
+        #expect(windowService.restoredAfterPreviewWindows.isEmpty)
+        #expect(windowService.endLivePreviewSuppressionCallCount >= 1)
+    }
+
+    /// ライブ前面表示後の Esc キャンセル時、起動時選出された元ウィンドウが別スペースにある場合は復元が抑止されることを検証する
+    @Test("ライブ前面表示後のキャンセル時に元ウィンドウが別スペースであれば復元を抑止する")
+    @MainActor
+    func cancelRestoreSkipsWhenOriginalWindowIsNoLongerInCurrentSpace() {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            Self.makeCandidate(
+                id: "w-orig-remote",
+                cgWindowID: 1401,
+                pid: 500,
+                bundleIdentifier: "com.example.orig",
+                appName: "OriginApp",
+                title: "Moved Space Window",
+                isOnScreen: true,
+                date: now.addingTimeInterval(20)
+            ),
+            Self.makeCandidate(
+                id: "w-current",
+                cgWindowID: 1402,
+                pid: 501,
+                bundleIdentifier: "com.example.cur",
+                appName: "CurrentApp",
+                title: "Current Space Window",
+                isOnScreen: true,
+                date: now.addingTimeInterval(10)
+            )
+        ]
+        // 起動直前の元ウィンドウは再検証で別スペースと判定される一方、選択先 w-current は現在スペース実表示中
+        windowService.stubbedLivePreviewVerificationResults = [
+            "w-orig-remote": .blocked(updatedIsOnScreen: false, updatedIsMinimized: nil),
+            "w-current": .eligible
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .list,
+            isNormalSwitcherGroupedByApp: false,
+            stageManagerPreviewDebounceDuration: .zero
+        )
+
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(windowService.previewedWindows.map(\.id) == ["w-current"])
+
+        // Esc キャンセル時に w-orig-remote は別スペースのため復元がスキップされ、元スペースへの引き戻しが発生しないこと
+        viewModel.handleHotKeyEvent(.escapePressed)
+        #expect(windowService.restoredAfterPreviewWindows.isEmpty)
+        #expect(windowService.skippedRestoreAfterPreviewWindows.map(\.id) == ["w-orig-remote"])
+        #expect(windowService.endLivePreviewSuppressionCallCount >= 1)
     }
 }
