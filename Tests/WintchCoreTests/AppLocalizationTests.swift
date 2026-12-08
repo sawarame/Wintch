@@ -251,7 +251,7 @@ struct AppLocalizationTests {
         let settingsWindow = presenter.presentedWindows[0]
         let permissionWindow = presenter.presentedWindows[1]
 
-        #expect(settingsWindow.title == "Wintch 設定")
+        #expect(settingsWindow.title == SettingsTab.general.title(in: .japanese))
         #expect(permissionWindow.title == "Wintch - 権限の確認")
         #expect(coordinator.switcherViewModel.resolvedLanguage == .japanese)
         #expect(coordinator.permissionGuideViewModel.resolvedLanguage == .japanese)
@@ -261,7 +261,7 @@ struct AppLocalizationTests {
         #expect(coordinator.resolvedLanguage == .english)
         #expect(coordinator.switcherViewModel.resolvedLanguage == .english)
         #expect(coordinator.permissionGuideViewModel.resolvedLanguage == .english)
-        #expect(settingsWindow.title == "Wintch Settings")
+        #expect(settingsWindow.title == SettingsTab.general.title(in: .english))
         #expect(permissionWindow.title == "Wintch - Permission Required")
         #expect(coordinator.switcherViewModel.launchSectionHeaderTitle == "Launch App")
 
@@ -272,19 +272,27 @@ struct AppLocalizationTests {
 
         // 簡体字中国語 → 繁体字中国語 → 韓国語へ連続切替しても即時反映される
         coordinator.updateAppLanguage(.simplifiedChinese)
-        #expect(settingsWindow.title == "Wintch 设置")
+        #expect(settingsWindow.title == SettingsTab.general.title(in: .simplifiedChinese))
         #expect(permissionWindow.title == "Wintch - 权限确认")
         #expect(coordinator.switcherViewModel.launchSectionHeaderTitle == "启动应用")
 
         coordinator.updateAppLanguage(.traditionalChinese)
-        #expect(settingsWindow.title == "Wintch 設定")
+        #expect(settingsWindow.title == SettingsTab.general.title(in: .traditionalChinese))
         #expect(permissionWindow.title == "Wintch - 權限確認")
         #expect(coordinator.switcherViewModel.launchSectionHeaderTitle == "啟動應用程式")
 
         coordinator.updateAppLanguage(.korean)
-        #expect(settingsWindow.title == "Wintch 설정")
+        #expect(settingsWindow.title == SettingsTab.general.title(in: .korean))
         #expect(permissionWindow.title == "Wintch - 권한 확인")
         #expect(coordinator.switcherViewModel.launchSectionHeaderTitle == "앱 실행")
+
+        // タブ切替後の状態でも 5 言語すべての選択中メニュー名へ即座に追従する
+        coordinator.settingsViewModel.selectTab(.switcher)
+        #expect(settingsWindow.title == SettingsTab.switcher.title(in: .korean))
+        coordinator.updateAppLanguage(.english)
+        #expect(settingsWindow.title == SettingsTab.switcher.title(in: .english))
+        coordinator.updateAppLanguage(.japanese)
+        #expect(settingsWindow.title == SettingsTab.switcher.title(in: .japanese))
     }
 
     // MARK: - LauncherSearchField プレースホルダー動的更新
@@ -379,7 +387,8 @@ struct AppLocalizationTests {
         let guideHosting = NSHostingView(
             rootView: PermissionGuideView(viewModel: permissionVM, appIdentity: identity)
         )
-        let availableDetailContentWidth = SettingsView.preferredWidth - SettingsView.sidebarWidth - 48
+        // 最小ウィンドウ幅（640pt）時に右ペイン内側へ収まる利用可能幅を基準にする
+        let availableDetailContentWidth = SettingsView.minimumWidth - SettingsView.sidebarWidth - 48
 
         for language in ResolvedAppLanguage.allCases {
             let appLanguage = AppLanguage(rawValue: language.rawValue) ?? .system
@@ -393,10 +402,18 @@ struct AppLocalizationTests {
 
             for tab in SettingsTab.allCases {
                 settingsVM.selectTab(tab)
-                settingsHosting.rootView = SettingsView(viewModel: settingsVM, appIdentity: identity)
+                let settingsView = SettingsView(viewModel: settingsVM, appIdentity: identity)
+                #expect(settingsView.currentTabTitle == tab.title(in: language))
+                settingsHosting.rootView = settingsView
+                settingsHosting.frame = NSRect(
+                    x: 0,
+                    y: 0,
+                    width: SettingsView.minimumWidth,
+                    height: SettingsView.minimumHeight
+                )
                 settingsHosting.layoutSubtreeIfNeeded()
-                #expect(settingsHosting.fittingSize.width == SettingsView.preferredWidth)
-                #expect(settingsHosting.fittingSize.height == SettingsView.preferredHeight)
+                #expect(settingsHosting.fittingSize.width >= SettingsView.minimumWidth)
+                #expect(settingsHosting.fittingSize.height >= SettingsView.minimumHeight)
             }
 
             // 両権限許可済み状態でのシステムタブレイアウトも検証
@@ -405,9 +422,15 @@ struct AppLocalizationTests {
             settingsVM.refreshStatus()
             settingsVM.selectTab(.system)
             settingsHosting.rootView = SettingsView(viewModel: settingsVM, appIdentity: identity)
+            settingsHosting.frame = NSRect(
+                x: 0,
+                y: 0,
+                width: SettingsView.minimumWidth,
+                height: SettingsView.minimumHeight
+            )
             settingsHosting.layoutSubtreeIfNeeded()
-            #expect(settingsHosting.fittingSize.width == SettingsView.preferredWidth)
-            #expect(settingsHosting.fittingSize.height == SettingsView.preferredHeight)
+            #expect(settingsHosting.fittingSize.width >= SettingsView.minimumWidth)
+            #expect(settingsHosting.fittingSize.height >= SettingsView.minimumHeight)
 
             // システムタブ未許可時の操作ボタン群（横並び HStack）が右ペイン幅内に収まることを検証
             let strings = AppStrings(language: language)

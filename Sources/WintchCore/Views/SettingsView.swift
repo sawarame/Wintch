@@ -3,11 +3,17 @@ import SwiftUI
 
 /// 左サイドバー付きの 4 メニュー構成（一般・スイッチャー・ランチャー・システム）を提供する設定画面
 public struct SettingsView: View {
-    /// 設定ウィンドウの固定横幅（AppCoordinator と共通参照）
-    public static let preferredWidth: CGFloat = 640
+    /// 設定ウィンドウの初期横幅（AppCoordinator と共通参照）
+    public static let preferredWidth: CGFloat = 680
 
-    /// 設定ウィンドウの固定高さ（AppCoordinator と共通参照）
-    public static let preferredHeight: CGFloat = 460
+    /// 設定ウィンドウの初期高さ（AppCoordinator と共通参照）
+    public static let preferredHeight: CGFloat = 500
+
+    /// 設定ウィンドウの最小横幅（レイアウト崩れ・見切れ防止の下限）
+    public static let minimumWidth: CGFloat = 640
+
+    /// 設定ウィンドウの最小高さ（レイアウト崩れ・見切れ防止の下限）
+    public static let minimumHeight: CGFloat = 460
 
     /// 左サイドバーの折りたたみ不可な固定横幅
     public static let sidebarWidth: CGFloat = 170
@@ -36,12 +42,88 @@ public struct SettingsView: View {
         self.versionInfo = versionInfo
     }
 
+    /// 右ペイン上部の統合タイトルバーに表示する現在選択中メニューのローカライズ名
+    public var currentTabTitle: String {
+        viewModel.selectedTab.title(in: viewModel.resolvedLanguage)
+    }
+
+    /// ビューの本体構築（OS 標準の分割ビュー構成・常時表示固定幅サイドバー）
+    public var body: some View {
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            SettingsSidebarView(viewModel: viewModel)
+                .navigationSplitViewColumnWidth(Self.sidebarWidth)
+                .toolbar(removing: .sidebarToggle)
+        } detail: {
+            SettingsDetailView(
+                viewModel: viewModel,
+                appIdentity: appIdentity,
+                versionInfo: versionInfo
+            )
+            .navigationTitle(currentTabTitle)
+        }
+        .frame(
+            minWidth: Self.minimumWidth,
+            idealWidth: Self.preferredWidth,
+            minHeight: Self.minimumHeight,
+            idealHeight: Self.preferredHeight
+        )
+    }
+}
+
+/// 設定画面の左ペインに配置する OS 標準サイドバーメニュービュー
+public struct SettingsSidebarView: View {
+    /// 設定画面の状態管理 ViewModel
+    private let viewModel: SettingsViewModel
+
+    /// サイドバービューを初期化する
+    /// - Parameter viewModel: 設定 ViewModel
+    public init(viewModel: SettingsViewModel) {
+        self.viewModel = viewModel
+    }
+
     /// サイドバーの選択メニュー用の双方向バインディング
     private var selectedTabBinding: Binding<SettingsTab> {
         Binding(
             get: { viewModel.selectedTab },
             set: { viewModel.selectTab($0) }
         )
+    }
+
+    /// 左ペインの 4 メニューリストを構築する
+    public var body: some View {
+        List(SettingsTab.allCases, selection: selectedTabBinding) { tab in
+            Label(tab.title(in: viewModel.resolvedLanguage), systemImage: tab.systemImage)
+                .tag(tab)
+        }
+        .listStyle(.sidebar)
+        .scrollDisabled(true)
+    }
+}
+
+/// 設定画面の右ペインに選択中カテゴリの設定フォームを表示するビュー
+public struct SettingsDetailView: View {
+    /// 設定画面の状態管理 ViewModel
+    private let viewModel: SettingsViewModel
+
+    /// 表示対象のアプリ識別情報（開発版・配布版名称の切り替え用）
+    private let appIdentity: AppIdentity
+
+    /// 表示対象のアプリバージョン情報
+    private let versionInfo: AppVersionInfo
+
+    /// 右ペイン設定フォームビューを初期化する
+    /// - Parameters:
+    ///   - viewModel: 設定 ViewModel
+    ///   - appIdentity: 表示するアプリ識別情報（既定値はメインバンドルから取得）
+    ///   - versionInfo: 表示するバージョン情報（既定値はメインバンドルから取得）
+    public init(
+        viewModel: SettingsViewModel,
+        appIdentity: AppIdentity = .current,
+        versionInfo: AppVersionInfo = .current
+    ) {
+        self.viewModel = viewModel
+        self.appIdentity = appIdentity
+        self.versionInfo = versionInfo
     }
 
     /// ログイン時自動起動用の双方向バインディング
@@ -129,39 +211,8 @@ public struct SettingsView: View {
         viewModel.strings
     }
 
-    /// ビューの本体構築（折りたたみ不可の固定 2 ペイン構成）
-    public var body: some View {
-        HStack(spacing: 0) {
-            sidebarView
-            Divider()
-            detailContentView
-        }
-        .frame(width: Self.preferredWidth, height: Self.preferredHeight)
-        .onAppear {
-            viewModel.refreshStatus()
-        }
-        .onDisappear {
-            viewModel.cancelAllRecordings()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in
-            viewModel.cancelAllRecordings()
-        }
-    }
-
-    /// 左ペインに固定幅で配置するサイドバーメニュー
-    private var sidebarView: some View {
-        List(SettingsTab.allCases, selection: selectedTabBinding) { tab in
-            Label(tab.title(in: viewModel.resolvedLanguage), systemImage: tab.systemImage)
-                .tag(tab)
-        }
-        .listStyle(.sidebar)
-        .scrollDisabled(true)
-        .frame(width: Self.sidebarWidth)
-        .frame(maxHeight: .infinity)
-    }
-
     /// 右ペインに表示する選択中カテゴリの設定フォーム
-    private var detailContentView: some View {
+    public var body: some View {
         Form {
             switch viewModel.selectedTab {
             case .general:
@@ -177,11 +228,20 @@ public struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            viewModel.refreshStatus()
+        }
+        .onDisappear {
+            viewModel.cancelAllRecordings()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in
+            viewModel.cancelAllRecordings()
+        }
     }
 
-    /// 「一般」メニューの設定セクション
+    /// 「一般」メニューの設定セクション（右ペイン上部タイトル「一般」との重複を避けるため見出しは省略）
     private var generalSection: some View {
-        Section(SettingsTab.general.title(in: viewModel.resolvedLanguage)) {
+        Section {
             Toggle(strings.settingsLaunchAtLogin, isOn: launchAtLoginBinding)
 
             if let errorMessage = viewModel.launchAtLoginError {

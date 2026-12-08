@@ -353,9 +353,9 @@ struct AppCoordinatorTests {
         #expect(releaseCoordinator.appIdentity.settingsWindowTitle == "Wintch 設定")
     }
 
-    /// メニューバーからの設定画面表示が WindowFrontPresenting を通じて固定サイズで実行され、
-    /// 再オープン時も同一ウィンドウインスタンスおよび前回選択メニューを保持することを検証する
-    @Test("openSettings は固定サイズの設定ウィンドウを最前面表示し再表示時も選択メニューを維持する")
+    /// メニューバーからの設定画面表示が WindowFrontPresenting を通じて OS 標準の分割ウィンドウ・一体型タイトルバー構成で実行され、
+    /// リサイズ制約・タイトル即時同期・再オープン時の同一ウィンドウおよび前回選択メニュー保持が機能することを検証する
+    @Test("openSettings は OS 標準の分割ウィンドウ構成で設定画面を最前面表示しサイズ制約・タイトル同期・選択メニューを維持する")
     @MainActor
     func openSettingsDelegatesToWindowFrontPresenterAndRetainsSelectedTab() {
         let presenter = MockWindowFrontPresenter()
@@ -375,19 +375,69 @@ struct AppCoordinatorTests {
         coordinator.openSettings()
         #expect(presenter.presentedWindows.count == 1)
         let firstSettingsWindow = presenter.presentedWindows[0]
-        #expect(firstSettingsWindow.title == coordinator.appIdentity.settingsWindowTitle(in: coordinator.resolvedLanguage))
+        #expect(firstSettingsWindow.title == SettingsTab.general.title(in: coordinator.resolvedLanguage))
         #expect(firstSettingsWindow.isReleasedWhenClosed == false)
-        #expect(firstSettingsWindow.styleMask.contains(.resizable) == false)
+
+        // OS 標準の分割ウィンドウ・一体型タイトルバーおよび閉じる／最小化／リサイズ操作が構成されていること
+        #expect(firstSettingsWindow.styleMask.contains(.titled))
+        #expect(firstSettingsWindow.styleMask.contains(.closable))
+        #expect(firstSettingsWindow.styleMask.contains(.miniaturizable))
+        #expect(firstSettingsWindow.styleMask.contains(.resizable))
+        #expect(firstSettingsWindow.styleMask.contains(.fullSizeContentView))
+        #expect(firstSettingsWindow.toolbarStyle == .unified)
+        #expect(firstSettingsWindow.toolbar != nil)
+        let toolbarItemIdentifiers = firstSettingsWindow.toolbar?.items.map(\.itemIdentifier) ?? []
+        #expect(toolbarItemIdentifiers.contains(SettingsSplitViewController.sidebarTrackingSeparatorIdentifier))
+        #expect(!toolbarItemIdentifiers.contains(.toggleSidebar))
+
+        // 左サイドバーが常時表示（折りたたみ不可）・固定幅 170pt・フルハイト構成であること
+        let splitViewController = firstSettingsWindow.contentViewController as? SettingsSplitViewController
+        #expect(splitViewController != nil)
+        #expect(splitViewController?.sidebarSplitViewItem.canCollapse == false)
+        #expect(splitViewController?.sidebarSplitViewItem.minimumThickness == SettingsView.sidebarWidth)
+        #expect(splitViewController?.sidebarSplitViewItem.maximumThickness == SettingsView.sidebarWidth)
+        #expect(splitViewController?.sidebarSplitViewItem.allowsFullHeightLayout == true)
+        #expect(splitViewController?.detailSplitViewItem.canCollapse == false)
+        #expect(splitViewController?.detailSplitViewItem.allowsFullHeightLayout == true)
+
+        // 初期サイズ（680 × 500pt）および最小サイズ（640 × 460pt）が設定されていること
         let contentSize = firstSettingsWindow.contentView?.frame.size ?? .zero
         #expect(contentSize.width == SettingsView.preferredWidth)
         #expect(contentSize.height == SettingsView.preferredHeight)
+        #expect(firstSettingsWindow.contentMinSize.width == SettingsView.minimumWidth)
+        #expect(firstSettingsWindow.contentMinSize.height == SettingsView.minimumHeight)
 
-        // 別メニューを選択してウィンドウを再オープンしても同一ウィンドウと選択メニューが維持される
+        // 別メニューへ切り替えると右ペイン上部タイトル（NSWindow.title）が即座に同期されること
+        for tab in [SettingsTab.switcher, .launcher, .system, .general] {
+            coordinator.settingsViewModel.selectTab(tab)
+            #expect(firstSettingsWindow.title == tab.title(in: coordinator.resolvedLanguage))
+        }
+
+        // 別メニューを選択してウィンドウを再オープンしても同一ウィンドウと選択メニュー・タイトルが維持されること
         coordinator.settingsViewModel.selectTab(.system)
         coordinator.openSettings()
         #expect(presenter.presentedWindows.count == 2)
         #expect(presenter.presentedWindows[1] === firstSettingsWindow)
         #expect(coordinator.settingsViewModel.selectedTab == .system)
+        #expect(firstSettingsWindow.title == SettingsTab.system.title(in: coordinator.resolvedLanguage))
+
+        // 最小サイズおよび拡大サイズへリサイズしてもサイドバー折りたたみ不可・固定幅制約が維持されること
+        if let splitViewController {
+            for subview in splitViewController.splitView.arrangedSubviews {
+                #expect(splitViewController.splitView(splitViewController.splitView, canCollapseSubview: subview) == false)
+            }
+        }
+        firstSettingsWindow.setContentSize(
+            NSSize(width: SettingsView.minimumWidth, height: SettingsView.minimumHeight)
+        )
+        firstSettingsWindow.layoutIfNeeded()
+        #expect(firstSettingsWindow.contentView?.frame.size.width == SettingsView.minimumWidth)
+        #expect(firstSettingsWindow.contentView?.frame.size.height == SettingsView.minimumHeight)
+
+        firstSettingsWindow.setContentSize(NSSize(width: 820, height: 600))
+        firstSettingsWindow.layoutIfNeeded()
+        #expect(firstSettingsWindow.contentView?.frame.size.width == 820)
+        #expect(firstSettingsWindow.contentView?.frame.size.height == 600)
     }
 
     /// 権限誘導画面が未許可時のみ最前面表示プレゼンターへ委譲され、権限許可済み時は表示されないことを検証する

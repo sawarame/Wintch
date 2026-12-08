@@ -528,6 +528,10 @@ public final class AppCoordinator {
             self?.updatePermissionState(.granted)
         }
 
+        settingsViewModel.onSelectedTabChanged = { [weak self] _ in
+            self?.syncSettingsWindowTitle()
+        }
+
         settingsViewModel.onNormalDisplayStyleChanged = { [weak self] newStyle in
             self?.switcherViewModel.updateNormalDisplayStyle(newStyle)
         }
@@ -575,7 +579,7 @@ public final class AppCoordinator {
         switcherViewModel.updateLanguage(language)
         permissionGuideViewModel.updateLanguage(language)
         updateViewModel.updateLanguage(language)
-        settingsWindow?.title = appIdentity.settingsWindowTitle(in: language)
+        syncSettingsWindowTitle()
         updateWindow?.title = appIdentity.updateWindowTitle(in: language)
         if let permissionWindow {
             permissionWindow.title = appIdentity.permissionGuideWindowTitle(in: language)
@@ -667,33 +671,44 @@ public final class AppCoordinator {
         )
     }
 
+    /// 設定ウィンドウのタイトルを現在選択中メニューのローカライズ名へ同期する
+    private func syncSettingsWindowTitle() {
+        settingsWindow?.title = settingsViewModel.selectedTab.title(in: resolvedLanguage)
+    }
+
     /// 設定画面用の NSWindow を必要に応じて生成して返す
     /// - Returns: 設定済みの NSWindow
     private func ensureSettingsWindow() -> NSWindow {
         if let settingsWindow {
             return settingsWindow
         }
-        let hostingView = NSHostingView(
-            rootView: SettingsView(
-                viewModel: settingsViewModel,
-                appIdentity: appIdentity,
-                versionInfo: versionInfo
-            )
+        let splitViewController = SettingsSplitViewController(
+            viewModel: settingsViewModel,
+            appIdentity: appIdentity,
+            versionInfo: versionInfo
         )
-        let contentSize = NSSize(
+        let initialSize = NSSize(
             width: SettingsView.preferredWidth,
             height: SettingsView.preferredHeight
         )
+        let minimumSize = NSSize(
+            width: SettingsView.minimumWidth,
+            height: SettingsView.minimumHeight
+        )
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: contentSize),
-            styleMask: [.titled, .closable],
+            contentRect: NSRect(origin: .zero, size: initialSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.title = appIdentity.settingsWindowTitle(in: resolvedLanguage)
+        window.contentViewController = splitViewController
+        window.toolbar = splitViewController.makeToolbar()
+        window.toolbarStyle = .unified
+        window.titlebarSeparatorStyle = .automatic
+        window.title = settingsViewModel.selectedTab.title(in: resolvedLanguage)
         window.isReleasedWhenClosed = false
-        window.contentView = hostingView
-        window.setContentSize(contentSize)
+        window.contentMinSize = minimumSize
+        window.setContentSize(initialSize)
         settingsWindow = window
         return window
     }

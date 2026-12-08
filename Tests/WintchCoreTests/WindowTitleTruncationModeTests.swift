@@ -158,8 +158,8 @@ struct WindowTitleTruncationModeTests {
             hostingView.frame = NSRect(
                 x: 0,
                 y: 0,
-                width: SettingsView.preferredWidth,
-                height: SettingsView.preferredHeight
+                width: SettingsView.minimumWidth,
+                height: SettingsView.minimumHeight
             )
             hostingView.layoutSubtreeIfNeeded()
             let fittingSize = hostingView.fittingSize

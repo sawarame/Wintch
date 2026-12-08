@@ -9,8 +9,8 @@ Wintch プロジェクトで使用されている技術スタック、アーキ�
 - **言語 / パッケージ管理**: Swift 6.0（Strict Concurrency 対応） / Swift Package Manager（`Package.swift`）
 - **対象 OS**: macOS 14.0 (Sonoma) 以降
 - **UI フレームワーク**:
-  - **SwiftUI**: 設定画面（左サイドバー付き 4 メニュー構成）、権限誘導画面、スイッチャーリスト、アイコングリッド、キャプチャグリッド、ステージマネージャ型サイドパネル、メニューバー常駐メニュー（`MenuBarExtra`）の構築
-  - **AppKit**: 最前面フローティングパネル制御（`NSPanel`）、IME 対応検索入力欄（`NSTextField`）、ショートカット記録フィールド（`NSView`）、ウィンドウ最前面化およびアプリ起動（`NSWorkspace`, `NSRunningApplication`）
+  - **SwiftUI**: 設定画面（OS 標準分割ウィンドウ・左サイドバー付き 4 メニュー構成）、権限誘導画面、スイッチャーリスト、アイコングリッド、キャプチャグリッド、ステージマネージャ型サイドパネル、メニューバー常駐メニュー（`MenuBarExtra`）の構築
+  - **AppKit**: 最前面フローティングパネル制御（`NSPanel`）、設定画面の OS 標準分割ウィンドウ・統合タイトルバー制御（`NSSplitViewController`, `NSToolbar`）、IME 対応検索入力欄（`NSTextField`）、ショートカット記録フィールド（`NSView`）、ウィンドウ最前面化およびアプリ起動（`NSWorkspace`, `NSRunningApplication`）
 - **状態管理**: Swift 標準 Observation フレームワーク（`@Observable` + `@MainActor`）
 - **OS 低レイヤー・システム API**:
   - **ApplicationServices (`AXUIElement`, `AXIsProcessTrustedWithOptions`)**: アクセシビリティ権限確認、ウィンドウ一覧・属性・メニュー項目取得、クローズ操作、フォーカス切り替え
@@ -138,7 +138,8 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │           ├── MenuBarContentView.swift         # メニューバー常駐メニュー本体（通常スイッチャー／検索ランチャー独立入り口）
 │           ├── NotificationBadgeView.swift      # macOS 標準風の赤い丸／カプセル通知バッジ共通ビュー
 │           ├── PermissionGuideView.swift        # アクセシビリティ権限誘導画面
-│           ├── SettingsView.swift               # 左サイドバー付き設定画面（バージョン情報・手動更新統合）
+│           ├── SettingsSplitViewController.swift # 設定画面用 OS 標準分割ウィンドウ・統合タイトルバーコントローラ
+│           ├── SettingsView.swift               # 設定画面 SwiftUI ビュー（サイドバー・4 メニュー設定フォーム・バージョン情報・手動更新統合）
 │           ├── ShortcutRecorderView.swift       # ショートカットキー入力キャプチャビュー
 │           ├── StageManagerPreviewPanel.swift   # ステージマネージャ型の右側大きめキャプチャプレビューパネル・ビュー
 │           ├── SwitcherCaptureGridView.swift    # キャプチャ表示型グリッドビュー
