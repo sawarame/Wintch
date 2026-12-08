@@ -9,6 +9,21 @@
 
 > **Status**: Unreleased（未タグ付け・未公開）
 
+### Added
+
+- **ステージマネージャ型の選択候補スポットライトハイライト**: ステージマネージャ型（通常スイッチャー・検索ランチャー共通）において、選択中ウィンドウカードの視認性を高める左端アクセントインジケーターバー付きスポットライトハイライト（通常スイッチャーはビューポート縦中央固定、検索ランチャーはスクロール追従・上下ソフトフェード対応、ライト／ダーク両外観モード対応）を追加 ([PR #138](https://github.com/sawarame/Wintch/pull/138), [Issue #133](https://github.com/sawarame/Wintch/issues/133))
+
+### Changed
+
+- **通常スイッチャーのアイコン型を大型 Command+Tab 風デザイン・画面中央配置へ刷新**: 通常スイッチャーの「アイコン型」（グルーピング ON/OFF 共通、ファイルドラッグ中の `Tab` 起動含む）の表示位置を上寄せからディスプレイ中央へ変更し（ウィンドウ終了やグルーピング切替によるリサイズ時も縦中央・有効領域内クランプを維持、最大スクロール高さは有効高さ 72%・最小 `220pt`・上下余白 `24pt` 基準へ見直し）、アプリアイコンを `96 × 96pt` へ大型化するとともにパネル連続角丸 `30pt`（`SwitcherPanel` レイヤー角丸・OS シャドウ同期）、非選択カード背景廃止、選択中ニュートラル半透明グレーハイライト枠（`116 × 116pt`）、下部固定 2 行高さテキスト領域（選択中はアプリ名太字＋タイトル、非選択時はタイトルのみ控えめ 1 行）、大型アイコン向け通知バッジ・終了中スピナー・グルーピング背面枠（角丸 `24pt`）へ刷新 ([PR #144](https://github.com/sawarame/Wintch/pull/144), [Issue #141](https://github.com/sawarame/Wintch/issues/141))
+
+### Fixed
+
+- **ウィンドウフィルタ（画面外極端座標の内部退避ウィンドウ除外）**: DBeaver などのアプリで画面外の極端な座標に常駐する未表示・AX 未捕捉・無タイトル `CGWindow`（内部退避ウィンドウ）が「`(タイトルなし)`」のゴースト候補として通常スイッチャー・検索ランチャーへ表示される不具合を修正（全ディスプレイ外接矩形との非交差・`1000pt` 以上の離隔判定およびメニュー補完対象外化を導入） ([PR #143](https://github.com/sawarame/Wintch/pull/143), [Issue #137](https://github.com/sawarame/Wintch/issues/137))
+- **設定画面右ペイン上部ヘッダの左端ズレ修正**: 設定画面において右ペイン上部の統合タイトルバー背景帯および水平セパレータの左端がサイドバー縦区切り線より約 `2pt` 左へはみ出していた段差を修正（`titlebarAppearsTransparent`・`titlebarSeparatorStyle = .none` の適用と右ペインコンテナ側での厳密描画へ統一） ([PR #142](https://github.com/sawarame/Wintch/pull/142), [Issue #135](https://github.com/sawarame/Wintch/issues/135))
+- **ステージマネージャ型ドラムロール切替時の 3D 角度先行ジャンプ修正**: 通常スイッチャーのステージマネージャ型で候補切替時に選択中キャプチャの 3D パース角度がスライド移動より先に変化してしまう不具合を修正（`StageManagerSharedPerspectiveEffect` の `animatableData` を合成済みアンカー Y 座標へ統一し、選択・ホバー状態アニメーションの適用範囲を分離） ([PR #140](https://github.com/sawarame/Wintch/pull/140), [Issue #139](https://github.com/sawarame/Wintch/issues/139))
+- **ステージマネージャ型検索ランチャーの 3D パース角度スクロール追従**: ステージマネージャ型検索ランチャーで一覧をスクロールしてもキャプチャおよびグループ背面枠の 3D パース角度が追従しない不具合を修正し、AppKit の `NSScrollView` スクロール通知監視とアクティブディスプレイ有効領域の縦中央（画面中央）を共通消失点とするリアルタイム 3D 追従を実装 ([PR #136](https://github.com/sawarame/Wintch/pull/136), [Issue #134](https://github.com/sawarame/Wintch/issues/134))
+
 ## [v0.6.5] - 2026-12-08
 
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.5) | Tag: `v0.6.5`）
