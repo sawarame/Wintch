@@ -40,10 +40,21 @@ public enum WindowFilter {
     /// 同一ウィンドウの二重生成 CGWindow やタブとみなす矩形の許容誤差（ポイント）
     private static let duplicateBoundsTolerance: Double = 2.0
 
+    /// 全接続ディスプレイ外接矩形から極端な画面外退避座標とみなす安全マージン（ポイント）
+    private static let farOffscreenDisplayMargin: Double = 1000.0
+
+    /// スクリーン矩形未指定時に極端な画面外退避座標とみなすフォールバック絶対座標閾値（ポイント）
+    private static let farOffscreenFallbackCoordinateThreshold: Double = 8000.0
+
     /// 候補がスイッチャーに表示すべき有効なウィンドウかどうかを判定する
-    /// - Parameter candidate: 判定対象のウィンドウ候補
+    /// - Parameters:
+    ///   - candidate: 判定対象のウィンドウ候補
+    ///   - screenBounds: 接続中ディスプレイの矩形一覧（CGWindow 座標系。省略時はフォールバック閾値で極端退避座標を判定）
     /// - Returns: 表示対象とする場合は true
-    public static func isValid(_ candidate: RawWindowCandidate) -> Bool {
+    public static func isValid(
+        _ candidate: RawWindowCandidate,
+        screenBounds: [WindowBounds] = []
+    ) -> Bool {
         guard passesCommonGuards(candidate) else { return false }
 
         if candidate.hasAXInfo {
@@ -69,6 +80,10 @@ public enum WindowFilter {
             guard candidate.layer == 0 else {
                 return false
             }
+            // 接続中ディスプレイ領域から極端に離れた座標へ退避（パーキング）されている未表示・無タイトル CGWindow は除外する
+            if isFarOffscreenParkedWindow(candidate, screenBounds: screenBounds) {
+                return false
+            }
             return isSubstantialWindowBounds(candidate.bounds)
         }
     }
@@ -76,13 +91,13 @@ public enum WindowFilter {
     /// 生のウィンドウ候補配列からノイズを除外し、WindowEntry の配列へ変換する
     /// - Parameters:
     ///   - candidates: 収集されたウィンドウ候補の配列
-    ///   - screenBounds: 接続中ディスプレイの矩形一覧（CGWindow 座標系。省略時は固定閾値でフルスクリーン級を判定）
+    ///   - screenBounds: 接続中ディスプレイの矩形一覧（CGWindow 座標系。省略時は固定閾値でフルスクリーン級・極端退避座標を判定）
     /// - Returns: フィルタリング後のウィンドウ項目配列
     public static func filterAndMap(
         _ candidates: [RawWindowCandidate],
         screenBounds: [WindowBounds] = []
     ) -> [WindowEntry] {
-        let baseValidCandidates = candidates.filter(isValid)
+        let baseValidCandidates = candidates.filter { isValid($0, screenBounds: screenBounds) }
         let baseValidIDs = Set(baseValidCandidates.map(\.id))
         let coveredPIDs = Set(baseValidCandidates.map(\.pid))
         let axCoveredPIDs = Set(baseValidCandidates.filter(\.hasAXInfo).map(\.pid))
@@ -353,6 +368,54 @@ public enum WindowFilter {
             return false
         }
         return true
+    }
+
+    /// 接続中ディスプレイ領域から極端に離れた退避（パーキング）座標に常駐する未表示・AX 未捕捉・無タイトル CGWindow かを判定する
+    /// - Parameters:
+    ///   - candidate: 判定対象のウィンドウ候補
+    ///   - screenBounds: 接続中ディスプレイの矩形一覧（CGWindow 座標系。省略時はフォールバック閾値を使用）
+    /// - Returns: 除外すべき極端退避ウィンドウであれば true
+    static func isFarOffscreenParkedWindow(
+        _ candidate: RawWindowCandidate,
+        screenBounds: [WindowBounds] = []
+    ) -> Bool {
+        // 安全ガード：AX 捕捉済み・現在画面表示中・非空タイトル確定済みの実ウィンドウは誤除外しない
+        guard !candidate.hasAXInfo, candidate.isOnScreen != true else {
+            return false
+        }
+        let trimmedTitle = (candidate.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedTitle.isEmpty else {
+            return false
+        }
+
+        let bounds = candidate.bounds
+        let minX = bounds.x
+        let maxX = bounds.x + bounds.width
+        let minY = bounds.y
+        let maxY = bounds.y + bounds.height
+
+        let validScreens = screenBounds.filter { $0.width > 0 && $0.height > 0 }
+        if !validScreens.isEmpty {
+            // いずれかの接続ディスプレイ矩形と交差する場合は正当なウィンドウとみなして除外しない
+            guard validScreens.allSatisfy({ intersectionArea(bounds, $0) == 0 }) else {
+                return false
+            }
+            // 全接続ディスプレイの外接矩形から水平または垂直方向へ安全マージン以上離れている場合のみ退避座標とみなす
+            let unionMinX = validScreens.map(\.x).min() ?? 0.0
+            let unionMaxX = validScreens.map { $0.x + $0.width }.max() ?? 0.0
+            let unionMinY = validScreens.map(\.y).min() ?? 0.0
+            let unionMaxY = validScreens.map { $0.y + $0.height }.max() ?? 0.0
+            return maxX <= unionMinX - farOffscreenDisplayMargin
+                || minX >= unionMaxX + farOffscreenDisplayMargin
+                || maxY <= unionMinY - farOffscreenDisplayMargin
+                || minY >= unionMaxY + farOffscreenDisplayMargin
+        }
+
+        // ディスプレイ情報未指定時は通常マルチディスプレイ領域と干渉しない大きな座標閾値でフォールバック判定する
+        return minX >= farOffscreenFallbackCoordinateThreshold
+            || maxX <= -farOffscreenFallbackCoordinateThreshold
+            || minY >= farOffscreenFallbackCoordinateThreshold
+            || maxY <= -farOffscreenFallbackCoordinateThreshold
     }
 
     /// 複数操作スペースで同一矩形になり得るディスプレイ占有級（フルスクリーン／画面最大化相当）のサイズかを判定する

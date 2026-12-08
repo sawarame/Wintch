@@ -131,10 +131,15 @@ public enum WindowMenuExtractor {
 /// 同一 PID 内の生ウィンドウ候補（AX 取得済み＋CGWindow 補完）と Window メニュー項目を対応付ける純粋ロジック
 public enum WindowMenuCandidatePairing {
     /// 指定された候補が「ウィンドウ」メニューまたは CGWindow 名からのタイトル補完を必要とするか判定する
-    /// - Parameter candidate: 判定対象の生ウィンドウ候補
+    /// - Parameters:
+    ///   - candidate: 判定対象の生ウィンドウ候補
+    ///   - screenBounds: 接続中ディスプレイの矩形一覧（CGWindow 座標系。省略時はフォールバック閾値を使用）
     /// - Returns: メニュー補完対象に含めるべき候補であれば true
-    public static func needsMenuEnrichment(_ candidate: RawWindowCandidate) -> Bool {
-        guard WindowFilter.isValid(candidate) else {
+    public static func needsMenuEnrichment(
+        _ candidate: RawWindowCandidate,
+        screenBounds: [WindowBounds] = []
+    ) -> Bool {
+        guard WindowFilter.isValid(candidate, screenBounds: screenBounds) else {
             return false
         }
         if !candidate.hasAXInfo {
@@ -148,10 +153,12 @@ public enum WindowMenuCandidatePairing {
     /// - Parameters:
     ///   - candidates: 同一 PID の生ウィンドウ候補一覧（hasAXInfo == true と false が混在可）
     ///   - menuItems: `WindowMenuExtractor.extractWindowListItems` で抽出済みの実オープンウィンドウ項目
+    ///   - screenBounds: 接続中ディスプレイの矩形一覧（CGWindow 座標系。省略時はフォールバック閾値を使用）
     /// - Returns: タイトル補完および不要ゴースト候補除外済みの候補一覧
     public static func applyMenuTitles(
         to candidates: [RawWindowCandidate],
-        menuItems: [WindowMenuItemSnapshot]
+        menuItems: [WindowMenuItemSnapshot],
+        screenBounds: [WindowBounds] = []
     ) -> [RawWindowCandidate] {
         // Window メニューからウィンドウ一覧が取得できないアプリ（または 0 件時）でも、
         // タイトルが空の標準 AX 候補に非空の cgWindowName があればタイトルを補完して返す
@@ -184,7 +191,7 @@ public enum WindowMenuCandidatePairing {
 
         // タイトルが空の標準 AX 候補がある場合、空き殻 cg-* へタイトルが流出しないようメニューまたは cgWindowName から補完する
         let pairableCGNames = cgCandidates
-            .filter { WindowFilter.isValid($0) }
+            .filter { WindowFilter.isValid($0, screenBounds: screenBounds) }
             .compactMap { trimmedNonEmpty($0.cgWindowName) }
         for idx in axCandidates.indices {
             let candidate = axCandidates[idx]
@@ -234,8 +241,10 @@ public enum WindowMenuCandidatePairing {
         let remainingMenuCapacity = max(0, menuItems.count - coveredAXWindowCount)
 
         // WindowFilter の通常判定を通過できる実質的な CGWindow 補完候補のみをペアリング対象にする
-        // （極小 1x1 やツールバー帯・無名空き殻窓に貴重なメニュータイトルが奪われるのを防ぐ）
-        let pairableCGIndices = cgCandidates.indices.filter { WindowFilter.isValid(cgCandidates[$0]) }
+        // （極小 1x1 やツールバー帯・無名空き殻窓・極端画面外退避窓に貴重なメニュータイトルが奪われるのを防ぐ）
+        let pairableCGIndices = cgCandidates.indices.filter {
+            WindowFilter.isValid(cgCandidates[$0], screenBounds: screenBounds)
+        }
         let sortedPairableIndices = pairableCGIndices.sorted { lhsIdx, rhsIdx in
             cgCandidatePriority(cgCandidates[lhsIdx], unmatchedMenuItems: unmatchedMenuItems)
                 < cgCandidatePriority(cgCandidates[rhsIdx], unmatchedMenuItems: unmatchedMenuItems)
