@@ -1820,4 +1820,82 @@ struct SwitcherStageManagerTests {
         #expect(viewModel.stageManagerLauncherScrollOriginY == 0)
         #expect(viewModel.stageManagerLauncherViewportHeight == 0)
     }
+
+    /// 2 レイヤー分離（captureOnly / overlayOnly）で両レイヤーのカード高さが一致し、要素が正しく分離描画されることを検証する
+    @Test("StageManagerWindowCardView の captureOnly と overlayOnly が同一カード高さを保ち要素を分離描画する")
+    @MainActor
+    func stageManagerCardTwoLayerSeparationMatchesHeightAndSplitsElements() {
+        /// ビュー階層内に指定型の要素が含まれるかを再帰探索するヘルパー
+        /// - Parameters:
+        ///   - value: 探索対象のビュー値
+        ///   - type: 検出対象の型
+        ///   - depth: 再帰深さ上限ガード
+        /// - Returns: 指定型の要素が含まれる場合は true
+        func containsType<T>(_ value: Any, of type: T.Type, depth: Int = 0) -> Bool {
+            guard depth < 64 else { return false }
+            if value is T { return true }
+            for child in Mirror(reflecting: value).children {
+                if containsType(child.value, of: type, depth: depth + 1) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        let entry = Self.makeEntry(
+            id: "s1",
+            cgWindowID: 1101,
+            pid: 10,
+            bundleIdentifier: "com.apple.Safari",
+            appName: "Safari",
+            title: "Docs"
+        )
+        let result = WindowSearchResult(entry: entry)
+        let appIcon = NSImage(size: NSSize(width: 32, height: 32))
+
+        let captureOnlyCard = StageManagerWindowCardView(
+            result: result,
+            thumbnail: nil,
+            icon: appIcon,
+            badgeLabel: "2",
+            presentation: .standalone,
+            renderLayer: .captureOnly,
+            isSelected: false,
+            isHovered: false,
+            isClosing: false,
+            showsAppNameHighlight: false,
+            titleTruncationMode: .middle,
+            language: .japanese,
+            onHoverChanged: { _ in }
+        )
+        let overlayOnlyCard = StageManagerWindowCardView(
+            result: result,
+            thumbnail: nil,
+            icon: appIcon,
+            badgeLabel: "2",
+            presentation: .standalone,
+            renderLayer: .overlayOnly,
+            isSelected: false,
+            isHovered: false,
+            isClosing: false,
+            showsAppNameHighlight: false,
+            titleTruncationMode: .middle,
+            language: .japanese,
+            onHoverChanged: { _ in }
+        )
+
+        // captureOnly にはスケルトンがありアイコンは含まれず、overlayOnly にはアイコンがありスケルトンは含まれない
+        #expect(containsType(captureOnlyCard.body, of: WindowCaptureSkeletonView.self) == true)
+        #expect(containsType(captureOnlyCard.body, of: StageManagerOverlayAppIconView.self) == false)
+        #expect(containsType(overlayOnlyCard.body, of: WindowCaptureSkeletonView.self) == false)
+        #expect(containsType(overlayOnlyCard.body, of: StageManagerOverlayAppIconView.self) == true)
+
+        // 両レイヤーのレイアウト高さが cardBodyHeight と厳密に一致し、上下ズレが起きないこと
+        let captureHost = NSHostingView(rootView: captureOnlyCard.frame(width: 204))
+        let overlayHost = NSHostingView(rootView: overlayOnlyCard.frame(width: 204))
+        captureHost.layoutSubtreeIfNeeded()
+        overlayHost.layoutSubtreeIfNeeded()
+        #expect(captureHost.fittingSize.height.rounded() == SwitcherStageManagerLayout.cardBodyHeight)
+        #expect(overlayHost.fittingSize.height.rounded() == SwitcherStageManagerLayout.cardBodyHeight)
+    }
 }

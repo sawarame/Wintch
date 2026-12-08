@@ -271,11 +271,13 @@ public struct SwitcherStageManagerView: View {
             .frame(width: panelWidth, height: layout.viewportHeight)
             .overlay(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
+                    // 背面レイヤー: すべてのグループ背面枠および 3D パース付きウィンドウキャプチャ
                     VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
                         ForEach(layout.sections) { section in
                             sectionView(
                                 for: section,
                                 perspectiveContext: perspectiveContext,
+                                renderLayer: .captureOnly,
                                 drumRollTransition: activeTransition
                             )
                         }
@@ -295,7 +297,8 @@ public struct SwitcherStageManagerView: View {
                         exitingDrumRollCardView(
                             item: exitingCard,
                             presentation: activeTransition.exitingCardPresentation,
-                            perspectiveAnchor: exitingAnchor
+                            perspectiveAnchor: exitingAnchor,
+                            renderLayer: .captureOnly
                         )
                         .offset(y: activeTransition.exitingCardTargetY + currentSlideOffset)
                         .opacity(
@@ -304,7 +307,47 @@ public struct SwitcherStageManagerView: View {
                             )
                         )
                         .allowsHitTesting(false)
-                        .id("stage-drumroll-exiting-\(viewModel.drumRollSlideToken)-\(exitingCard.id)")
+                        .id("stage-drumroll-exiting-capture-\(viewModel.drumRollSlideToken)-\(exitingCard.id)")
+                    }
+
+                    // 前面レイヤー: すべての正面向きアプリアイコンおよびウィンドウタイトル（上下カードの 3D キャプチャより必ず前面に描画）
+                    VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                        ForEach(layout.sections) { section in
+                            sectionView(
+                                for: section,
+                                perspectiveContext: perspectiveContext,
+                                renderLayer: .overlayOnly,
+                                drumRollTransition: activeTransition
+                            )
+                        }
+                    }
+                    .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
+                    .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
+                    .frame(width: panelWidth, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .offset(y: layout.contentTopOffsetY + currentSlideOffset)
+                    .allowsHitTesting(false)
+
+                    if let activeTransition, let exitingCard = activeTransition.exitingCard {
+                        let exitingAnchor = StageManagerCardPerspectiveAnchor(
+                            viewportHeight: layout.viewportHeight,
+                            baseThumbnailBottomY: activeTransition.exitingCardTargetY + SwitcherStageManagerLayout.previewHeight,
+                            dynamicOffsetY: currentSlideOffset
+                        )
+                        exitingDrumRollCardView(
+                            item: exitingCard,
+                            presentation: activeTransition.exitingCardPresentation,
+                            perspectiveAnchor: exitingAnchor,
+                            renderLayer: .overlayOnly
+                        )
+                        .offset(y: activeTransition.exitingCardTargetY + currentSlideOffset)
+                        .opacity(
+                            SwitcherStageManagerLayout.drumRollExitingOpacity(
+                                progress: viewModel.drumRollTransitionProgress
+                            )
+                        )
+                        .allowsHitTesting(false)
+                        .id("stage-drumroll-exiting-overlay-\(viewModel.drumRollSlideToken)-\(exitingCard.id)")
                     }
                 }
             }
@@ -339,11 +382,13 @@ public struct SwitcherStageManagerView: View {
     ///   - item: 退場対象のウィンドウカード項目
     ///   - presentation: 移動前から引き継ぐカード表示ロール（個別アイコン有無・サムネイル左余白）
     ///   - perspectiveAnchor: 退場カードの移動位置に追従する共通消失点 3D 射影アンカー
+    ///   - renderLayer: 描画対象レイヤー（キャプチャ背面層またはタイトル・アイコン前面層）
     /// - Returns: 水平位置を移動前と一致させた退場用カードビュー
     private func exitingDrumRollCardView(
         item: SwitcherStageManagerCardItem,
         presentation: SwitcherStageManagerCardPresentation,
-        perspectiveAnchor: StageManagerCardPerspectiveAnchor
+        perspectiveAnchor: StageManagerCardPerspectiveAnchor,
+        renderLayer: StageManagerWindowCardView.RenderLayer
     ) -> some View {
         let extraGroupInset: CGFloat = presentation.showsOverlayAppIcon
             ? 0
@@ -361,6 +406,7 @@ public struct SwitcherStageManagerView: View {
                 isMultiWindowGroup: !presentation.showsOverlayAppIcon
             ),
             perspectiveAnchor: perspectiveAnchor,
+            renderLayer: renderLayer,
             isSelected: false,
             isHovered: false,
             isClosing: viewModel.isClosingWindow(id: item.result.entry.id),
@@ -498,10 +544,11 @@ public struct SwitcherStageManagerView: View {
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: 0) {
                             topScrollAnchorView
-                            LazyVStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                            VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
                                 stageContentBlocks(
                                     sections: currentSections,
-                                    perspectiveContext: perspectiveContext
+                                    perspectiveContext: perspectiveContext,
+                                    usesLazyStack: true
                                 )
                             }
                             .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
@@ -518,7 +565,8 @@ public struct SwitcherStageManagerView: View {
                             VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
                                 stageContentBlocks(
                                     sections: currentSections,
-                                    perspectiveContext: perspectiveContext
+                                    perspectiveContext: perspectiveContext,
+                                    usesLazyStack: false
                                 )
                             }
                             .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
@@ -580,16 +628,68 @@ public struct SwitcherStageManagerView: View {
     }
 
     /// ウィンドウセクション一覧とランチャーのアプリ起動候補セクションを描画する
+    /// ウィンドウセクション群は「3D キャプチャ背面層」と「2D アイコン・タイトル前面層」の 2 層に分離し、
+    /// 隣接カードの 3D 傾きキャプチャによってウィンドウタイトルが裏に隠れるのを防ぐ
     /// - Parameters:
     ///   - sections: 構築済みのウィンドウセクション配列
     ///   - perspectiveContext: 共通消失点 3D パース計算用コンテキスト
+    ///   - usesLazyStack: 多数件数時に遅延スタック（`LazyVStack`）を使用する場合は true
     @ViewBuilder
     private func stageContentBlocks(
         sections: [SwitcherStageManagerSection],
-        perspectiveContext: StageManagerPerspectiveContext
+        perspectiveContext: StageManagerPerspectiveContext,
+        usesLazyStack: Bool
     ) -> some View {
-        ForEach(sections) { section in
-            sectionView(for: section, perspectiveContext: perspectiveContext)
+        if !sections.isEmpty {
+            ZStack(alignment: .topLeading) {
+                // 背面レイヤー: 全ウィンドウの 3D キャプチャおよびグループ背面枠
+                if usesLazyStack {
+                    LazyVStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                        ForEach(sections) { section in
+                            sectionView(
+                                for: section,
+                                perspectiveContext: perspectiveContext,
+                                renderLayer: .captureOnly
+                            )
+                        }
+                    }
+                } else {
+                    VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                        ForEach(sections) { section in
+                            sectionView(
+                                for: section,
+                                perspectiveContext: perspectiveContext,
+                                renderLayer: .captureOnly
+                            )
+                        }
+                    }
+                }
+
+                // 前面レイヤー: 全ウィンドウの正面向きアプリアイコンおよびタイトルカプセル
+                if usesLazyStack {
+                    LazyVStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                        ForEach(sections) { section in
+                            sectionView(
+                                for: section,
+                                perspectiveContext: perspectiveContext,
+                                renderLayer: .overlayOnly
+                            )
+                        }
+                    }
+                    .allowsHitTesting(false)
+                } else {
+                    VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                        ForEach(sections) { section in
+                            sectionView(
+                                for: section,
+                                perspectiveContext: perspectiveContext,
+                                renderLayer: .overlayOnly
+                            )
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
         }
 
         if viewModel.isShowingLaunchCandidates {
@@ -623,12 +723,14 @@ public struct SwitcherStageManagerView: View {
     /// - Parameters:
     ///   - section: 描画対象のセクションモデル
     ///   - perspectiveContext: 共通消失点 3D パース計算用コンテキスト
+    ///   - renderLayer: 描画対象レイヤー（背面キャプチャ層または前面タイトル・アイコン層）
     ///   - drumRollTransition: ドラムロール移動中の退場・登場フェード遷移モデル（ランチャー時・静止時は nil）
     /// - Returns: グルーピング有無に応じたセクションビュー
     @ViewBuilder
     private func sectionView(
         for section: SwitcherStageManagerSection,
         perspectiveContext: StageManagerPerspectiveContext,
+        renderLayer: StageManagerWindowCardView.RenderLayer,
         drumRollTransition: SwitcherStageManagerDrumRollTransition? = nil
     ) -> some View {
         if section.isMultiWindowGroup {
@@ -649,42 +751,45 @@ public struct SwitcherStageManagerView: View {
                             for: item,
                             presentation: presentation,
                             perspectiveAnchor: perspectiveContext.cardAnchor(for: item.id),
+                            renderLayer: renderLayer,
                             opacity: cardOpacity(for: item, transition: drumRollTransition)
                         )
                     }
                 }
                 .padding(SwitcherStageManagerLayout.groupInnerPadding)
                 .background {
-                    // 複数ウィンドウグループの透過背面枠は内部サムネイルと同一 3D 平面・共通消失点で傾けて描画する
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(
-                            isGroupHighlighted
-                                ? Color.accentColor.opacity(0.16)
-                                : Color.black.opacity(0.18)
-                        )
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(
-                                    isGroupHighlighted
-                                        ? Color.accentColor.opacity(0.65)
-                                        : Color.white.opacity(0.20),
-                                    lineWidth: isGroupHighlighted ? 1.5 : 1.0
-                                )
-                        }
-                        .modifier(
-                            StageManagerSharedPerspectiveEffect(
-                                anchorReference: .midY(
-                                    perspectiveContext.sectionBackdropBaseMidY(for: section.id)
-                                ),
-                                dynamicOffsetY: perspectiveContext.dynamicOffsetY,
-                                viewportHeight: perspectiveContext.viewportHeight,
-                                rotationDegrees: groupRotationDegrees,
-                                rotationAxisOffsetX: SwitcherStageManagerLayout.groupInnerPadding
+                    if renderLayer != .overlayOnly {
+                        // 複数ウィンドウグループの透過背面枠は内部サムネイルと同一 3D 平面・共通消失点で傾けて描画する
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(
+                                isGroupHighlighted
+                                    ? Color.accentColor.opacity(0.16)
+                                    : Color.black.opacity(0.18)
                             )
-                        )
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(
+                                        isGroupHighlighted
+                                            ? Color.accentColor.opacity(0.65)
+                                            : Color.white.opacity(0.20),
+                                        lineWidth: isGroupHighlighted ? 1.5 : 1.0
+                                    )
+                            }
+                            .modifier(
+                                StageManagerSharedPerspectiveEffect(
+                                    anchorReference: .midY(
+                                        perspectiveContext.sectionBackdropBaseMidY(for: section.id)
+                                    ),
+                                    dynamicOffsetY: perspectiveContext.dynamicOffsetY,
+                                    viewportHeight: perspectiveContext.viewportHeight,
+                                    rotationDegrees: groupRotationDegrees,
+                                    rotationAxisOffsetX: SwitcherStageManagerLayout.groupInnerPadding
+                                )
+                            )
+                    }
                 }
 
-                if section.showsGroupOverlayAppIcon {
+                if renderLayer != .captureOnly && section.showsGroupOverlayAppIcon {
                     // 複数ウィンドウグループでは代表アプリアイコン（および通知バッジ）をグループ枠左下角へ 1 つだけ正面向きで重ねる
                     StageManagerOverlayAppIconView(
                         icon: viewModel.icon(for: section.representativeEntry.pid),
@@ -704,6 +809,7 @@ public struct SwitcherStageManagerView: View {
                 for: item,
                 presentation: presentation,
                 perspectiveAnchor: perspectiveContext.cardAnchor(for: item.id),
+                renderLayer: renderLayer,
                 opacity: cardOpacity(for: item, transition: drumRollTransition)
             )
         }
@@ -732,15 +838,18 @@ public struct SwitcherStageManagerView: View {
     ///   - item: 描画対象のウィンドウカード項目
     ///   - presentation: セクション内位置に応じた個別アイコン表示有無・余白・タイトル回避インセット定義
     ///   - perspectiveAnchor: 共通消失点 3D 射影変換に使用する位置アンカー
+    ///   - renderLayer: 描画対象レイヤー（背面キャプチャ層でタップ・ホバー・スクロール ID を一元管理）
     ///   - opacity: ドラムロール登場フェード時に適用する不透明度（既定 1.0）
     /// - Returns: インタラクション接続済みのステージマネージャカードビュー
+    @ViewBuilder
     private func windowCard(
         for item: SwitcherStageManagerCardItem,
         presentation: SwitcherStageManagerCardPresentation,
         perspectiveAnchor: StageManagerCardPerspectiveAnchor,
+        renderLayer: StageManagerWindowCardView.RenderLayer,
         opacity: Double = 1.0
     ) -> some View {
-        StageManagerWindowCardView(
+        let card = StageManagerWindowCardView(
             result: item.result,
             thumbnail: viewModel.isCaptureActiveForCurrentMode
                 ? viewModel.thumbnail(for: item.result.entry)
@@ -753,6 +862,7 @@ public struct SwitcherStageManagerView: View {
                 isMultiWindowGroup: !presentation.showsOverlayAppIcon
             ),
             perspectiveAnchor: perspectiveAnchor,
+            renderLayer: renderLayer,
             isSelected: item.index == viewModel.selectedIndex,
             isHovered: viewModel.hoveredWindowID == item.result.entry.id,
             isClosing: viewModel.isClosingWindow(id: item.result.entry.id),
@@ -764,10 +874,16 @@ public struct SwitcherStageManagerView: View {
             }
         )
         .opacity(opacity)
-        .id(item.id)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            viewModel.selectAndActivate(at: item.index)
+
+        if renderLayer == .overlayOnly {
+            card
+        } else {
+            card
+                .id(item.id)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    viewModel.selectAndActivate(at: item.index)
+                }
         }
     }
 
@@ -993,6 +1109,16 @@ internal struct StageManagerOverlayAppIconView: View {
 /// ステージマネージャ型の 1 ウィンドウ分カード
 /// 外枠背景を持たず、ウィンドウキャプチャ自体を共通消失点の 3D パースで表示し、単体時は左下角に正面向きのアプリアイコンを重ねて表示する
 internal struct StageManagerWindowCardView: View {
+    /// カード内で描画する対象レイヤー種別（全カードのタイトル・アイコンを全キャプチャより前面へ出す 2 レイヤー合成に使用）
+    internal enum RenderLayer: Equatable, Sendable {
+        /// キャプチャ層とアイコン・タイトル層の両方を描画する（単体プレビュー・テスト互換用）
+        case all
+        /// 3D パース付きウィンドウキャプチャ層のみを描画する（背面レイヤー）
+        case captureOnly
+        /// 正面向きアプリアイコンおよびタイトルカプセルのみを描画する（前面レイヤー）
+        case overlayOnly
+    }
+
     /// OS の「視差効果を減らす」アクセシビリティ設定
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1010,6 +1136,8 @@ internal struct StageManagerWindowCardView: View {
     let maxPreviewWidth: CGFloat
     /// 共通消失点 3D 射影変換に使用する位置アンカー
     let perspectiveAnchor: StageManagerCardPerspectiveAnchor
+    /// 描画対象レイヤー（既定値は `.all`）
+    let renderLayer: RenderLayer
     /// 現在選択状態として強調表示するか
     let isSelected: Bool
     /// マウスカーソルがカード上にあるかどうか（`@Observable` な ViewModel 側で管理）
@@ -1034,6 +1162,7 @@ internal struct StageManagerWindowCardView: View {
     ///   - presentation: セクション内位置に応じた表示ロール（既定は単体カード）
     ///   - maxPreviewWidth: カード内サムネイルが使用可能な最大横幅（既定は標準パネル幅の単体カード幅）
     ///   - perspectiveAnchor: 共通消失点 3D 射影変換に使用する位置アンカー（既定は中央対称フォールバック）
+    ///   - renderLayer: 描画対象レイヤー（既定は `.all`）
     ///   - isSelected: 現在選択状態として強調表示する場合は true
     ///   - isHovered: マウスカーソルがカード上にある場合は true
     ///   - isClosing: 現在クローズ／終了処理を実行中の場合は true
@@ -1052,6 +1181,7 @@ internal struct StageManagerWindowCardView: View {
             isMultiWindowGroup: false
         ),
         perspectiveAnchor: StageManagerCardPerspectiveAnchor = .centered,
+        renderLayer: RenderLayer = .all,
         isSelected: Bool,
         isHovered: Bool,
         isClosing: Bool,
@@ -1067,6 +1197,7 @@ internal struct StageManagerWindowCardView: View {
         self.presentation = presentation
         self.maxPreviewWidth = maxPreviewWidth
         self.perspectiveAnchor = perspectiveAnchor
+        self.renderLayer = renderLayer
         self.isSelected = isSelected
         self.isHovered = isHovered
         self.isClosing = isClosing
@@ -1087,24 +1218,35 @@ internal struct StageManagerWindowCardView: View {
 
     /// カードビューの本体構築
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            // レイヤー 1: ウィンドウキャプチャ自体を共通消失点・左辺軸の 3D パースで描画（余計な外枠ボックスなし）
-            perspectiveThumbnailLayer
-                .padding(.leading, presentation.thumbnailLeadingPadding)
-                .padding(.bottom, SwitcherStageManagerLayout.cardBottomOverhang)
+        let content = ZStack(alignment: .bottomLeading) {
+            if renderLayer != .overlayOnly {
+                // レイヤー 1: ウィンドウキャプチャ自体を共通消失点・左辺軸の 3D パースで描画（余計な外枠ボックスなし）
+                perspectiveThumbnailLayer
+                    .padding(.leading, presentation.thumbnailLeadingPadding)
+                    .padding(.bottom, SwitcherStageManagerLayout.cardBottomOverhang)
+            }
 
-            // レイヤー 2: 単体時は左下アプリアイコン＋右隣タイトルカプセル、グループ内はタイトルカプセルのみ（末尾はグループ左下アイコンを回避）
-            bottomOverlayRow
+            if renderLayer != .captureOnly {
+                // レイヤー 2: 単体時は左下アプリアイコン＋右隣タイトルカプセル、グループ内はタイトルカプセルのみ（末尾はグループ左下アイコンを回避）
+                bottomOverlayRow
+            }
         }
         .frame(
             maxWidth: .infinity,
             minHeight: SwitcherStageManagerLayout.cardBodyHeight,
+            maxHeight: SwitcherStageManagerLayout.cardBodyHeight,
             alignment: .bottomLeading
         )
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
-        .onHover { hovering in
-            onHoverChanged(hovering)
+
+        if renderLayer == .overlayOnly {
+            content
+        } else {
+            content
+                .onHover { hovering in
+                    onHoverChanged(hovering)
+                }
         }
     }
 
@@ -1257,7 +1399,7 @@ internal struct StageManagerWindowCardView: View {
         .padding(.vertical, 2.5)
         .background(
             Capsule(style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.92) : Color.black.opacity(0.56))
+                .fill(isSelected ? Color.accentColor.opacity(0.92) : Color.black.opacity(0.68))
         )
         .overlay {
             Capsule(style: .continuous)
