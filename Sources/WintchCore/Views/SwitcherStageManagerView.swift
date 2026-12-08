@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// 画面左端に薄い灰色のグラデーション背景の上でウィンドウキャプチャを 3D パース表示し、左下にアプリアイコンを重ねるステージマネージャ型ビュー
@@ -17,8 +18,8 @@ public struct SwitcherStageManagerView: View {
     /// 最上部（上部余白を含む y == 0）へ確実に復帰するための固定スクロールアンカー ID
     private static let topScrollAnchorID = "__wintch_stage_manager_top_anchor__"
 
-    /// 検索ランチャーのスクロールビュー表示枠を基準とする座標空間名
-    private static let launcherViewportCoordinateSpaceName = "__wintch_stage_manager_launcher_viewport__"
+    /// パネル上端基準でスクロール領域の開始位置を計測するための座標空間名
+    private static let panelCoordinateSpaceName = "__wintch_stage_manager_panel__"
 
     /// ステージマネージャ型ビューを初期化する
     /// - Parameters:
@@ -132,6 +133,7 @@ public struct SwitcherStageManagerView: View {
             }
         }
         .frame(width: panelWidth)
+        .coordinateSpace(name: Self.panelCoordinateSpaceName)
         .background(stageBackdropGradient)
         .background(
             GeometryReader { proxy in
@@ -141,6 +143,9 @@ public struct SwitcherStageManagerView: View {
                 )
                 Color.clear
                     .onChange(of: roundedSize, initial: true) { _, newSize in
+                        if viewModel.mode == .launcher {
+                            viewModel.updateStageManagerLauncherPanelHeight(newSize.height)
+                        }
                         onContentSizeChanged?(newSize)
                     }
             }
@@ -540,8 +545,24 @@ public struct SwitcherStageManagerView: View {
         let resolvedViewportHeight = viewModel.stageManagerLauncherViewportHeight > 0
             ? viewModel.stageManagerLauncherViewportHeight
             : fallbackViewportHeight
+        let fallbackScrollViewportMinY: CGFloat =
+            (viewModel.mode == .launcher ? SwitcherPanelLayout.searchHeaderReservedHeight : 0)
+            + (showsScreenRecordingPermissionBanner ? SwitcherPanelLayout.permissionBannerReservedHeight : 0)
+        let resolvedScrollViewportMinY = viewModel.stageManagerLauncherScrollViewportMinY > 0
+            ? viewModel.stageManagerLauncherScrollViewportMinY
+            : fallbackScrollViewportMinY
+        let resolvedPanelHeight = viewModel.stageManagerLauncherPanelHeight > 0
+            ? viewModel.stageManagerLauncherPanelHeight
+            : (resolvedScrollViewportMinY + resolvedViewportHeight)
+        let screenCenteredVanishingPointY = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: viewModel.availableScreenSize.height,
+            panelHeight: resolvedPanelHeight,
+            scrollViewportMinYInPanel: resolvedScrollViewportMinY
+        )
+        let perspectiveReferenceHeight = max(resolvedViewportHeight, viewModel.availableScreenSize.height)
         let perspectiveContext = StageManagerPerspectiveContext(
-            viewportHeight: resolvedViewportHeight,
+            viewportHeight: perspectiveReferenceHeight,
+            vanishingPointY: screenCenteredVanishingPointY,
             contentOriginY: SwitcherStageManagerLayout.scrollVerticalPadding,
             dynamicOffsetY: viewModel.stageManagerLauncherScrollOriginY,
             layoutMetrics: layoutMetrics
@@ -565,6 +586,11 @@ public struct SwitcherStageManagerView: View {
                             .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
                             .padding(.bottom, SwitcherStageManagerLayout.scrollVerticalPadding)
                         }
+                        .background(
+                            StageManagerScrollOffsetObserverView { originY in
+                                viewModel.updateStageManagerLauncherScrollOriginY(originY)
+                            }
+                        )
                     }
                     .frame(height: maxScrollHeight)
                 } else {
@@ -583,24 +609,32 @@ public struct SwitcherStageManagerView: View {
                             .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
                             .padding(.bottom, SwitcherStageManagerLayout.scrollVerticalPadding)
                         }
+                        .background(
+                            StageManagerScrollOffsetObserverView { originY in
+                                viewModel.updateStageManagerLauncherScrollOriginY(originY)
+                            }
+                        )
                     }
                     .frame(maxHeight: maxScrollHeight)
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .coordinateSpace(name: Self.launcherViewportCoordinateSpaceName)
             .background(
                 GeometryReader { proxy in
                     let measuredHeight = proxy.size.height.rounded()
+                    let measuredMinYInPanel = max(
+                        proxy.frame(in: .named(Self.panelCoordinateSpaceName)).minY.rounded(),
+                        0
+                    )
                     Color.clear
                         .onChange(of: measuredHeight, initial: true) { _, newHeight in
                             viewModel.updateStageManagerLauncherViewportHeight(newHeight)
                         }
+                        .onChange(of: measuredMinYInPanel, initial: true) { _, newMinY in
+                            viewModel.updateStageManagerLauncherScrollViewportMinY(newMinY)
+                        }
                 }
             )
-            .onPreferenceChange(StageManagerScrollOriginYPreferenceKey.self) { newOriginY in
-                viewModel.updateStageManagerLauncherScrollOriginY(newOriginY)
-            }
             .onAppear {
                 scrollToSelectedItem(using: proxy, animated: false)
             }
@@ -622,18 +656,10 @@ public struct SwitcherStageManagerView: View {
         }
     }
 
-    /// 上部余白を兼ねる最上部復帰用スクロールアンカー（ビューポート基準のスクロールオフセットをリアルタイム伝播する）
+    /// 上部余白を兼ねる最上部復帰用スクロールアンカー
     private var topScrollAnchorView: some View {
         Color.clear
             .frame(height: SwitcherStageManagerLayout.scrollVerticalPadding)
-            .background(
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: StageManagerScrollOriginYPreferenceKey.self,
-                        value: proxy.frame(in: .named(Self.launcherViewportCoordinateSpaceName)).minY
-                    )
-                }
-            )
             .id(Self.topScrollAnchorID)
     }
 
@@ -792,6 +818,7 @@ public struct SwitcherStageManagerView: View {
                                     ),
                                     dynamicOffsetY: perspectiveContext.dynamicOffsetY,
                                     viewportHeight: perspectiveContext.viewportHeight,
+                                    vanishingPointY: perspectiveContext.vanishingPointY,
                                     rotationDegrees: groupRotationDegrees,
                                     rotationAxisOffsetX: SwitcherStageManagerLayout.groupInnerPadding
                                 )
@@ -957,24 +984,243 @@ public struct SwitcherStageManagerView: View {
     }
 }
 
-/// 検索ランチャーのスクロールビュー内コンテンツ上端 Y 座標（ビューポート基準）を伝播する PreferenceKey
-private struct StageManagerScrollOriginYPreferenceKey: PreferenceKey {
-    /// 未計測時の既定オフセット（先頭表示）
-    static let defaultValue: CGFloat = 0
+/// SwiftUI `ScrollView` 内部の `NSScrollView` / `NSClipView` を標準通知で監視し、
+/// キーボード移動・マウスホイール・トラックパッドによるスクロール量をリアルタイムに通知する非インタラクティブオブザーバー
+private struct StageManagerScrollOffsetObserverView: NSViewRepresentable {
+    /// ビューポート上端基準のスクロールオフセット（先頭 0、下方向スクロールで負）が変化した際の通知クロージャ
+    let onScrollOriginYChanged: (CGFloat) -> Void
 
-    /// 最新のスクロール上端座標で値を更新する
+    /// 親階層の変化を検知してオブザーバーを張り替えるための透明アンカービュー
+    final class AnchorView: NSView {
+        /// ビュー階層やウィンドウへの接続状態が変化した際のコールバック
+        var onHierarchyChanged: (() -> Void)?
+
+        /// クリックやスクロールイベントを一切遮らないようヒットテストを透過する
+        /// - Parameter point: 判定対象の座標
+        /// - Returns: 常に nil
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        /// 親ビュー変更時に `NSScrollView` 監視を再アタッチする
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            onHierarchyChanged?()
+        }
+
+        /// ウィンドウ接続状態変更時に `NSScrollView` 監視を再アタッチする
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onHierarchyChanged?()
+        }
+
+        /// レイアウト更新時に未接続の `NSScrollView` があれば接続を補完する
+        override func layout() {
+            super.layout()
+            onHierarchyChanged?()
+        }
+    }
+
+    /// `NSScrollView` / `NSClipView` のスクロールおよびフレーム変化通知を購読・解除するコーディネーター
+    @MainActor
+    final class Coordinator: NSObject {
+        /// 最新のオフセット通知クロージャ
+        var onScrollOriginYChanged: (CGFloat) -> Void
+
+        /// 現在監視中の親 `NSScrollView`
+        private weak var observedScrollView: NSScrollView?
+
+        /// 現在監視中の `NSClipView`
+        private weak var observedClipView: NSClipView?
+
+        /// 現在監視中の `documentView`
+        private weak var observedDocumentView: NSView?
+
+        /// SwiftUI の `updateNSView` 実行中かどうか（ビュー更新中の同期状態変更を抑止するためのガード）
+        var isInUpdateNSView: Bool = false
+
+        /// 次ランループターンでの非同期オフセット同期が予約済みかどうか
+        private var hasScheduledAsyncSync: Bool = false
+
+        /// コーディネーターを初期化する
+        /// - Parameter onScrollOriginYChanged: スクロールオフセット変化時の通知クロージャ
+        init(onScrollOriginYChanged: @escaping (CGFloat) -> Void) {
+            self.onScrollOriginYChanged = onScrollOriginYChanged
+            super.init()
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        /// 指定アンカービューを内包する `NSScrollView` を検出し、必要なら通知購読を張り替える
+        /// - Parameter anchorView: `ScrollView` コンテンツ内に配置されたアンカービュー
+        func attachIfNeeded(for anchorView: NSView) {
+            guard let scrollView = anchorView.enclosingScrollView else {
+                detachObservers()
+                return
+            }
+
+            let clipView = scrollView.contentView
+            let documentView = scrollView.documentView
+
+            if observedScrollView === scrollView,
+               observedClipView === clipView,
+               observedDocumentView === documentView {
+                return
+            }
+
+            detachObservers()
+
+            observedScrollView = scrollView
+            observedClipView = clipView
+            observedDocumentView = documentView
+
+            // `NSClipView` の bounds 変化通知は既定で無効な場合があるため明示的に有効化する
+            clipView.postsBoundsChangedNotifications = true
+            clipView.postsFrameChangedNotifications = true
+            documentView?.postsFrameChangedNotifications = true
+
+            let center = NotificationCenter.default
+            center.addObserver(
+                self,
+                selector: #selector(handleScrollDidChange(_:)),
+                name: NSView.boundsDidChangeNotification,
+                object: clipView
+            )
+            center.addObserver(
+                self,
+                selector: #selector(handleScrollDidChange(_:)),
+                name: NSScrollView.didLiveScrollNotification,
+                object: scrollView
+            )
+            center.addObserver(
+                self,
+                selector: #selector(handleScrollDidChange(_:)),
+                name: NSScrollView.didEndLiveScrollNotification,
+                object: scrollView
+            )
+            center.addObserver(
+                self,
+                selector: #selector(handleLayoutFrameDidChange(_:)),
+                name: NSView.frameDidChangeNotification,
+                object: clipView
+            )
+            if let documentView {
+                center.addObserver(
+                    self,
+                    selector: #selector(handleLayoutFrameDidChange(_:)),
+                    name: NSView.frameDidChangeNotification,
+                    object: documentView
+                )
+            }
+
+            scheduleAsyncSync()
+        }
+
+        /// 登録済みの通知オブザーバーをすべて解除し、参照をクリアする
+        func detachObservers() {
+            NotificationCenter.default.removeObserver(self)
+            observedScrollView = nil
+            observedClipView = nil
+            observedDocumentView = nil
+        }
+
+        /// ビュー更新パスを抜けた直後の次ランループターンで現在のスクロールオフセットを同期する
+        func scheduleAsyncSync() {
+            guard !hasScheduledAsyncSync else { return }
+            hasScheduledAsyncSync = true
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.hasScheduledAsyncSync = false
+                    self.emitCurrentScrollOriginY()
+                }
+            }
+        }
+
+        /// スクロールイベント通知を受信し、リアルタイムにオフセットを反映する
+        /// - Parameter notification: 受信したスクロール関連通知
+        @objc
+        private func handleScrollDidChange(_ notification: Notification) {
+            if isInUpdateNSView {
+                scheduleAsyncSync()
+                return
+            }
+            emitCurrentScrollOriginY()
+        }
+
+        /// ビューポートまたはドキュメントのフレーム変化時にスクロール位置クランプ結果を非同期同期する
+        /// - Parameter notification: 受信したフレーム変化通知
+        @objc
+        private func handleLayoutFrameDidChange(_ notification: Notification) {
+            scheduleAsyncSync()
+        }
+
+        /// 監視中 `NSScrollView` の現在位置からビューポート基準のスクロールオフセットを算出し通知する
+        private func emitCurrentScrollOriginY() {
+            guard let scrollView = observedScrollView,
+                  let documentView = scrollView.documentView else {
+                return
+            }
+            let originY = SwitcherStageManagerLayout.launcherScrollOriginY(
+                documentBounds: documentView.bounds,
+                documentVisibleRect: scrollView.documentVisibleRect,
+                isDocumentFlipped: documentView.isFlipped
+            )
+            onScrollOriginYChanged(originY)
+        }
+    }
+
+    /// コーディネーターを生成する
+    /// - Returns: 生成されたスクロール監視コーディネーター
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onScrollOriginYChanged: onScrollOriginYChanged)
+    }
+
+    /// 監視用アンカービューを生成する
+    /// - Parameter context: Representable コンテキスト
+    /// - Returns: 透過アンカービュー
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView(frame: .zero)
+        let coordinator = context.coordinator
+        view.onHierarchyChanged = { [weak view, weak coordinator] in
+            guard let view, let coordinator else { return }
+            coordinator.attachIfNeeded(for: view)
+        }
+        return view
+    }
+
+    /// SwiftUI 更新時にクロージャと `NSScrollView` 監視接続を最新化する
     /// - Parameters:
-    ///   - value: 現在の集約値
-    ///   - nextValue: 子ビューから通知された新しい値
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+    ///   - nsView: 監視用アンカービュー
+    ///   - context: Representable コンテキスト
+    func updateNSView(_ nsView: AnchorView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.isInUpdateNSView = true
+        defer { coordinator.isInUpdateNSView = false }
+
+        coordinator.onScrollOriginYChanged = onScrollOriginYChanged
+        coordinator.attachIfNeeded(for: nsView)
+        coordinator.scheduleAsyncSync()
+    }
+
+    /// ビュー破棄時に通知オブザーバーを確実に解除する
+    /// - Parameters:
+    ///   - nsView: 破棄されるアンカービュー
+    ///   - coordinator: 対応するコーディネーター
+    static func dismantleNSView(_ nsView: AnchorView, coordinator: Coordinator) {
+        nsView.onHierarchyChanged = nil
+        coordinator.detachObservers()
     }
 }
 
 /// ステージマネージャ型一覧の共通消失点 3D 射影に必要なビューポート座標コンテキスト
 private struct StageManagerPerspectiveContext: Equatable, Sendable {
-    /// 共通消失点の基準となるビューポート高さ（ポイント）
+    /// 共通消失点の既定基準およびクランプ基準となる高さ（ポイント）
     let viewportHeight: CGFloat
+    /// 任意の共通消失点 Y 座標（ビューポート上端基準・nil の場合は `viewportHeight / 2.0` を使用）
+    let vanishingPointY: CGFloat?
     /// ビューポート上端からセクション一覧上端までの静的基準 Y 座標（ポイント）
     let contentOriginY: CGFloat
     /// ドラムロールスライド中またはスクロール中の動的垂直オフセット（ポイント）
@@ -982,15 +1228,45 @@ private struct StageManagerPerspectiveContext: Equatable, Sendable {
     /// 各セクションおよび各カードのコンテンツ上端基準レイアウト座標
     let layoutMetrics: SwitcherStageManagerContentLayoutMetrics
 
+    /// コンテキストを初期化する
+    /// - Parameters:
+    ///   - viewportHeight: 共通消失点の既定基準およびクランプ基準となる高さ（ポイント）
+    ///   - vanishingPointY: 任意の共通消失点 Y 座標（未指定時は `viewportHeight / 2.0`）
+    ///   - contentOriginY: ビューポート上端からセクション一覧上端までの静的基準 Y 座標（ポイント）
+    ///   - dynamicOffsetY: ドラムロールスライド中またはスクロール中の動的垂直オフセット（ポイント）
+    ///   - layoutMetrics: 各セクションおよび各カードのコンテンツ上端基準レイアウト座標
+    init(
+        viewportHeight: CGFloat,
+        vanishingPointY: CGFloat? = nil,
+        contentOriginY: CGFloat,
+        dynamicOffsetY: CGFloat,
+        layoutMetrics: SwitcherStageManagerContentLayoutMetrics
+    ) {
+        self.viewportHeight = viewportHeight
+        self.vanishingPointY = vanishingPointY
+        self.contentOriginY = contentOriginY
+        self.dynamicOffsetY = dynamicOffsetY
+        self.layoutMetrics = layoutMetrics
+    }
+
+    /// 解決済みの共通消失点 Y 座標（フォールバック計算用）
+    private var resolvedVanishingPointY: CGFloat {
+        if let vanishingPointY, vanishingPointY.isFinite {
+            return vanishingPointY
+        }
+        return viewportHeight / 2.0
+    }
+
     /// 指定カード ID に対応する共通消失点 3D 射影アンカーを返す
     /// - Parameter cardID: 対象カードの一意識別子（`SwitcherStageManagerCardItem.id`）
     /// - Returns: サムネイル下端基準の射影アンカー
     func cardAnchor(for cardID: String) -> StageManagerCardPerspectiveAnchor {
         let baseBottomY = layoutMetrics.thumbnailBottomYByCardID[cardID]
             .map { contentOriginY + $0 }
-            ?? (viewportHeight / 2.0 + SwitcherStageManagerLayout.previewHeight / 2.0)
+            ?? (resolvedVanishingPointY + SwitcherStageManagerLayout.previewHeight / 2.0)
         return StageManagerCardPerspectiveAnchor(
             viewportHeight: viewportHeight,
+            vanishingPointY: vanishingPointY,
             baseThumbnailBottomY: baseBottomY,
             dynamicOffsetY: dynamicOffsetY
         )
@@ -1002,28 +1278,49 @@ private struct StageManagerPerspectiveContext: Equatable, Sendable {
     func sectionBackdropBaseMidY(for sectionID: String) -> CGFloat {
         layoutMetrics.sectionFramesByID[sectionID]
             .map { contentOriginY + $0.midY }
-            ?? (viewportHeight / 2.0)
+            ?? resolvedVanishingPointY
     }
 }
 
 /// 個別ウィンドウカードのサムネイル層へ渡す共通消失点 3D 射影アンカー情報
 internal struct StageManagerCardPerspectiveAnchor: Equatable, Sendable {
-    /// 共通消失点の基準となるビューポート高さ（ポイント・0 以下の場合は中央対称フォールバック）
+    /// 共通消失点の既定基準およびクランプ基準となる高さ（ポイント・0 以下の場合は中央対称フォールバック）
     let viewportHeight: CGFloat
+    /// 任意の共通消失点 Y 座標（ビューポート上端基準・nil の場合は `viewportHeight / 2.0` を使用）
+    let vanishingPointY: CGFloat?
     /// ビューポート上端を 0 としたサムネイル配置領域下端の静的 Y 座標（ポイント）
     let baseThumbnailBottomY: CGFloat
     /// ドラムロールスライド中またはスクロール中の動的垂直オフセット（ポイント）
     let dynamicOffsetY: CGFloat
 
+    /// カード射影アンカーを初期化する
+    /// - Parameters:
+    ///   - viewportHeight: 共通消失点の既定基準およびクランプ基準となる高さ（ポイント）
+    ///   - vanishingPointY: 任意の共通消失点 Y 座標（未指定時は `viewportHeight / 2.0`）
+    ///   - baseThumbnailBottomY: ビューポート上端基準のサムネイル配置領域下端 Y 座標（ポイント）
+    ///   - dynamicOffsetY: ドラムロールスライド中またはスクロール中の動的垂直オフセット（ポイント）
+    init(
+        viewportHeight: CGFloat,
+        vanishingPointY: CGFloat? = nil,
+        baseThumbnailBottomY: CGFloat,
+        dynamicOffsetY: CGFloat
+    ) {
+        self.viewportHeight = viewportHeight
+        self.vanishingPointY = vanishingPointY
+        self.baseThumbnailBottomY = baseThumbnailBottomY
+        self.dynamicOffsetY = dynamicOffsetY
+    }
+
     /// ビューポート中央対称パースへフォールバックする既定アンカー（単体プレビュー・テスト互換用）
     static let centered = StageManagerCardPerspectiveAnchor(
         viewportHeight: 0,
+        vanishingPointY: nil,
         baseThumbnailBottomY: 0,
         dynamicOffsetY: 0
     )
 }
 
-/// 表示枠の縦中央を共通消失点とした 1 点透視 3D 射影変換を適用するアニメーション対応 GeometryEffect
+/// 共通消失点とした 1 点透視 3D 射影変換を適用するアニメーション対応 GeometryEffect
 private struct StageManagerSharedPerspectiveEffect: GeometryEffect {
     /// 要素の縦位置参照方式
     enum AnchorReference: Equatable {
@@ -1037,12 +1334,38 @@ private struct StageManagerSharedPerspectiveEffect: GeometryEffect {
     let anchorReference: AnchorReference
     /// ドラムロール移動中またはスクロール中の動的垂直オフセット（ポイント）
     var dynamicOffsetY: CGFloat
-    /// 共通消失点の基準となるビューポート高さ（ポイント）
+    /// 共通消失点の既定基準およびクランプ基準となる高さ（ポイント）
     let viewportHeight: CGFloat
+    /// 任意の共通消失点 Y 座標（ビューポート上端基準・nil の場合は `viewportHeight / 2.0` を使用）
+    let vanishingPointY: CGFloat?
     /// Y 軸まわりの 3D 回転角度（度）
     let rotationDegrees: Double
     /// 要素ローカル左端から共通回転軸までの水平オフセット（ポイント）
     let rotationAxisOffsetX: CGFloat
+
+    /// 共通消失点 3D 射影エフェクトを初期化する
+    /// - Parameters:
+    ///   - anchorReference: 要素の縦位置参照方式
+    ///   - dynamicOffsetY: 動的垂直オフセット（ポイント）
+    ///   - viewportHeight: 基準高さ（ポイント）
+    ///   - vanishingPointY: 任意の共通消失点 Y 座標（未指定時は `viewportHeight / 2.0`）
+    ///   - rotationDegrees: Y 軸まわりの 3D 回転角度（度）
+    ///   - rotationAxisOffsetX: 要素ローカル左端から共通回転軸までの水平オフセット（ポイント）
+    init(
+        anchorReference: AnchorReference,
+        dynamicOffsetY: CGFloat,
+        viewportHeight: CGFloat,
+        vanishingPointY: CGFloat? = nil,
+        rotationDegrees: Double,
+        rotationAxisOffsetX: CGFloat
+    ) {
+        self.anchorReference = anchorReference
+        self.dynamicOffsetY = dynamicOffsetY
+        self.viewportHeight = viewportHeight
+        self.vanishingPointY = vanishingPointY
+        self.rotationDegrees = rotationDegrees
+        self.rotationAxisOffsetX = rotationAxisOffsetX
+    }
 
     /// ドラムロールのスライドアニメーションに毎フレーム追従させるアニメーションデータ
     var animatableData: CGFloat {
@@ -1067,7 +1390,8 @@ private struct StageManagerSharedPerspectiveEffect: GeometryEffect {
             elementCenterY: elementCenterY,
             viewportHeight: viewportHeight,
             rotationDegrees: rotationDegrees,
-            rotationAxisOffsetX: rotationAxisOffsetX
+            rotationAxisOffsetX: rotationAxisOffsetX,
+            vanishingPointY: vanishingPointY
         )
         return ProjectionTransform(transform3D)
     }
@@ -1285,6 +1609,7 @@ internal struct StageManagerWindowCardView: View {
                     anchorReference: .bottomY(perspectiveAnchor.baseThumbnailBottomY),
                     dynamicOffsetY: perspectiveAnchor.dynamicOffsetY,
                     viewportHeight: perspectiveAnchor.viewportHeight,
+                    vanishingPointY: perspectiveAnchor.vanishingPointY,
                     rotationDegrees: visualState.rotationDegrees,
                     rotationAxisOffsetX: 0
                 )

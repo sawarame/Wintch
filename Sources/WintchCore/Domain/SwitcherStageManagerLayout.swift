@@ -499,21 +499,94 @@ public enum SwitcherStageManagerLayout {
     /// 共通回転軸の水平オフセット許容上限（ポイント・透視除算の分母反転を防止）
     public static let sharedPerspectiveMaxAxisOffsetX: CGFloat = 64
 
-    /// 要素中心のビューポート縦中央からの垂直オフセットを安全な範囲へクランプする
+    /// アクティブディスプレイ有効領域の縦中央（画面中央）を、スクロール領域上端を 0 とした座標系の消失点 Y 座標へ変換する
+    /// 検索ランチャー（左端・上寄せ上端固定）では、上端余白・検索バー・権限未許可バナー・候補件数に伴うパネル高さ変化を考慮し、
+    /// 常に画面全体の縦中央へ 3D パースを収束させるために使用する
+    /// - Parameters:
+    ///   - availableScreenHeight: アクティブディスプレイの有効高さ（ポイント）
+    ///   - panelHeight: パネル全体の現在の高さ（ポイント・0 以下の場合は標準の上端余白を前提に算出）
+    ///   - scrollViewportMinYInPanel: パネル上端からスクロール領域上端までの垂直距離（ポイント）
+    /// - Returns: スクロール領域上端を 0 としたときの画面中央（共通消失点）の Y 座標（ポイント・異常入力時は nil）
+    public static func screenCenteredVanishingPointY(
+        availableScreenHeight: CGFloat,
+        panelHeight: CGFloat,
+        scrollViewportMinYInPanel: CGFloat
+    ) -> CGFloat? {
+        guard availableScreenHeight.isFinite, availableScreenHeight > 0 else {
+            return nil
+        }
+
+        let topMargin = SwitcherPanelLayout.stageManagerVerticalMargin(for: availableScreenHeight)
+        let panelTopOffsetInScreen: CGFloat
+        if panelHeight.isFinite, panelHeight > 0 {
+            if panelHeight >= availableScreenHeight {
+                // パネル高さがディスプレイ有効高さ以上のときは上端がディスプレイ上端（オフセット 0）へクランプされる
+                panelTopOffsetInScreen = 0
+            } else {
+                // 下端クランプが発生する大サイズ時は上端オフセットが縮むため最小値で一致させる
+                panelTopOffsetInScreen = min(topMargin, max(availableScreenHeight - panelHeight, 0))
+            }
+        } else {
+            panelTopOffsetInScreen = topMargin
+        }
+
+        let safeViewportMinY = scrollViewportMinYInPanel.isFinite ? max(scrollViewportMinYInPanel, 0) : 0
+        return (availableScreenHeight / 2.0) - panelTopOffsetInScreen - safeViewportMinY
+    }
+
+    /// `NSScrollView` のドキュメント領域および可視領域から、ビューポート上端基準のスクロールオフセット（先頭 0、下スクロールで負）を算出する
+    /// - Parameters:
+    ///   - documentBounds: `NSScrollView.documentView.bounds`
+    ///   - documentVisibleRect: `NSScrollView.documentVisibleRect`（ドキュメント座標系での可視矩形）
+    ///   - isDocumentFlipped: ドキュメントビューが上原点（`isFlipped == true`）かどうか
+    /// - Returns: ビューポート上端を 0 としたコンテンツ上端の垂直オフセット（ポイント・異常入力時は 0）
+    public static func launcherScrollOriginY(
+        documentBounds: CGRect,
+        documentVisibleRect: CGRect,
+        isDocumentFlipped: Bool
+    ) -> CGFloat {
+        guard documentBounds.minY.isFinite,
+              documentBounds.maxY.isFinite,
+              documentBounds.height.isFinite,
+              documentVisibleRect.minY.isFinite,
+              documentVisibleRect.height.isFinite else {
+            return 0
+        }
+
+        if isDocumentFlipped {
+            // 上原点（SwiftUI 標準）: 下方向へスクロールするほど visibleRect.minY が増加するため符号を反転する
+            let scrolledDistance = documentVisibleRect.minY - documentBounds.minY
+            return scrolledDistance.isFinite ? -scrolledDistance : 0
+        }
+
+        // 下原点（AppKit 既定）: 先頭表示時の visibleRect.minY は max(documentBounds.maxY - visibleRect.height, documentBounds.minY)
+        let topVisibleMinY = max(documentBounds.maxY - documentVisibleRect.height, documentBounds.minY)
+        let scrolledDistance = topVisibleMinY - documentVisibleRect.minY
+        return scrolledDistance.isFinite ? -scrolledDistance : 0
+    }
+
+    /// 要素中心の共通消失点からの垂直オフセットを安全な範囲へクランプする
     /// ビューポート内の要素はそのまま厳密な 1 点透視を維持し、オーバースキャンや極端なスクロール位置での射影破綻を防ぐ
     /// - Parameters:
     ///   - elementCenterY: ビューポート上端を 0 とした要素の垂直中心 Y 座標（ポイント）
-    ///   - viewportHeight: 共通消失点の基準となるビューポート高さ（ポイント）
-    /// - Returns: 安全範囲内へクランプされた垂直オフセット（中央より上は負、下は正、未確定・異常値時は 0）
+    ///   - viewportHeight: 共通消失点の既定基準およびクランプ基準となる高さ（ポイント）
+    ///   - vanishingPointY: 任意の共通消失点 Y 座標（ビューポート上端基準・nil または非有限値の場合は `viewportHeight / 2.0` を使用）
+    /// - Returns: 安全範囲内へクランプされた垂直オフセット（消失点より上は負、下は正、未確定・異常値時は 0）
     public static func clampedVanishingPointOffsetY(
         elementCenterY: CGFloat,
-        viewportHeight: CGFloat
+        viewportHeight: CGFloat,
+        vanishingPointY: CGFloat? = nil
     ) -> CGFloat {
         guard viewportHeight.isFinite, viewportHeight > 0, elementCenterY.isFinite else {
             return 0
         }
-        let vanishingPointY = viewportHeight / 2.0
-        let rawDeltaY = elementCenterY - vanishingPointY
+        let resolvedVanishingPointY: CGFloat
+        if let vanishingPointY, vanishingPointY.isFinite {
+            resolvedVanishingPointY = vanishingPointY
+        } else {
+            resolvedVanishingPointY = viewportHeight / 2.0
+        }
+        let rawDeltaY = elementCenterY - resolvedVanishingPointY
         let maxAbsDeltaY = max(
             viewportHeight * sharedPerspectiveMaxOffsetRatio,
             sharedPerspectiveMinMaxOffset
@@ -521,15 +594,16 @@ public enum SwitcherStageManagerLayout {
         return min(max(rawDeltaY, -maxAbsDeltaY), maxAbsDeltaY)
     }
 
-    /// ビューポート縦中央を共通消失点とした 1 点透視 3D 射影変換（`CATransform3D`）を生成する
+    /// 共通消失点とした 1 点透視 3D 射影変換（`CATransform3D`）を生成する
     /// 共通の左辺回転軸（`rotationAxisOffsetX`）を基準に右辺を奥へ傾け、全サムネイルおよびグループ背面枠の水平辺延長線を同一消失点へ収束させる
     /// - Parameters:
     ///   - elementHeight: 変換対象要素のローカル高さ（ポイント）
     ///   - elementCenterY: ビューポート上端を 0 とした対象要素の中心 Y 座標（ポイント）
-    ///   - viewportHeight: ビューポート全体の高さ（ポイント・0 以下の場合は中央対称フォールバック）
+    ///   - viewportHeight: ビューポートまたは画面の基準高さ（ポイント・0 以下の場合は中央対称フォールバック）
     ///   - rotationDegrees: Y 軸まわりの回転角度（度・正の値で左辺が手前、右辺が奥へ傾く）
     ///   - rotationAxisOffsetX: 要素ローカル左端から共通回転軸までの水平オフセット（サムネイルは 0、グループ背面枠は `groupInnerPadding`）
     ///   - cameraDistance: カメラから投影面までの焦点距離（ポイント）
+    ///   - vanishingPointY: 任意の共通消失点 Y 座標（ビューポート上端基準・nil の場合は `viewportHeight / 2.0` を使用）
     /// - Returns: SwiftUI `ProjectionTransform` へ直接適用可能な 3D 射影変換行列
     public static func sharedVanishingPointTransform3D(
         elementHeight: CGFloat,
@@ -537,7 +611,8 @@ public enum SwitcherStageManagerLayout {
         viewportHeight: CGFloat,
         rotationDegrees: Double,
         rotationAxisOffsetX: CGFloat = 0,
-        cameraDistance: CGFloat = sharedPerspectiveCameraDistance
+        cameraDistance: CGFloat = sharedPerspectiveCameraDistance,
+        vanishingPointY: CGFloat? = nil
     ) -> CATransform3D {
         guard rotationDegrees.isFinite, abs(rotationDegrees) >= 0.001 else {
             return CATransform3DIdentity
@@ -558,7 +633,8 @@ public enum SwitcherStageManagerLayout {
         // 要素ローカル座標での共通消失点 Y 座標（中央カードは safeHeight / 2、上部カードは > safeHeight / 2、下部カードは < safeHeight / 2）
         let deltaY = clampedVanishingPointOffsetY(
             elementCenterY: elementCenterY,
-            viewportHeight: viewportHeight
+            viewportHeight: viewportHeight,
+            vanishingPointY: vanishingPointY
         )
         let localVanishingPointY = (safeHeight / 2.0) - deltaY
         let radians = CGFloat(clampedDegrees * .pi / 180.0)
