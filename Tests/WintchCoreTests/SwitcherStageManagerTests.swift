@@ -844,9 +844,9 @@ struct SwitcherStageManagerTests {
         #expect(Set(fiveRing).count == 5)
     }
 
-    /// ドラムロールレイアウトの中央固定・枚数に応じた対称高さ・グルーピング境界分断・多数枚クリップを検証する
-    @Test("ステージマネージャ型のドラムロールレイアウトが選択カード中央固定・対称高さ・グループ境界分断・上限クランプを正しく計算する")
-    func stageManagerDrumRollCenteredViewportAndGroupingSplit() {
+    /// ドラムロールレイアウトの中央固定・枚数に応じた対称高さ・グループ単位リング非分断（スタック化）・多数枚クリップを検証する
+    @Test("ステージマネージャ型のドラムロールレイアウトが選択カード中央固定・対称高さ・グループ単位リング非分断・上限クランプを正しく計算する")
+    func stageManagerDrumRollCenteredViewportAndGroupingRing() {
         let now = Date()
         let s1 = WindowSearchResult(entry: Self.makeEntry(id: "s1", cgWindowID: 1, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 1", date: now))
         let s2 = WindowSearchResult(entry: Self.makeEntry(id: "s2", cgWindowID: 2, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 2", date: now.addingTimeInterval(-1)))
@@ -880,26 +880,26 @@ struct SwitcherStageManagerTests {
         #expect(twoLayout.forwardStepDistance == SwitcherStageManagerLayout.defaultCardStepDistance)
         #expect(twoLayout.backwardStepDistance == SwitcherStageManagerLayout.defaultCardStepDistance)
 
-        // グルーピング ON かつループ境界で Safari 3 枚が上 1 枚（s3）・下 2 枚（s1, s2）に分断されるケース（x1 選択中）
-        let splitLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+        // グルーピング ON かつ単体アプリ（x1）選択中: アプリグループ単位の環状リングにより Safari 3 枚が上下分断されず 1 つの折りたたみスタックとしてまとまる
+        let collapsedGroupLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
             windowResults: [s1, s2, s3, x1],
             selectedIndex: 3,
             isGrouped: true,
             maxViewportHeight: 852
         )
-        #expect(splitLayout.sections.count == 3)
-        // 上側へ分断された 1 枚（s3）は単体カード扱い
-        #expect(splitLayout.sections[0].isMultiWindowGroup == false)
-        #expect(splitLayout.sections[0].items.map(\.index) == [2])
+        #expect(collapsedGroupLayout.sections.count == 2)
         // 中央の選択カード（x1）は単体カード扱い
-        #expect(splitLayout.sections[1].isMultiWindowGroup == false)
-        #expect(splitLayout.sections[1].items.map(\.index) == [3])
-        // 下側で連続する 2 枚（s1, s2）はグループ枠として束ねられる
-        #expect(splitLayout.sections[2].isMultiWindowGroup == true)
-        #expect(splitLayout.sections[2].items.map(\.index) == [0, 1])
-        #expect(abs((splitLayout.contentTopOffsetY + splitLayout.selectedCardCenterY) - (splitLayout.viewportHeight / 2.0)) <= 0.5)
+        #expect(collapsedGroupLayout.sections[0].isMultiWindowGroup == false)
+        #expect(collapsedGroupLayout.sections[0].isCollapsed == false)
+        #expect(collapsedGroupLayout.sections[0].items.map(\.index) == [3])
+        // 非選択の Safari 3 枚は分断されずに 1 つの折りたたみスタックとして下側へ配置される
+        #expect(collapsedGroupLayout.sections[1].isMultiWindowGroup == true)
+        #expect(collapsedGroupLayout.sections[1].isCollapsed == true)
+        #expect(collapsedGroupLayout.sections[1].isCollapsedStack == true)
+        #expect(collapsedGroupLayout.sections[1].items.map(\.index) == [0, 1, 2])
+        #expect(abs((collapsedGroupLayout.contentTopOffsetY + collapsedGroupLayout.selectedCardCenterY) - (collapsedGroupLayout.viewportHeight / 2.0)) <= 0.5)
 
-        // グルーピング ON で複数ウィンドウグループ内のカード（s2: index 1）を選択中
+        // グルーピング ON で複数ウィンドウグループ内のカード（s2: index 1）を選択中: 選択中グループのみ展開される
         let inGroupLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
             windowResults: [s1, s2, s3, x1],
             selectedIndex: 1,
@@ -908,8 +908,11 @@ struct SwitcherStageManagerTests {
         )
         #expect(inGroupLayout.sections.count == 2)
         #expect(inGroupLayout.sections[0].isMultiWindowGroup == true)
+        #expect(inGroupLayout.sections[0].isCollapsed == false)
+        #expect(inGroupLayout.sections[0].isExpandedMultiWindowGroup == true)
         #expect(inGroupLayout.sections[0].items.map(\.index) == [0, 1, 2])
         #expect(inGroupLayout.sections[1].isMultiWindowGroup == false)
+        #expect(inGroupLayout.sections[1].isCollapsed == false)
         #expect(inGroupLayout.sections[1].items.map(\.index) == [3])
         #expect(abs((inGroupLayout.contentTopOffsetY + inGroupLayout.selectedCardCenterY) - (inGroupLayout.viewportHeight / 2.0)) <= 0.5)
         // グループ内カード間のステップ距離（114 + 9 = 123pt）が正確に反映されること
@@ -1343,31 +1346,65 @@ struct SwitcherStageManagerTests {
             ) == nil
         )
 
-        // 6. グルーピング ON: 複数ウィンドウグループ先頭カードが退場する際、グループ内表示ロールと開始 Y が一致すること
-        let groupedResults = makeResults(4, sameApp: true)
-        let groupedPrev = SwitcherStageManagerLayout.buildDrumRollLayout(
-            windowResults: groupedResults,
+        // 6. グルーピング ON（同一アプリ 1 グループ内移動）: グループ順序が回転しないため不要な退場・登場フェードは生成されない
+        let singleGroupResults = makeResults(4, sameApp: true)
+        let singleGroupPrev = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: singleGroupResults,
             selectedIndex: 1,
             isGrouped: true,
             maxViewportHeight: 852
         )
-        let groupedNext = SwitcherStageManagerLayout.buildDrumRollLayout(
-            windowResults: groupedResults,
+        let singleGroupNext = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: singleGroupResults,
             selectedIndex: 2,
             isGrouped: true,
             maxViewportHeight: 852
         )
-        let groupedForward = SwitcherStageManagerLayout.buildDrumRollTransition(
-            previousLayout: groupedPrev,
-            nextLayout: groupedNext,
+        #expect(
+            SwitcherStageManagerLayout.buildDrumRollTransition(
+                previousLayout: singleGroupPrev,
+                nextLayout: singleGroupNext,
+                direction: 1,
+                previousSlideOffset: 0,
+                resolvedSlideOffset: singleGroupNext.forwardStepDistance
+            ) == nil
+        )
+
+        // 6b. グルーピング ON（3 グループの境界跨ぎ移動）: リング端の折りたたみスタックセクションが退場・登場対象となること
+        let multiGroupResults = [
+            WindowSearchResult(entry: Self.makeEntry(id: "g0-0", cgWindowID: 910, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "S1", date: now)),
+            WindowSearchResult(entry: Self.makeEntry(id: "g0-1", cgWindowID: 911, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "S2", date: now.addingTimeInterval(-1))),
+            WindowSearchResult(entry: Self.makeEntry(id: "g1-0", cgWindowID: 912, pid: 20, bundleIdentifier: "com.apple.dt.Xcode", appName: "Xcode", title: "X1", date: now.addingTimeInterval(-2))),
+            WindowSearchResult(entry: Self.makeEntry(id: "g1-1", cgWindowID: 913, pid: 20, bundleIdentifier: "com.apple.dt.Xcode", appName: "Xcode", title: "X2", date: now.addingTimeInterval(-3))),
+            WindowSearchResult(entry: Self.makeEntry(id: "g2-0", cgWindowID: 914, pid: 30, bundleIdentifier: "com.apple.finder", appName: "Finder", title: "F1", date: now.addingTimeInterval(-4))),
+            WindowSearchResult(entry: Self.makeEntry(id: "g2-1", cgWindowID: 915, pid: 30, bundleIdentifier: "com.apple.finder", appName: "Finder", title: "F2", date: now.addingTimeInterval(-5)))
+        ]
+        // Xcode（g1-1: index 3）から Finder（g2-0: index 4）へグループ境界を跨いで前進
+        let crossGroupPrev = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: multiGroupResults,
+            selectedIndex: 3,
+            isGrouped: true,
+            maxViewportHeight: 852
+        )
+        let crossGroupNext = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: multiGroupResults,
+            selectedIndex: 4,
+            isGrouped: true,
+            maxViewportHeight: 852
+        )
+        let crossGroupTransition = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: crossGroupPrev,
+            nextLayout: crossGroupNext,
             direction: 1,
             previousSlideOffset: 0,
-            resolvedSlideOffset: groupedNext.forwardStepDistance
+            resolvedSlideOffset: crossGroupNext.forwardStepDistance
         )
-        #expect(groupedForward?.exitingCard?.result.entry.id == "w0")
-        #expect(groupedForward?.exitingCardPresentation.showsOverlayAppIcon == false)
-        if let t = groupedForward, let prevTopY = groupedPrev.firstCardTopY {
-            #expect(abs((t.exitingCardTargetY + groupedNext.forwardStepDistance) - prevTopY) <= 0.5)
+        #expect(crossGroupTransition?.exitingEdge == .top)
+        #expect(crossGroupTransition?.exitingSection?.isCollapsedStack == true)
+        #expect(crossGroupTransition?.exitingSection?.applicationName == "Safari")
+        #expect(crossGroupTransition?.enteringSectionID == crossGroupNext.sections.last?.id)
+        if let t = crossGroupTransition, let prevSectionTopY = crossGroupPrev.firstSectionTopY {
+            #expect(abs((t.exitingSectionTargetY + crossGroupNext.forwardStepDistance) - prevSectionTopY) <= 0.5)
         }
 
         // 7. 逆方向連打で残存オフセットが移動方向と逆向きになった場合は退場カードが逆走しないよう nil を返すこと
@@ -1897,5 +1934,350 @@ struct SwitcherStageManagerTests {
         overlayHost.layoutSubtreeIfNeeded()
         #expect(captureHost.fittingSize.height.rounded() == SwitcherStageManagerLayout.cardBodyHeight)
         #expect(overlayHost.fittingSize.height.rounded() == SwitcherStageManagerLayout.cardBodyHeight)
+    }
+
+    /// 折りたたみスタックの重なりレイヤー算出（最大 3 枚クランプ）・最大プレビュー幅・セクション高さ・レイアウト座標を検証する
+    @Test("折りたたみスタックの重なりレイヤー算出・最大幅・1 スロット高さ計算が仕様通り動作する")
+    func stageManagerCollapsedStackMetricsAndLayoutHeight() {
+        // 2 枚スタック: 最前面（index 0）が +11pt・明度劣化なし、背面（index 1）が 0pt・暗色ティント 0.16
+        let twoLayers = SwitcherStageManagerLayout.collapsedStackLayerMetrics(visibleCardCount: 2)
+        #expect(twoLayers.count == 2)
+        #expect(twoLayers[0] == SwitcherStageManagerStackLayerMetrics(layerIndex: 0, leadingOffset: 11, dimmingOpacity: 0.0))
+        #expect(twoLayers[1] == SwitcherStageManagerStackLayerMetrics(layerIndex: 1, leadingOffset: 0, dimmingOpacity: 0.16))
+
+        // 3 枚スタックおよび 5 枚（最大 3 枚クランプ）: 最奥 0pt → 中 11pt → 最前面 22pt
+        let threeLayers = SwitcherStageManagerLayout.collapsedStackLayerMetrics(visibleCardCount: 3)
+        let clampedFiveLayers = SwitcherStageManagerLayout.collapsedStackLayerMetrics(visibleCardCount: 5)
+        #expect(threeLayers == clampedFiveLayers)
+        #expect(threeLayers.count == SwitcherStageManagerLayout.maxCollapsedStackVisibleCards)
+        #expect(threeLayers[0] == SwitcherStageManagerStackLayerMetrics(layerIndex: 0, leadingOffset: 22, dimmingOpacity: 0.0))
+        #expect(threeLayers[1] == SwitcherStageManagerStackLayerMetrics(layerIndex: 1, leadingOffset: 11, dimmingOpacity: 0.16))
+        #expect(threeLayers[2] == SwitcherStageManagerStackLayerMetrics(layerIndex: 2, leadingOffset: 0, dimmingOpacity: 0.30))
+
+        // 最大プレビュー幅は重なりオフセット分を差し引きつつ最小幅 64pt を下回らないこと
+        let standardWidth = SwitcherPanelLayout.stageManagerPanelWidth
+        let baseStandaloneWidth = SwitcherStageManagerLayout.maxPreviewWidth(
+            panelWidth: standardWidth,
+            isMultiWindowGroup: false
+        )
+        #expect(
+            SwitcherStageManagerLayout.collapsedStackMaxPreviewWidth(
+                panelWidth: standardWidth,
+                visibleCardCount: 3
+            ) == baseStandaloneWidth - SwitcherStageManagerLayout.collapsedStackHorizontalStep * 2
+        )
+        #expect(
+            SwitcherStageManagerLayout.collapsedStackMaxPreviewWidth(
+                panelWidth: 80,
+                visibleCardCount: 3
+            ) == 64
+        )
+
+        // 4 枚グループでも stackPreviewItems は先頭 3 枚に制限され、windowCount は実枚数 4 を保持すること
+        let now = Date()
+        let finderResults = (0..<4).map { idx in
+            WindowSearchResult(
+                entry: Self.makeEntry(
+                    id: "f\(idx)",
+                    cgWindowID: UInt32(1200 + idx),
+                    pid: 40,
+                    bundleIdentifier: "com.apple.finder",
+                    appName: "Finder",
+                    title: "Folder \(idx)",
+                    date: now.addingTimeInterval(TimeInterval(-idx))
+                )
+            )
+        }
+        let groups = WindowAppGrouping.group(finderResults)
+        let collapsedSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: finderResults,
+            windowGroups: groups,
+            selectedIndex: nil,
+            collapsesUnselectedGroups: true
+        )
+        #expect(collapsedSections.count == 1)
+        let collapsedSection = collapsedSections[0]
+        #expect(collapsedSection.isCollapsedStack == true)
+        #expect(collapsedSection.showsGroupOverlayAppIcon == false)
+        #expect(collapsedSection.stackPreviewItems.count == 3)
+        #expect(collapsedSection.windowCount == 4)
+        #expect(SwitcherStageManagerLayout.sectionHeight(for: collapsedSection) == SwitcherStageManagerLayout.cardBodyHeight)
+
+        // contentLayoutMetrics および minimumContentHeight でスタックは 1 スロット高さ（展開グループより大幅に低い）となること
+        let collapsedMetrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: collapsedSections)
+        #expect(collapsedMetrics.totalHeight == SwitcherStageManagerLayout.cardBodyHeight)
+        #expect(collapsedMetrics.sectionFramesByID[collapsedSection.id]?.height == SwitcherStageManagerLayout.cardBodyHeight)
+
+        let expandedSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: finderResults,
+            windowGroups: groups,
+            selectedIndex: 0,
+            collapsesUnselectedGroups: true
+        )
+        #expect(expandedSections[0].isExpandedMultiWindowGroup == true)
+        let expandedMetrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: expandedSections)
+        #expect(expandedMetrics.totalHeight > collapsedMetrics.totalHeight)
+        #expect(
+            SwitcherStageManagerLayout.minimumContentHeight(
+                sections: collapsedSections,
+                appLaunchCount: 0,
+                hasLaunchSectionHeader: false
+            ) < SwitcherStageManagerLayout.minimumContentHeight(
+                sections: expandedSections,
+                appLaunchCount: 0,
+                hasLaunchSectionHeader: false
+            )
+        )
+    }
+
+    /// 通常スイッチャーで複数グループを連続巡回した際、常に選択中グループのみ展開・他複数グループはスタック表示され分断されないことを検証する
+    @Test("通常スイッチャーで Tab / Shift+Tab 巡回時に選択中グループのみ自動展開し、他グループは分断されずスタック維持する")
+    func stageManagerNormalDrumRollAutoExpandCollapseAcrossGroups() {
+        let now = Date()
+        // 3 グループ: Safari(3枚), Xcode(2枚), Finder(4枚) の計 9 ウィンドウ
+        let results: [WindowSearchResult] = [
+            WindowSearchResult(entry: Self.makeEntry(id: "s0", cgWindowID: 1300, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "S0", date: now)),
+            WindowSearchResult(entry: Self.makeEntry(id: "s1", cgWindowID: 1301, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "S1", date: now.addingTimeInterval(-1))),
+            WindowSearchResult(entry: Self.makeEntry(id: "s2", cgWindowID: 1302, pid: 10, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "S2", date: now.addingTimeInterval(-2))),
+            WindowSearchResult(entry: Self.makeEntry(id: "x0", cgWindowID: 1303, pid: 20, bundleIdentifier: "com.apple.dt.Xcode", appName: "Xcode", title: "X0", date: now.addingTimeInterval(-3))),
+            WindowSearchResult(entry: Self.makeEntry(id: "x1", cgWindowID: 1304, pid: 20, bundleIdentifier: "com.apple.dt.Xcode", appName: "Xcode", title: "X1", date: now.addingTimeInterval(-4))),
+            WindowSearchResult(entry: Self.makeEntry(id: "f0", cgWindowID: 1305, pid: 30, bundleIdentifier: "com.apple.finder", appName: "Finder", title: "F0", date: now.addingTimeInterval(-5))),
+            WindowSearchResult(entry: Self.makeEntry(id: "f1", cgWindowID: 1306, pid: 30, bundleIdentifier: "com.apple.finder", appName: "Finder", title: "F1", date: now.addingTimeInterval(-6))),
+            WindowSearchResult(entry: Self.makeEntry(id: "f2", cgWindowID: 1307, pid: 30, bundleIdentifier: "com.apple.finder", appName: "Finder", title: "F2", date: now.addingTimeInterval(-7))),
+            WindowSearchResult(entry: Self.makeEntry(id: "f3", cgWindowID: 1308, pid: 30, bundleIdentifier: "com.apple.finder", appName: "Finder", title: "F3", date: now.addingTimeInterval(-8)))
+        ]
+
+        // 全 9 インデックスを順に選択しても、常に 3 セクション（分断なし）・展開 1・スタック 2・選択カード縦中央固定を満たすこと
+        for selectedIndex in 0..<results.count {
+            let layout = SwitcherStageManagerLayout.buildDrumRollLayout(
+                windowResults: results,
+                selectedIndex: selectedIndex,
+                isGrouped: true,
+                maxViewportHeight: 852
+            )
+            #expect(layout.sections.count == 3)
+            let expandedSections = layout.sections.filter(\.isExpandedMultiWindowGroup)
+            let collapsedSections = layout.sections.filter(\.isCollapsedStack)
+            #expect(expandedSections.count == 1)
+            #expect(collapsedSections.count == 2)
+            #expect(expandedSections[0].containsSelectedIndex(selectedIndex) == true)
+            // 展開セクション内の全ウィンドウ数が元のグループ件数と一致（ループ境界で分断されていない）
+            let expectedAppName = results[selectedIndex].entry.applicationName
+            #expect(expandedSections[0].applicationName == expectedAppName)
+            // 選択カード中心がビューポート縦中央へ一致すること
+            #expect(abs((layout.contentTopOffsetY + layout.selectedCardCenterY) - (layout.viewportHeight / 2.0)) <= 0.5)
+        }
+    }
+
+    /// 検索ランチャーの未入力時スタック・選択移動による自動展開／折りたたみ・キーワード入力時の全グループ自動展開・ホバー非展開・クリック先頭切替・終了遷移を検証する
+    @Test("ステージマネージャ型検索ランチャーの未入力スタック・検索時全展開・ホバー非展開・クリック即切替・終了遷移が仕様通り動作する")
+    @MainActor
+    func stageManagerLauncherStackSearchInteractionAndCloseLifecycle() async {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "s0", cgWindowID: 1400, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Alpha Docs", lastActivatedAt: now),
+            RawWindowCandidate(id: "s1", cgWindowID: 1401, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Alpha Notes", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "f0", cgWindowID: 1402, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "Alpha Folder", lastActivatedAt: now.addingTimeInterval(-2)),
+            RawWindowCandidate(id: "f1", cgWindowID: 1403, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "Alpha Archive", lastActivatedAt: now.addingTimeInterval(-3)),
+            RawWindowCandidate(id: "f2", cgWindowID: 1404, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "Alpha Backup", lastActivatedAt: now.addingTimeInterval(-4))
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: true,
+            isLauncherGroupedByApp: true
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+
+        // 1. 検索ランチャー起動（未入力・初期選択 index 0 = Safari）: Safari のみ展開、Finder はスタック
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        let stageView = SwitcherStageManagerView(viewModel: viewModel)
+        #expect(viewModel.hasActiveSearchQuery == false)
+        #expect(stageView.collapsesUnselectedGroupsInLauncher == true)
+        #expect(stageView.sections.count == 2)
+        #expect(stageView.sections[0].isExpandedMultiWindowGroup == true)
+        #expect(stageView.sections[1].isCollapsedStack == true)
+
+        // 2. 非選択スタック（Finder）へのホバーでは展開しないこと
+        viewModel.updateHoveredWindow(id: "f0", isHovered: true)
+        #expect(stageView.sections[1].isCollapsedStack == true)
+        viewModel.updateHoveredWindow(id: "f0", isHovered: false)
+
+        // 3. 下移動で Finder（index 2）へ入ると Safari がスタックへ畳まれ、Finder が自動展開されること
+        viewModel.moveSelection(.down)
+        #expect(viewModel.selectedIndex == 1)
+        #expect(stageView.sections[0].isExpandedMultiWindowGroup == true)
+        #expect(stageView.sections[1].isCollapsedStack == true)
+
+        viewModel.moveSelection(.down)
+        #expect(viewModel.selectedIndex == 2)
+        #expect(stageView.sections[0].isCollapsedStack == true)
+        #expect(stageView.sections[1].isExpandedMultiWindowGroup == true)
+
+        // 4. 空白のみの検索入力ではスタック表示を維持し、有効キーワード入力で全複数グループが自動展開されること
+        viewModel.updateSearchQuery("   ")
+        #expect(viewModel.hasActiveSearchQuery == false)
+        #expect(stageView.collapsesUnselectedGroupsInLauncher == true)
+
+        viewModel.updateSearchQuery("Alpha")
+        #expect(viewModel.hasActiveSearchQuery == true)
+        #expect(stageView.collapsesUnselectedGroupsInLauncher == false)
+        #expect(stageView.sections.count == 2)
+        let allExpanded = stageView.sections.allSatisfy(\.isExpandedMultiWindowGroup)
+        #expect(allExpanded == true)
+
+        // 5. 検索語をクリアすると再び選択中グループ（先頭 Safari）のみ展開・Finder はスタックへ戻る
+        viewModel.updateSearchQuery("")
+        #expect(viewModel.selectedIndex == 0)
+        #expect(stageView.sections[0].isExpandedMultiWindowGroup == true)
+        #expect(stageView.sections[1].isCollapsedStack == true)
+
+        // 6. 折りたたみスタック（Finder）の代表インデックスクリックで展開ではなく先頭ウィンドウ（f0）へ即座に切り替わること
+        if let finderPrimaryIndex = stageView.sections[1].primaryItem?.index {
+            viewModel.selectAndActivate(at: finderPrimaryIndex)
+        }
+        #expect(viewModel.mode == .inactive)
+        #expect(windowService.activatedWindows.last?.id == "f0")
+
+        // 7. 再度ランチャーを起動し、選択中の Safari 2 枚を順に閉じると 2 枚→1 枚（単体）→0 枚（Finder 自動展開）へ遷移すること
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        #expect(stageView.sections[0].isExpandedMultiWindowGroup == true)
+        #expect(stageView.sections[1].isCollapsedStack == true)
+
+        viewModel.handleHotKeyEvent(.closeSelectedWindowPressed)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(stageView.sections.count == 2)
+        #expect(stageView.sections[0].isMultiWindowGroup == false)
+        #expect(stageView.sections[1].isCollapsedStack == true)
+
+        viewModel.handleHotKeyEvent(.closeSelectedWindowPressed)
+        try? await Task.sleep(for: .milliseconds(50))
+        // Safari が消滅し、選択が Finder へ移ることで Finder が自動展開されること
+        #expect(stageView.sections.count == 1)
+        #expect(stageView.sections[0].applicationName == "Finder")
+        #expect(stageView.sections[0].isExpandedMultiWindowGroup == true)
+    }
+
+    /// StageManagerCollapsedStackCardView の 2 レイヤー高さ一致・代表アイコン描画・権限未許可スケルトン・NSHostingView レイアウト安全性を検証する
+    @Test("StageManagerCollapsedStackCardView が captureOnly / overlayOnly で同一高さを保ち権限未許可時も安全に描画される")
+    @MainActor
+    func stageManagerCollapsedStackCardViewTwoLayerRenderingAndHostingSafety() {
+        /// SwiftUI ビュー構造に指定型が含まれるかを再帰探索するローカルヘルパー
+        func containsType<Target>(_ value: Any, of targetType: Target.Type, depth: Int = 0) -> Bool {
+            guard depth < 24 else { return false }
+            if value is Target {
+                return true
+            }
+            for child in Mirror(reflecting: value).children {
+                if containsType(child.value, of: targetType, depth: depth + 1) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        let now = Date()
+        let results = (0..<4).map { idx in
+            WindowSearchResult(
+                entry: Self.makeEntry(
+                    id: "f\(idx)",
+                    cgWindowID: UInt32(1500 + idx),
+                    pid: 50,
+                    bundleIdentifier: "com.apple.finder",
+                    appName: "Finder",
+                    title: "Window \(idx)",
+                    date: now.addingTimeInterval(TimeInterval(-idx))
+                )
+            )
+        }
+        let section = SwitcherStageManagerLayout.buildSections(
+            windowResults: results,
+            windowGroups: WindowAppGrouping.group(results),
+            selectedIndex: nil,
+            collapsesUnselectedGroups: true
+        )[0]
+        let appIcon = NSImage(size: NSSize(width: 32, height: 32))
+
+        let captureOnlyStack = StageManagerCollapsedStackCardView(
+            section: section,
+            thumbnails: [nil, nil, nil],
+            icon: appIcon,
+            badgeLabel: "3",
+            panelWidth: SwitcherPanelLayout.stageManagerPanelWidth,
+            renderLayer: .captureOnly,
+            isHovered: false,
+            titleTruncationMode: .middle,
+            language: .japanese,
+            onHoverChanged: { _ in }
+        )
+        let overlayOnlyStack = StageManagerCollapsedStackCardView(
+            section: section,
+            thumbnails: [nil, nil, nil],
+            icon: appIcon,
+            badgeLabel: "3",
+            panelWidth: SwitcherPanelLayout.stageManagerPanelWidth,
+            renderLayer: .overlayOnly,
+            isHovered: false,
+            titleTruncationMode: .middle,
+            language: .japanese,
+            onHoverChanged: { _ in }
+        )
+
+        let skeletonLayer = captureOnlyStack.stackThumbnailContent(
+            thumbnail: nil,
+            maxLayerWidth: 176,
+            dimmingOpacity: 0.0,
+            isFrontLayer: true
+        )
+        #expect(containsType(skeletonLayer, of: WindowCaptureSkeletonView.self) == true)
+        #expect(containsType(captureOnlyStack.body, of: StageManagerOverlayAppIconView.self) == false)
+        #expect(containsType(overlayOnlyStack.body, of: WindowCaptureSkeletonView.self) == false)
+        #expect(containsType(overlayOnlyStack.body, of: StageManagerOverlayAppIconView.self) == true)
+
+        let captureHost = NSHostingView(rootView: captureOnlyStack.frame(width: 204))
+        let overlayHost = NSHostingView(rootView: overlayOnlyStack.frame(width: 204))
+        captureHost.layoutSubtreeIfNeeded()
+        overlayHost.layoutSubtreeIfNeeded()
+        #expect(captureHost.fittingSize.height.rounded() == SwitcherStageManagerLayout.cardBodyHeight)
+        #expect(overlayHost.fittingSize.height.rounded() == SwitcherStageManagerLayout.cardBodyHeight)
+
+        // 権限未許可状態（スケルトン表示）の通常スイッチャー＋スタック混在でも期待幅・上限高さ内で安全にレイアウトされること
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "s0", cgWindowID: 1510, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Tab 1", lastActivatedAt: now),
+            RawWindowCandidate(id: "s1", cgWindowID: 1511, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Tab 2", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "f0", cgWindowID: 1512, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "Docs", lastActivatedAt: now.addingTimeInterval(-2)),
+            RawWindowCandidate(id: "f1", cgWindowID: 1513, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "Downloads", lastActivatedAt: now.addingTimeInterval(-3)),
+            RawWindowCandidate(id: "f2", cgWindowID: 1514, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "Desktop", lastActivatedAt: now.addingTimeInterval(-4))
+        ]
+        let screenRecording = MockScreenRecordingPermissionService()
+        screenRecording.stubbedStatus = .denied
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: screenRecording,
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: true,
+            isLauncherGroupedByApp: true
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+
+        let host = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
+        #expect(host.fittingSize.height > 0)
     }
 }

@@ -169,6 +169,33 @@ public struct SwitcherStageManagerCardPresentation: Equatable, Sendable {
     }
 }
 
+/// 折りたたみスタック内の各重なりサムネイルレイヤーの配置・奥行き表現パラメータ
+public struct SwitcherStageManagerStackLayerMetrics: Equatable, Sendable {
+    /// スタック内での重なり順（0 = 最前面の先頭ウィンドウ、1 = 2 枚目、2 = 3 枚目）
+    public let layerIndex: Int
+
+    /// スタック左基準位置からの水平オフセット（ポイント・最奥が 0、手前ほど右へずらす）
+    public let leadingOffset: CGFloat
+
+    /// 奥行き表現としてサムネイル上へ重ねる暗色ティントの不透明度（最前面は 0.0）
+    public let dimmingOpacity: Double
+
+    /// スタックレイヤーパラメータを初期化する
+    /// - Parameters:
+    ///   - layerIndex: 重なり順インデックス（0 が最前面）
+    ///   - leadingOffset: 左基準位置からの水平オフセット（ポイント）
+    ///   - dimmingOpacity: 暗色ティントの不透明度（0.0〜1.0）
+    public init(
+        layerIndex: Int,
+        leadingOffset: CGFloat,
+        dimmingOpacity: Double
+    ) {
+        self.layerIndex = layerIndex
+        self.leadingOffset = leadingOffset
+        self.dimmingOpacity = dimmingOpacity
+    }
+}
+
 /// ステージマネージャ型一覧の 1 表示セクション（単体ウィンドウまたは複数ウィンドウを持つアプリグループ）
 public struct SwitcherStageManagerSection: Identifiable, Equatable, Sendable {
     /// セクションの一意識別子
@@ -186,12 +213,40 @@ public struct SwitcherStageManagerSection: Identifiable, Equatable, Sendable {
     /// このセクションに属するウィンドウカード一覧（縦 1 列に並べる）
     public let items: [SwitcherStageManagerCardItem]
 
-    /// グルーピング ON かつ同一アプリに 2 枚以上ウィンドウがあるため透過背面枠＋集約アイコンでまとめるかどうか
+    /// グルーピング ON かつ同一アプリに 2 枚以上ウィンドウを持つアプリグループかどうか
     public let isMultiWindowGroup: Bool
 
-    /// グループ枠の左下角へ代表アプリアイコン（＋通知バッジ）を 1 つ集約表示するかどうか
+    /// 複数ウィンドウグループが非選択のため 1 スロット分の重なりスタックとして折りたたまれているかどうか
+    public let isCollapsed: Bool
+
+    /// 複数ウィンドウグループが展開表示中（透過背面枠＋縦 1 列カード）かどうか
+    public var isExpandedMultiWindowGroup: Bool {
+        isMultiWindowGroup && !isCollapsed
+    }
+
+    /// 複数ウィンドウグループが折りたたみスタック表示中かどうか
+    public var isCollapsedStack: Bool {
+        isMultiWindowGroup && isCollapsed
+    }
+
+    /// 展開中のグループ枠左下角へ代表アプリアイコン（＋通知バッジ）を 1 つ集約表示するかどうか
     public var showsGroupOverlayAppIcon: Bool {
-        isMultiWindowGroup
+        isExpandedMultiWindowGroup
+    }
+
+    /// 折りたたみスタック表示時に重なり描画する先頭ウィンドウ一覧（最大 `maxCollapsedStackVisibleCards` 枚）
+    public var stackPreviewItems: [SwitcherStageManagerCardItem] {
+        Array(items.prefix(SwitcherStageManagerLayout.maxCollapsedStackVisibleCards))
+    }
+
+    /// セクションに属するウィンドウ総数
+    public var windowCount: Int {
+        items.count
+    }
+
+    /// グループの代表（先頭 MRU）ウィンドウカード項目
+    public var primaryItem: SwitcherStageManagerCardItem? {
+        items.first
     }
 
     /// ステージマネージャセクションを初期化する
@@ -201,14 +256,16 @@ public struct SwitcherStageManagerSection: Identifiable, Equatable, Sendable {
     ///   - representativeEntry: アイコン・バッジ参照用の代表ウィンドウ項目
     ///   - matchedAppNameRanges: 検索一致時のアプリ名ハイライト範囲
     ///   - items: セクションに属するウィンドウカード一覧
-    ///   - isMultiWindowGroup: 透過背面枠＋集約アイコンで複数ウィンドウをまとめる場合は true
+    ///   - isMultiWindowGroup: 同一アプリに 2 枚以上のウィンドウを持つグループの場合は true
+    ///   - isCollapsed: 非選択の複数ウィンドウグループをスタック表示へ折りたたむ場合は true（既定は false）
     public init(
         id: String,
         applicationName: String,
         representativeEntry: WindowEntry,
         matchedAppNameRanges: [Range<String.Index>],
         items: [SwitcherStageManagerCardItem],
-        isMultiWindowGroup: Bool
+        isMultiWindowGroup: Bool,
+        isCollapsed: Bool = false
     ) {
         self.id = id
         self.applicationName = applicationName
@@ -216,6 +273,7 @@ public struct SwitcherStageManagerSection: Identifiable, Equatable, Sendable {
         self.matchedAppNameRanges = matchedAppNameRanges
         self.items = items
         self.isMultiWindowGroup = isMultiWindowGroup
+        self.isCollapsed = isMultiWindowGroup && isCollapsed
     }
 
     /// 指定された統一選択インデックスがこのセクション内のいずれかのウィンドウに一致するかどうか
@@ -226,9 +284,9 @@ public struct SwitcherStageManagerSection: Identifiable, Equatable, Sendable {
     }
 }
 
-/// ドラムロール 1 ステップ移動時に、押し出される退場カードと新しく現れる登場カードを表す値型
+/// ドラムロール 1 ステップ移動時に、押し出される退場カード／セクションと新しく現れる登場カード／セクションを表す値型
 public struct SwitcherStageManagerDrumRollTransition: Equatable, Sendable {
-    /// 退場カードが押し出される側の端
+    /// 退場要素が押し出される側の端
     public enum Edge: Equatable, Sendable {
         /// 上端（次候補へ上方向スライド時の退場側）
         case top
@@ -236,46 +294,64 @@ public struct SwitcherStageManagerDrumRollTransition: Equatable, Sendable {
         case bottom
     }
 
-    /// 押し出されて移動しながらフェードアウトする一時退場カード（ビューポート外で切り替わる場合は nil）
+    /// 押し出されて移動しながらフェードアウトする一時退場カード（単体カード退場時のみ設定、不要時は nil）
     public let exitingCard: SwitcherStageManagerCardItem?
 
     /// 一時退場カードに適用する表示ロール（移動前と同じアイコン表示・サムネイル左余白を引き継ぐ）
     public let exitingCardPresentation: SwitcherStageManagerCardPresentation
 
-    /// 退場カードが押し出される側の端（上端または下端）
+    /// 押し出されて移動しながらフェードアウトする一時退場セクション（スタック／展開グループ含む退場時に設定）
+    public let exitingSection: SwitcherStageManagerSection?
+
+    /// 退場要素が押し出される側の端（上端または下端）
     public let exitingEdge: Edge
 
     /// 退場カードの移動完了時目標 Y 座標（ビューポート上端基準、ポイント）。描画時はスライドオフセットを加算する
     public let exitingCardTargetY: CGFloat
 
-    /// 反対側から新しく見えてフェードインする登場カードのウィンドウ ID（ビューポート外で切り替わる場合は nil）
+    /// 退場セクション上端の移動完了時目標 Y 座標（ビューポート上端基準、ポイント）。描画時はスライドオフセットを加算する
+    public let exitingSectionTargetY: CGFloat
+
+    /// 反対側から新しく見えてフェードインする登場カードのウィンドウ ID（単体カード登場時、不要時は nil）
     public let enteringWindowID: String?
+
+    /// 反対側から新しく見えてフェードインする登場セクションの ID（スタック含むセクション単位フェードイン時、不要時は nil）
+    public let enteringSectionID: String?
 
     /// ドラムロール遷移モデルを初期化する
     /// - Parameters:
     ///   - exitingCard: 押し出されてフェードアウトする一時退場カード（不要時は nil）
     ///   - exitingCardPresentation: 一時退場カードの表示ロール
-    ///   - exitingEdge: 退場カードが押し出される端
+    ///   - exitingSection: 押し出されてフェードアウトする一時退場セクション（不要時は nil）
+    ///   - exitingEdge: 退場要素が押し出される端
     ///   - exitingCardTargetY: 退場カードの移動完了時目標 Y 座標（ビューポート上端基準、ポイント）
+    ///   - exitingSectionTargetY: 退場セクション上端の移動完了時目標 Y 座標（既定は `exitingCardTargetY`）
     ///   - enteringWindowID: 新たに見えてフェードインする登場カードのウィンドウ ID（不要時は nil）
+    ///   - enteringSectionID: 新たに見えてフェードインする登場セクションの ID（不要時は nil）
     public init(
         exitingCard: SwitcherStageManagerCardItem?,
         exitingCardPresentation: SwitcherStageManagerCardPresentation = .standalone,
+        exitingSection: SwitcherStageManagerSection? = nil,
         exitingEdge: Edge,
         exitingCardTargetY: CGFloat,
-        enteringWindowID: String?
+        exitingSectionTargetY: CGFloat? = nil,
+        enteringWindowID: String?,
+        enteringSectionID: String? = nil
     ) {
         self.exitingCard = exitingCard
         self.exitingCardPresentation = exitingCardPresentation
+        self.exitingSection = exitingSection
         self.exitingEdge = exitingEdge
         self.exitingCardTargetY = exitingCardTargetY
+        self.exitingSectionTargetY = exitingSectionTargetY ?? exitingCardTargetY
         self.enteringWindowID = enteringWindowID
+        self.enteringSectionID = enteringSectionID
     }
 }
 
 /// 通常スイッチャーのステージマネージャ型における選択カード中央固定・無限ループ（ドラムロール）の計算済みレイアウトモデル
 public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
-    /// 描画対象の上から下へのセクション一覧（表示上で連続する同一アプリのみグループ枠として構築）
+    /// 描画対象の上から下へのセクション一覧（グルーピング ON 時はグループ単位リングで非選択複数グループをスタック化）
     public let sections: [SwitcherStageManagerSection]
 
     /// 描画対象セクション全体のコンテンツ高さ（ポイント）
@@ -311,6 +387,18 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
     /// ビューポート上端を 0 としたときの `sections` 末尾カードの上端 Y 座標（候補 0 件時は nil）
     public let lastCardTopY: CGFloat?
 
+    /// ビューポート上端を 0 としたときの `sections` 先頭セクションの上端 Y 座標（候補 0 件時は nil）
+    public let firstSectionTopY: CGFloat?
+
+    /// ビューポート上端を 0 としたときの `sections` 末尾セクションの上端 Y 座標（候補 0 件時は nil）
+    public let lastSectionTopY: CGFloat?
+
+    /// `sections` 先頭セクションの描画高さ（候補 0 件時は nil）
+    public let firstSectionHeight: CGFloat?
+
+    /// `sections` 末尾セクションの描画高さ（候補 0 件時は nil）
+    public let lastSectionHeight: CGFloat?
+
     /// ドラムロールレイアウトモデルを初期化する
     /// - Parameters:
     ///   - sections: 上から下への表示セクション一覧
@@ -321,10 +409,14 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
     ///   - isOverflowingViewport: コンテンツがビューポート高さを超過している場合は true
     ///   - forwardStepDistance: 次候補移動時のスライド距離（ポイント）
     ///   - backwardStepDistance: 前候補移動時のスライド距離（ポイント）
-    ///   - isFirstRingCardIncluded: リング全体の先頭カードが `sections` に含まれている場合は true
-    ///   - isLastRingCardIncluded: リング全体の末尾カードが `sections` に含まれている場合は true
+    ///   - isFirstRingCardIncluded: リング全体の先頭セクションが `sections` に含まれている場合は true
+    ///   - isLastRingCardIncluded: リング全体の末尾セクションが `sections` に含まれている場合は true
     ///   - firstCardTopY: ビューポート上端基準の先頭カード上端 Y 座標（ポイント）
     ///   - lastCardTopY: ビューポート上端基準の末尾カード上端 Y 座標（ポイント）
+    ///   - firstSectionTopY: ビューポート上端基準の先頭セクション上端 Y 座標（ポイント）
+    ///   - lastSectionTopY: ビューポート上端基準の末尾セクション上端 Y 座標（ポイント）
+    ///   - firstSectionHeight: 先頭セクションの高さ（ポイント）
+    ///   - lastSectionHeight: 末尾セクションの高さ（ポイント）
     public init(
         sections: [SwitcherStageManagerSection],
         totalContentHeight: CGFloat,
@@ -337,7 +429,11 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
         isFirstRingCardIncluded: Bool = true,
         isLastRingCardIncluded: Bool = true,
         firstCardTopY: CGFloat? = nil,
-        lastCardTopY: CGFloat? = nil
+        lastCardTopY: CGFloat? = nil,
+        firstSectionTopY: CGFloat? = nil,
+        lastSectionTopY: CGFloat? = nil,
+        firstSectionHeight: CGFloat? = nil,
+        lastSectionHeight: CGFloat? = nil
     ) {
         self.sections = sections
         self.totalContentHeight = totalContentHeight
@@ -351,6 +447,10 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
         self.isLastRingCardIncluded = isLastRingCardIncluded
         self.firstCardTopY = firstCardTopY
         self.lastCardTopY = lastCardTopY
+        self.firstSectionTopY = firstSectionTopY ?? firstCardTopY
+        self.lastSectionTopY = lastSectionTopY ?? lastCardTopY
+        self.firstSectionHeight = firstSectionHeight
+        self.lastSectionHeight = lastSectionHeight
     }
 
     /// 候補 0 件時の空ドラムロールレイアウト
@@ -366,7 +466,11 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
         isFirstRingCardIncluded: false,
         isLastRingCardIncluded: false,
         firstCardTopY: nil,
-        lastCardTopY: nil
+        lastCardTopY: nil,
+        firstSectionTopY: nil,
+        lastSectionTopY: nil,
+        firstSectionHeight: nil,
+        lastSectionHeight: nil
     )
 }
 
@@ -471,6 +575,61 @@ public enum SwitcherStageManagerLayout {
 
     /// 複数ウィンドウグループ背面枠の内側パディング（ポイント）
     public static let groupInnerPadding: CGFloat = 6
+
+    /// 折りたたみスタックで視覚的に重ねて描画するウィンドウサムネイルの最大枚数
+    public static let maxCollapsedStackVisibleCards: Int = 3
+
+    /// 折りたたみスタック内で背面から前面へ 1 枚ごとに右へずらす水平オフセット幅（ポイント）
+    public static let collapsedStackHorizontalStep: CGFloat = 11
+
+    /// 折りたたみスタックの重なり枚数に応じた各レイヤーの水平オフセットと暗色ティント（最前面インデックス 0 から背面順）を算出する
+    /// - Parameter visibleCardCount: スタック内に重ねて描画するウィンドウ枚数（1〜3 へクランプ）
+    /// - Returns: 最前面（index 0）から最奥（index count - 1）までのレイヤー配置パラメータ配列
+    public static func collapsedStackLayerMetrics(
+        visibleCardCount: Int
+    ) -> [SwitcherStageManagerStackLayerMetrics] {
+        let clampedCount = min(max(visibleCardCount, 1), maxCollapsedStackVisibleCards)
+        let dimmingLevels: [Double] = [0.0, 0.16, 0.30]
+        return (0..<clampedCount).map { layerIndex in
+            // 最奥レイヤーを左端基準（0pt）とし、手前のレイヤーほど右へずらして左端の重なり帯を明確に露出させる
+            let leadingOffset = CGFloat(clampedCount - 1 - layerIndex) * collapsedStackHorizontalStep
+            let dimmingOpacity = dimmingLevels[min(layerIndex, dimmingLevels.count - 1)]
+            return SwitcherStageManagerStackLayerMetrics(
+                layerIndex: layerIndex,
+                leadingOffset: leadingOffset,
+                dimmingOpacity: dimmingOpacity
+            )
+        }
+    }
+
+    /// 折りたたみスタック内の各サムネイルが使用可能な最大横幅を算出する
+    /// - Parameters:
+    ///   - panelWidth: ステージマネージャ型左サイドパネルの横幅（ポイント）
+    ///   - visibleCardCount: スタック内に重ねて描画するウィンドウ枚数（最大 `maxCollapsedStackVisibleCards`）
+    /// - Returns: 重なりオフセットを考慮して右端フェード領域へはみ出さない最大プレビュー横幅（ポイント）
+    public static func collapsedStackMaxPreviewWidth(
+        panelWidth: CGFloat,
+        visibleCardCount: Int
+    ) -> CGFloat {
+        let baseMaxWidth = maxPreviewWidth(panelWidth: panelWidth, isMultiWindowGroup: false)
+        let clampedCount = min(max(visibleCardCount, 1), maxCollapsedStackVisibleCards)
+        let totalHorizontalOffset = CGFloat(clampedCount - 1) * collapsedStackHorizontalStep
+        return max(baseMaxWidth - totalHorizontalOffset, 64)
+    }
+
+    /// 1 セクション（単体カード・折りたたみスタック・展開済み複数ウィンドウグループ）の描画高さを算出する
+    /// - Parameter section: 対象のステージマネージャセクション
+    /// - Returns: セクション全体の高さ（ポイント）
+    public static func sectionHeight(for section: SwitcherStageManagerSection) -> CGFloat {
+        guard !section.items.isEmpty else { return 0 }
+        if section.isExpandedMultiWindowGroup {
+            let cardsHeight = CGFloat(section.items.count) * cardBodyHeight
+                + CGFloat(max(section.items.count - 1, 0)) * groupCardSpacing
+            return cardsHeight + groupInnerPadding * 2
+        }
+        // 単体カードおよび折りたたみスタックはいずれも 1 カードスロット分の高さで揃える
+        return cardBodyHeight
+    }
 
     /// スクロールコンテンツの左余白（ポイント・画面左端からの視覚的余白および左下アイコン重ね・影のクリップ防止）
     public static let scrollLeadingPadding: CGFloat = 14
@@ -612,19 +771,24 @@ public enum SwitcherStageManagerLayout {
                 currentY += sectionSpacing
             }
             let sectionMinY = currentY
-            if section.isMultiWindowGroup {
+            if section.isExpandedMultiWindowGroup {
                 currentY += groupInnerPadding
-            }
-            for (itemOffset, item) in section.items.enumerated() {
-                if itemOffset > 0 {
-                    currentY += groupCardSpacing
+                for (itemOffset, item) in section.items.enumerated() {
+                    if itemOffset > 0 {
+                        currentY += groupCardSpacing
+                    }
+                    // カード本体は下端揃えで下部オーバーハング分を空けてサムネイルを配置するため、サムネイル下端は cardMinY + previewHeight
+                    thumbnailBottomYByCardID[item.id] = currentY + previewHeight
+                    currentY += cardBodyHeight
                 }
-                // カード本体は下端揃えで下部オーバーハング分を空けてサムネイルを配置するため、サムネイル下端は cardMinY + previewHeight
-                thumbnailBottomYByCardID[item.id] = currentY + previewHeight
-                currentY += cardBodyHeight
-            }
-            if section.isMultiWindowGroup {
                 currentY += groupInnerPadding
+            } else if !section.items.isEmpty {
+                // 単体カードおよび折りたたみスタックは 1 スロット分のサムネイル下端座標を共有する
+                let bottomY = currentY + previewHeight
+                for item in section.items {
+                    thumbnailBottomYByCardID[item.id] = bottomY
+                }
+                currentY += cardBodyHeight
             }
             sectionFramesByID[section.id] = SwitcherStageManagerContentLayoutMetrics.SectionFrame(
                 minY: sectionMinY,
@@ -767,74 +931,110 @@ public enum SwitcherStageManagerLayout {
         let exitingEdge: SwitcherStageManagerDrumRollTransition.Edge = direction > 0 ? .top : .bottom
         var exitingCard: SwitcherStageManagerCardItem?
         var exitingPresentation: SwitcherStageManagerCardPresentation = .standalone
-        var exitingTargetY: CGFloat = 0
+        var exitingSection: SwitcherStageManagerSection?
+        var exitingCardTargetY: CGFloat = 0
+        var exitingSectionTargetY: CGFloat = 0
         var enteringWindowID: String?
+        var enteringSectionID: String?
 
         if direction > 0 {
-            // 次へ（上方向スライド）: 直前のリング先頭カードがビューポート内に見えていた場合は上端へ一時退場させる
+            // 次へ（上方向スライド）: リング先頭セクションが入れ替わり、直前の先頭がビューポート内に見えていた場合は上端へ一時退場させる
             if previousLayout.isFirstRingCardIncluded,
-               let firstSection = previousLayout.sections.first,
-               let firstItem = firstSection.items.first,
-               let firstCardTopY = previousLayout.firstCardTopY {
-                let visualY = firstCardTopY + previousSlideOffset
-                let isVisibleBeforeMove = (visualY + cardBodyHeight) > 0 && visualY < previousLayout.viewportHeight
+               let previousFirst = previousLayout.sections.first,
+               let nextFirst = nextLayout.sections.first,
+               previousFirst.id != nextFirst.id,
+               let firstSectionTopY = previousLayout.firstSectionTopY {
+                let sectionHeight = previousLayout.firstSectionHeight ?? sectionHeight(for: previousFirst)
+                let visualSectionY = firstSectionTopY + previousSlideOffset
+                let isVisibleBeforeMove = (visualSectionY + sectionHeight) > 0 && visualSectionY < previousLayout.viewportHeight
                 if isVisibleBeforeMove {
-                    exitingCard = firstItem
-                    exitingPresentation = cardPresentation(in: firstSection, itemOffset: 0)
-                    exitingTargetY = visualY - resolvedSlideOffset
+                    exitingSection = previousFirst
+                    exitingSectionTargetY = visualSectionY - resolvedSlideOffset
+                    if !previousFirst.isMultiWindowGroup,
+                       let firstItem = previousFirst.items.first,
+                       let firstCardTopY = previousLayout.firstCardTopY {
+                        exitingCard = firstItem
+                        exitingPresentation = cardPresentation(in: previousFirst, itemOffset: 0)
+                        exitingCardTargetY = (firstCardTopY + previousSlideOffset) - resolvedSlideOffset
+                    } else {
+                        exitingCardTargetY = exitingSectionTargetY
+                    }
                 }
             }
 
-            // 反対側（下端）へ新しく回り込んだリング末尾カードがビューポート内に見えている場合はフェードイン対象とする
+            // 反対側（下端）へ新しく回り込んだリング末尾セクションがビューポート内に見えている場合はフェードイン対象とする
             if nextLayout.isLastRingCardIncluded,
-               let lastSection = nextLayout.sections.last,
-               let lastItem = lastSection.items.last,
-               let lastCardTopY = nextLayout.lastCardTopY {
-                let isVisibleAfterMove = (lastCardTopY + cardBodyHeight) > 0 && lastCardTopY < nextLayout.viewportHeight
+               let previousLast = previousLayout.sections.last,
+               let nextLast = nextLayout.sections.last,
+               nextLast.id != previousLast.id,
+               let lastSectionTopY = nextLayout.lastSectionTopY {
+                let sectionHeight = nextLayout.lastSectionHeight ?? sectionHeight(for: nextLast)
+                let isVisibleAfterMove = (lastSectionTopY + sectionHeight) > 0 && lastSectionTopY < nextLayout.viewportHeight
                 if isVisibleAfterMove {
-                    enteringWindowID = lastItem.result.entry.id
+                    enteringSectionID = nextLast.id
+                    if !nextLast.isMultiWindowGroup, let lastItem = nextLast.items.last {
+                        enteringWindowID = lastItem.result.entry.id
+                    }
                 }
             }
         } else {
-            // 前へ（下方向スライド）: 直前のリング末尾カードがビューポート内に見えていた場合は下端へ一時退場させる
+            // 前へ（下方向スライド）: リング末尾セクションが入れ替わり、直前の末尾がビューポート内に見えていた場合は下端へ一時退場させる
             if previousLayout.isLastRingCardIncluded,
-               let lastSection = previousLayout.sections.last,
-               let lastItem = lastSection.items.last,
-               let lastCardTopY = previousLayout.lastCardTopY {
-                let visualY = lastCardTopY + previousSlideOffset
-                let isVisibleBeforeMove = (visualY + cardBodyHeight) > 0 && visualY < previousLayout.viewportHeight
+               let previousLast = previousLayout.sections.last,
+               let nextLast = nextLayout.sections.last,
+               previousLast.id != nextLast.id,
+               let lastSectionTopY = previousLayout.lastSectionTopY {
+                let sectionHeight = previousLayout.lastSectionHeight ?? sectionHeight(for: previousLast)
+                let visualSectionY = lastSectionTopY + previousSlideOffset
+                let isVisibleBeforeMove = (visualSectionY + sectionHeight) > 0 && visualSectionY < previousLayout.viewportHeight
                 if isVisibleBeforeMove {
-                    exitingCard = lastItem
-                    exitingPresentation = cardPresentation(
-                        in: lastSection,
-                        itemOffset: max(lastSection.items.count - 1, 0)
-                    )
-                    exitingTargetY = visualY - resolvedSlideOffset
+                    exitingSection = previousLast
+                    exitingSectionTargetY = visualSectionY - resolvedSlideOffset
+                    if !previousLast.isMultiWindowGroup,
+                       let lastItem = previousLast.items.last,
+                       let lastCardTopY = previousLayout.lastCardTopY {
+                        exitingCard = lastItem
+                        exitingPresentation = cardPresentation(
+                            in: previousLast,
+                            itemOffset: max(previousLast.items.count - 1, 0)
+                        )
+                        exitingCardTargetY = (lastCardTopY + previousSlideOffset) - resolvedSlideOffset
+                    } else {
+                        exitingCardTargetY = exitingSectionTargetY
+                    }
                 }
             }
 
-            // 反対側（上端）へ新しく回り込んだリング先頭カードがビューポート内に見えている場合はフェードイン対象とする
+            // 反対側（上端）へ新しく回り込んだリング先頭セクションがビューポート内に見えている場合はフェードイン対象とする
             if nextLayout.isFirstRingCardIncluded,
-               let firstSection = nextLayout.sections.first,
-               let firstItem = firstSection.items.first,
-               let firstCardTopY = nextLayout.firstCardTopY {
-                let isVisibleAfterMove = (firstCardTopY + cardBodyHeight) > 0 && firstCardTopY < nextLayout.viewportHeight
+               let previousFirst = previousLayout.sections.first,
+               let nextFirst = nextLayout.sections.first,
+               nextFirst.id != previousFirst.id,
+               let firstSectionTopY = nextLayout.firstSectionTopY {
+                let sectionHeight = nextLayout.firstSectionHeight ?? sectionHeight(for: nextFirst)
+                let isVisibleAfterMove = (firstSectionTopY + sectionHeight) > 0 && firstSectionTopY < nextLayout.viewportHeight
                 if isVisibleAfterMove {
-                    enteringWindowID = firstItem.result.entry.id
+                    enteringSectionID = nextFirst.id
+                    if !nextFirst.isMultiWindowGroup, let firstItem = nextFirst.items.first {
+                        enteringWindowID = firstItem.result.entry.id
+                    }
                 }
             }
         }
 
-        guard exitingCard != nil || enteringWindowID != nil else {
+        guard exitingCard != nil || exitingSection != nil || enteringWindowID != nil || enteringSectionID != nil else {
             return nil
         }
 
         return SwitcherStageManagerDrumRollTransition(
             exitingCard: exitingCard,
             exitingCardPresentation: exitingPresentation,
+            exitingSection: exitingSection,
             exitingEdge: exitingEdge,
-            exitingCardTargetY: exitingTargetY,
-            enteringWindowID: enteringWindowID
+            exitingCardTargetY: exitingCardTargetY,
+            exitingSectionTargetY: exitingSectionTargetY,
+            enteringWindowID: enteringWindowID,
+            enteringSectionID: enteringSectionID
         )
     }
 
@@ -895,10 +1095,14 @@ public enum SwitcherStageManagerLayout {
     /// - Parameters:
     ///   - windowResults: 表示対象のウィンドウ検索結果一覧
     ///   - windowGroups: アプリグルーピング有効時のグループ一覧（無効時は nil）
+    ///   - selectedIndex: 現在選択中の統一インデックス（非選択グループ折りたたみ判定に使用、省略時は nil）
+    ///   - collapsesUnselectedGroups: 非選択の複数ウィンドウグループをスタック表示へ折りたたむ場合は true（既定は false）
     /// - Returns: 縦 1 列描画用のセクション配列
     public static func buildSections(
         windowResults: [WindowSearchResult],
-        windowGroups: [WindowAppGroup]?
+        windowGroups: [WindowAppGroup]?,
+        selectedIndex: Int? = nil,
+        collapsesUnselectedGroups: Bool = false
     ) -> [SwitcherStageManagerSection] {
         guard !windowResults.isEmpty else { return [] }
 
@@ -911,13 +1115,19 @@ public enum SwitcherStageManagerLayout {
                         result: result
                     )
                 }
+                let isMultiWindowGroup = items.count >= 2
+                let containsSelection = selectedIndex.map { selected in
+                    items.contains(where: { $0.index == selected })
+                } ?? false
+                let isCollapsed = isMultiWindowGroup && collapsesUnselectedGroups && !containsSelection
                 return SwitcherStageManagerSection(
                     id: "stage-group-\(group.id)",
                     applicationName: group.applicationName,
                     representativeEntry: representative,
                     matchedAppNameRanges: group.matchedAppNameRanges,
                     items: items,
-                    isMultiWindowGroup: items.count >= 2
+                    isMultiWindowGroup: isMultiWindowGroup,
+                    isCollapsed: isCollapsed
                 )
             }
         }
@@ -929,7 +1139,8 @@ public enum SwitcherStageManagerLayout {
                 representativeEntry: result.entry,
                 matchedAppNameRanges: result.matchedAppNameRanges,
                 items: [SwitcherStageManagerCardItem(index: index, result: result)],
-                isMultiWindowGroup: false
+                isMultiWindowGroup: false,
+                isCollapsed: false
             )
         }
     }
@@ -943,12 +1154,12 @@ public enum SwitcherStageManagerLayout {
         in section: SwitcherStageManagerSection,
         itemOffset: Int
     ) -> SwitcherStageManagerCardPresentation {
-        guard section.isMultiWindowGroup else {
-            // 単体ウィンドウおよびグルーピング OFF 時は各カード左下にアイコン＋通知バッジを表示する
+        guard section.isExpandedMultiWindowGroup else {
+            // 単体ウィンドウ・グルーピング OFF・折りたたみスタック時は単体ロールを返す
             return .standalone
         }
 
-        // 複数ウィンドウグループでは個別アイコンを省略し、グループ枠左下角の代表アイコンと重なる末尾カードのみタイトル開始位置を右へ避ける
+        // 展開中の複数ウィンドウグループでは個別アイコンを省略し、グループ枠左下角の代表アイコンと重なる末尾カードのみタイトル開始位置を右へ避ける
         let isTailCard = itemOffset == section.items.count - 1
         return SwitcherStageManagerCardPresentation(
             showsOverlayAppIcon: false,
@@ -1001,13 +1212,7 @@ public enum SwitcherStageManagerLayout {
         var totalHeight = verticalPadding + CGFloat(max(sections.count - 1, 0)) * sectionSpacing
 
         for section in sections {
-            let cardsHeight = CGFloat(section.items.count) * cardBodyHeight
-                + CGFloat(max(section.items.count - 1, 0)) * groupCardSpacing
-            if section.isMultiWindowGroup {
-                totalHeight += cardsHeight + groupInnerPadding * 2
-            } else {
-                totalHeight += cardsHeight
-            }
+            totalHeight += sectionHeight(for: section)
         }
 
         if hasLaunchSectionHeader {
@@ -1068,6 +1273,7 @@ public enum SwitcherStageManagerLayout {
     }
 
     /// 通常スイッチャーのステージマネージャ型における選択カード中央固定・無限ループ（ドラムロール）レイアウトを構築する
+    /// グルーピング ON 時はアプリグループ単位の環状リングを構築し、選択中グループのみ展開・他の複数ウィンドウグループはスタック表示とする
     /// - Parameters:
     ///   - windowResults: 表示順（グルーピング反映済み）のウィンドウ検索結果配列
     ///   - selectedIndex: 現在選択中の統一インデックス
@@ -1084,24 +1290,29 @@ public enum SwitcherStageManagerLayout {
 
         let count = windowResults.count
         let safeSelected = min(max(selectedIndex, 0), count - 1)
-        let ringIndices = drumRollRingIndices(count: count, selectedIndex: safeSelected)
-        let selectedRingPosition = (count - 1) / 2
 
-        let fullSections = buildRingSections(
-            windowResults: windowResults,
-            ringIndices: ringIndices,
-            isGrouped: isGrouped
-        )
+        let fullSections: [SwitcherStageManagerSection]
+        if isGrouped {
+            fullSections = buildGroupedRingSections(
+                windowResults: windowResults,
+                selectedIndex: safeSelected
+            )
+        } else {
+            let ringIndices = drumRollRingIndices(count: count, selectedIndex: safeSelected)
+            fullSections = buildFlatRingSections(
+                windowResults: windowResults,
+                ringIndices: ringIndices
+            )
+        }
         guard !fullSections.isEmpty else { return .empty }
 
-        // 全セクションおよび各カードの上端・中心 Y 座標を正確に計測する
+        // 全セクションおよび各視覚スロット（単体カード・スタック・展開グループ内個別カード）の Y 座標を正確に計測する
         var sectionBounds: [(minY: CGFloat, maxY: CGFloat)] = []
         sectionBounds.reserveCapacity(fullSections.count)
+        var slotCenters: [CGFloat] = []
         var currentY: CGFloat = 0
-        var flatPosition = 0
+        var selectedSlotPosition: Int?
         var selectedCardCenterY: CGFloat = cardBodyHeight / 2.0
-        var previousCardCenterY: CGFloat?
-        var nextCardCenterY: CGFloat?
         var selectedSectionIndex = 0
 
         for (sectionIndex, section) in fullSections.enumerated() {
@@ -1109,35 +1320,49 @@ public enum SwitcherStageManagerLayout {
                 currentY += sectionSpacing
             }
             let sectionMinY = currentY
-            if section.isMultiWindowGroup {
+            if section.isExpandedMultiWindowGroup {
                 currentY += groupInnerPadding
-            }
-            for (itemOffset, _) in section.items.enumerated() {
-                if itemOffset > 0 {
-                    currentY += groupCardSpacing
+                for (itemOffset, item) in section.items.enumerated() {
+                    if itemOffset > 0 {
+                        currentY += groupCardSpacing
+                    }
+                    let cardCenterY = currentY + cardBodyHeight / 2.0
+                    let slotPosition = slotCenters.count
+                    slotCenters.append(cardCenterY)
+                    if item.index == safeSelected {
+                        selectedSlotPosition = slotPosition
+                        selectedCardCenterY = cardCenterY
+                        selectedSectionIndex = sectionIndex
+                    }
+                    currentY += cardBodyHeight
                 }
-                let cardCenterY = currentY + cardBodyHeight / 2.0
-                if flatPosition == selectedRingPosition {
-                    selectedCardCenterY = cardCenterY
+                currentY += groupInnerPadding
+            } else {
+                // 単体カードまたは折りたたみスタックは 1 スロットとして計測する
+                let slotCenterY = currentY + cardBodyHeight / 2.0
+                let slotPosition = slotCenters.count
+                slotCenters.append(slotCenterY)
+                if section.containsSelectedIndex(safeSelected) {
+                    selectedSlotPosition = slotPosition
+                    selectedCardCenterY = slotCenterY
                     selectedSectionIndex = sectionIndex
-                } else if flatPosition == selectedRingPosition - 1 {
-                    previousCardCenterY = cardCenterY
-                } else if flatPosition == selectedRingPosition + 1 {
-                    nextCardCenterY = cardCenterY
                 }
                 currentY += cardBodyHeight
-                flatPosition += 1
-            }
-            if section.isMultiWindowGroup {
-                currentY += groupInnerPadding
             }
             sectionBounds.append((minY: sectionMinY, maxY: currentY))
+        }
+
+        let previousCardCenterY: CGFloat? = selectedSlotPosition.flatMap { pos in
+            pos > 0 ? slotCenters[pos - 1] : nil
+        }
+        let nextCardCenterY: CGFloat? = selectedSlotPosition.flatMap { pos in
+            pos + 1 < slotCenters.count ? slotCenters[pos + 1] : nil
         }
 
         let fullTotalHeight = currentY
         let aboveCenterHeight = selectedCardCenterY
         let belowCenterHeight = max(fullTotalHeight - selectedCardCenterY, 0)
-        // 偶数枚で上下枚数が 1 枚異なる場合も含め、選択カードがビューポート縦中央に収まるよう対称高さを算出する
+        // 偶数枚・展開グループの上下差を含め、選択カードがビューポート縦中央に収まるよう対称高さを算出する
         let requiredHalfHeight = (max(aboveCenterHeight, belowCenterHeight) + scrollVerticalPadding).rounded()
         let idealViewportHeight = requiredHalfHeight * 2.0
         let safeMaxHeight = max(maxViewportHeight, cardBodyHeight)
@@ -1185,12 +1410,18 @@ public enum SwitcherStageManagerLayout {
         }
 
         let contentTopOffsetY = ((viewportHeight / 2.0) - localSelectedCardCenterY).rounded()
+        let firstSectionHeight = keptSections.first.map { sectionHeight(for: $0) }
+        let lastSectionHeight = keptSections.last.map { sectionHeight(for: $0) }
+        let firstSectionTopY: CGFloat? = keptSections.isEmpty ? nil : contentTopOffsetY
+        let lastSectionTopY: CGFloat? = lastSectionHeight.map { height in
+            contentTopOffsetY + localTotalContentHeight - height
+        }
         let firstCardTopY: CGFloat? = keptSections.first.map { firstSection in
-            contentTopOffsetY + (firstSection.isMultiWindowGroup ? groupInnerPadding : 0)
+            contentTopOffsetY + (firstSection.isExpandedMultiWindowGroup ? groupInnerPadding : 0)
         }
         let lastCardTopY: CGFloat? = keptSections.last.map { lastSection in
             contentTopOffsetY + localTotalContentHeight
-                - (lastSection.isMultiWindowGroup ? groupInnerPadding : 0)
+                - (lastSection.isExpandedMultiWindowGroup ? groupInnerPadding : 0)
                 - cardBodyHeight
         }
 
@@ -1206,80 +1437,116 @@ public enum SwitcherStageManagerLayout {
             isFirstRingCardIncluded: isFirstRingCardIncluded,
             isLastRingCardIncluded: isLastRingCardIncluded,
             firstCardTopY: firstCardTopY,
-            lastCardTopY: lastCardTopY
+            lastCardTopY: lastCardTopY,
+            firstSectionTopY: firstSectionTopY,
+            lastSectionTopY: lastSectionTopY,
+            firstSectionHeight: firstSectionHeight,
+            lastSectionHeight: lastSectionHeight
         )
     }
 
-    /// 環状リング展開済みのインデックス列から、表示上で隣接する同一アプリ区間のみをグループ枠としてセクション構築する
+    /// グルーピング OFF 時に環状リング展開済みのインデックス列から単体カードセクション配列を構築する
     /// - Parameters:
     ///   - windowResults: 表示順のウィンドウ検索結果配列
     ///   - ringIndices: 上から下へ並んだ環状インデックス列
-    ///   - isGrouped: アプリグルーピングが有効かどうか
     /// - Returns: 描画用セクション配列
-    private static func buildRingSections(
+    private static func buildFlatRingSections(
         windowResults: [WindowSearchResult],
-        ringIndices: [Int],
-        isGrouped: Bool
+        ringIndices: [Int]
     ) -> [SwitcherStageManagerSection] {
-        guard !ringIndices.isEmpty else { return [] }
+        ringIndices.map { sourceIndex in
+            let result = windowResults[sourceIndex]
+            return SwitcherStageManagerSection(
+                id: "stage-ring-single-\(result.id)",
+                applicationName: result.entry.applicationName,
+                representativeEntry: result.entry,
+                matchedAppNameRanges: result.matchedAppNameRanges,
+                items: [SwitcherStageManagerCardItem(index: sourceIndex, result: result)],
+                isMultiWindowGroup: false,
+                isCollapsed: false
+            )
+        }
+    }
 
-        if !isGrouped {
-            return ringIndices.map { sourceIndex in
-                let result = windowResults[sourceIndex]
-                return SwitcherStageManagerSection(
-                    id: "stage-ring-single-\(result.id)",
-                    applicationName: result.entry.applicationName,
-                    representativeEntry: result.entry,
-                    matchedAppNameRanges: result.matchedAppNameRanges,
-                    items: [SwitcherStageManagerCardItem(index: sourceIndex, result: result)],
-                    isMultiWindowGroup: false
-                )
-            }
+    /// グルーピング ON 時にアプリグループ単位の環状リングを構築し、選択中グループのみ展開・他複数グループをスタック化する
+    /// - Parameters:
+    ///   - windowResults: グルーピング反映済みのウィンドウ検索結果配列
+    ///   - selectedIndex: 現在選択中の統一インデックス
+    /// - Returns: グループ分断のない描画用セクション配列
+    private static func buildGroupedRingSections(
+        windowResults: [WindowSearchResult],
+        selectedIndex: Int
+    ) -> [SwitcherStageManagerSection] {
+        guard !windowResults.isEmpty else { return [] }
+
+        // 連続する同一アプリ区間をアプリグループとして抽出する（通常はグルーピング済みのため 1 アプリ 1 グループ）
+        struct RawGroup {
+            let groupKey: String
+            let stableID: String
+            let firstResult: WindowSearchResult
+            let items: [SwitcherStageManagerCardItem]
         }
 
-        var sections: [SwitcherStageManagerSection] = []
+        var rawGroups: [RawGroup] = []
+        var keyOccurrenceCount: [String: Int] = [:]
         var runStart = 0
 
-        while runStart < ringIndices.count {
-            let firstIndex = ringIndices[runStart]
-            let firstResult = windowResults[firstIndex]
+        while runStart < windowResults.count {
+            let firstResult = windowResults[runStart]
             let groupKey = WindowAppGrouping.groupKey(for: firstResult.entry)
-
             var runEnd = runStart + 1
-            while runEnd < ringIndices.count {
-                let candidateResult = windowResults[ringIndices[runEnd]]
-                guard WindowAppGrouping.groupKey(for: candidateResult.entry) == groupKey else {
-                    break
-                }
+            while runEnd < windowResults.count {
+                let candidateKey = WindowAppGrouping.groupKey(for: windowResults[runEnd].entry)
+                guard candidateKey == groupKey else { break }
                 runEnd += 1
             }
 
-            let runItems = (runStart..<runEnd).map { position in
-                let sourceIndex = ringIndices[position]
-                return SwitcherStageManagerCardItem(
+            let occurrence = keyOccurrenceCount[groupKey, default: 0]
+            keyOccurrenceCount[groupKey] = occurrence + 1
+            let stableID = occurrence == 0
+                ? "stage-ring-group-\(groupKey)"
+                : "stage-ring-group-\(groupKey)-\(occurrence)"
+
+            let items = (runStart..<runEnd).map { sourceIndex in
+                SwitcherStageManagerCardItem(
                     index: sourceIndex,
                     result: windowResults[sourceIndex]
                 )
             }
-            let isMultiWindow = runItems.count >= 2
-            // ループ境界で同一アプリが上下に分断された場合も一意な ID になるよう先頭ウィンドウ ID を含める
-            let sectionID = isMultiWindow
-                ? "stage-ring-group-\(groupKey)-\(firstResult.id)"
-                : "stage-ring-single-\(firstResult.id)"
-
-            sections.append(
-                SwitcherStageManagerSection(
-                    id: sectionID,
-                    applicationName: firstResult.entry.applicationName,
-                    representativeEntry: firstResult.entry,
-                    matchedAppNameRanges: firstResult.matchedAppNameRanges,
-                    items: runItems,
-                    isMultiWindowGroup: isMultiWindow
+            rawGroups.append(
+                RawGroup(
+                    groupKey: groupKey,
+                    stableID: stableID,
+                    firstResult: firstResult,
+                    items: items
                 )
             )
             runStart = runEnd
         }
 
-        return sections
+        guard !rawGroups.isEmpty else { return [] }
+
+        let selectedGroupIndex = rawGroups.firstIndex { group in
+            group.items.contains(where: { $0.index == selectedIndex })
+        } ?? 0
+        let groupRingIndices = drumRollRingIndices(
+            count: rawGroups.count,
+            selectedIndex: selectedGroupIndex
+        )
+
+        return groupRingIndices.map { groupIndex in
+            let group = rawGroups[groupIndex]
+            let isMultiWindow = group.items.count >= 2
+            let isCollapsed = isMultiWindow && groupIndex != selectedGroupIndex
+            return SwitcherStageManagerSection(
+                id: group.stableID,
+                applicationName: group.firstResult.entry.applicationName,
+                representativeEntry: group.firstResult.entry,
+                matchedAppNameRanges: group.firstResult.matchedAppNameRanges,
+                items: group.items,
+                isMultiWindowGroup: isMultiWindow,
+                isCollapsed: isCollapsed
+            )
+        }
     }
 }
