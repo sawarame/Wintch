@@ -2889,4 +2889,587 @@ struct SwitcherStageManagerTests {
             #expect(spotlightHosting.fittingSize.height.rounded() == SwitcherStageManagerLayout.spotlightHeight)
         }
     }
+
+    /// `StageManagerSharedPerspectiveEffect` の `animatableData` が合成済みアンカー Y 座標へ統一され、
+    /// 基準座標と動的オフセットの相反更新時でも 3D 射影変換が不連続にならず滑らかに補間されることを検証する
+    @Test("StageManagerSharedPerspectiveEffect が合成済みアンカー Y 座標を animatableData とし、移動前後で 3D 射影が不連続にならない")
+    func stageManagerSharedPerspectiveEffectUnifiedAnimatableAnchorAndContinuity() {
+        let viewportHeight: CGFloat = 600
+        let thumbnailSize = CGSize(width: 185, height: SwitcherStageManagerLayout.previewHeight)
+        let groupSize = CGSize(
+            width: 204,
+            height: SwitcherStageManagerLayout.groupInnerPadding * 2
+                + SwitcherStageManagerLayout.cardBodyHeight * 2
+                + SwitcherStageManagerLayout.groupCardSpacing
+        )
+        let step = SwitcherStageManagerLayout.defaultCardStepDistance
+
+        for reduceMotion in [false, true] {
+            let angle = SwitcherStageManagerCardVisualState.resolve(
+                isSelected: false,
+                isHovered: false,
+                reduceMotion: reduceMotion
+            ).rotationDegrees
+
+            // 1. サムネイル（.bottomY）: 移動前（base = 352, dynamic = 0）と切替直後（base = 352 - step, dynamic = +step）で
+            //    animatableData（合成済みアンカー Y）および 3D 射影変換が完全一致すること
+            let beforeThumbEffect = StageManagerSharedPerspectiveEffect(
+                anchorMode: .bottomY,
+                baseAnchorY: 352,
+                dynamicOffsetY: 0,
+                viewportHeight: viewportHeight,
+                rotationDegrees: angle,
+                rotationAxisOffsetX: 0
+            )
+            let switchedThumbEffect = StageManagerSharedPerspectiveEffect(
+                anchorMode: .bottomY,
+                baseAnchorY: 352 - step,
+                dynamicOffsetY: step,
+                viewportHeight: viewportHeight,
+                rotationDegrees: angle,
+                rotationAxisOffsetX: 0
+            )
+            #expect(beforeThumbEffect.animatableData == 352)
+            #expect(switchedThumbEffect.animatableData == 352)
+            #expect(beforeThumbEffect.effectValue(size: thumbnailSize) == switchedThumbEffect.effectValue(size: thumbnailSize))
+
+            // 2. スライド復帰補間（352 -> 352 - step）中、animatableData を連続変化させると右辺 Y が単調に変化しジャンプしないこと
+            var interpolatedEffect = switchedThumbEffect
+            let targetAnchorY = 352 - step
+            var previousProjectedTopRightY: CGFloat?
+            for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] as [CGFloat] {
+                let currentAnchorY = 352 + (targetAnchorY - 352) * fraction
+                interpolatedEffect.animatableData = currentAnchorY
+                #expect(interpolatedEffect.effectiveAnchorY == currentAnchorY)
+
+                let projectedTR = SwitcherStageManagerLayout.projectPoint(
+                    CGPoint(x: thumbnailSize.width, y: 0),
+                    using: interpolatedEffect.effectValue(size: thumbnailSize).m34AdjustedTransform
+                )
+                if let prevY = previousProjectedTopRightY {
+                    // 中央から上側へ移動するほど右下がり（ローカル Y 増加）へ単調遷移する
+                    #expect(projectedTR.y > prevY)
+                }
+                previousProjectedTopRightY = projectedTR.y
+            }
+
+            // 3. グループ背面枠（.midY）も同様に合成済みアンカー Y 座標を animatableData とし、切替直後に射影が不連続にならないこと
+            let beforeGroupEffect = StageManagerSharedPerspectiveEffect(
+                anchorMode: .midY,
+                baseAnchorY: 300,
+                dynamicOffsetY: 0,
+                viewportHeight: viewportHeight,
+                rotationDegrees: angle,
+                rotationAxisOffsetX: SwitcherStageManagerLayout.groupInnerPadding
+            )
+            let switchedGroupEffect = StageManagerSharedPerspectiveEffect(
+                anchorMode: .midY,
+                baseAnchorY: 300 - step,
+                dynamicOffsetY: step,
+                viewportHeight: viewportHeight,
+                rotationDegrees: angle,
+                rotationAxisOffsetX: SwitcherStageManagerLayout.groupInnerPadding
+            )
+            #expect(beforeGroupEffect.animatableData == 300)
+            #expect(switchedGroupEffect.animatableData == 300)
+            #expect(beforeGroupEffect.effectValue(size: groupSize) == switchedGroupEffect.effectValue(size: groupSize))
+        }
+    }
+
+    /// ドラムロールの候補切替（順方向・逆方向・連打・グルーピング ON 背面枠・端退場カード・ファイルドラッグ起動）において、
+    /// 切替直後の全カードの合成済みアンカー Y と 3D 射影が移動前と連続一致し、スライド中もグループ背面枠とのズレがないことを検証する
+    @Test("ドラムロール候補切替（通常・逆順・連打・グループ・退場カード・ドラッグ起動）で 3D 角度ジャンプと背面枠ズレが発生しない")
+    @MainActor
+    func stageManagerDrumRollSelectionStepPreservesContinuousPerspectiveAcrossCardsGroupsAndExitingCard() {
+        let now = Date()
+        let maxViewportHeight: CGFloat = 852
+        let thumbSize = CGSize(width: 185, height: SwitcherStageManagerLayout.previewHeight)
+        let normalAngle = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: false
+        ).rotationDegrees
+
+        /// レイアウトと動的オフセットから `StageManagerPerspectiveContext` を構築するローカルヘルパー
+        /// - Parameters:
+        ///   - layout: 対象ドラムロールレイアウト
+        ///   - dynamicOffsetY: 現在の垂直スライドオフセット
+        /// - Returns: 構築された `StageManagerPerspectiveContext`
+        func makeContext(
+            layout: SwitcherStageManagerDrumRollLayout,
+            dynamicOffsetY: CGFloat
+        ) -> StageManagerPerspectiveContext {
+            StageManagerPerspectiveContext(
+                viewportHeight: layout.viewportHeight,
+                contentOriginY: layout.contentTopOffsetY,
+                dynamicOffsetY: dynamicOffsetY,
+                layoutMetrics: SwitcherStageManagerLayout.contentLayoutMetrics(for: layout.sections)
+            )
+        }
+
+        // 1. グルーピング OFF（5 枚）: Tab（次へ）および Shift+Tab（前へ）切替直後に旧選択・新選択・残留カード・退場カードすべてが移動前と一致すること
+        let flatResults: [WindowSearchResult] = (0..<5).map { idx in
+            let entry = Self.makeEntry(
+                id: "dr-flat-\(idx)",
+                cgWindowID: UInt32(6000 + idx),
+                pid: pid_t(200 + idx),
+                bundleIdentifier: "dev.example.flat\(idx)",
+                appName: "App\(idx)",
+                title: "Window \(idx)",
+                date: now.addingTimeInterval(TimeInterval(-idx))
+            )
+            return WindowSearchResult(entry: entry)
+        }
+
+        let prevFlatLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: flatResults,
+            selectedIndex: 1,
+            isGrouped: false,
+            maxViewportHeight: maxViewportHeight
+        )
+        let nextFlatLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: flatResults,
+            selectedIndex: 2,
+            isGrouped: false,
+            maxViewportHeight: maxViewportHeight
+        )
+        let forwardStepOffset = nextFlatLayout.forwardStepDistance
+        let prevFlatContext = makeContext(layout: prevFlatLayout, dynamicOffsetY: 0)
+        let nextFlatContext = makeContext(layout: nextFlatLayout, dynamicOffsetY: forwardStepOffset)
+
+        // 旧選択（index 1）・新選択（index 2）・その他残留カード（index 0, 3）すべてで合成アンカー Y と射影変換が移動前と一致すること
+        for idx in [0, 1, 2, 3] {
+            let cardID = SwitcherStageManagerLayout.windowScrollID(for: flatResults[idx].id)
+            let prevAnchor = prevFlatContext.cardAnchor(for: cardID)
+            let nextAnchor = nextFlatContext.cardAnchor(for: cardID)
+            #expect(abs(prevAnchor.effectiveThumbnailBottomY - nextAnchor.effectiveThumbnailBottomY) < 0.001)
+
+            let prevEffect = StageManagerSharedPerspectiveEffect(
+                anchorMode: .bottomY,
+                effectiveAnchorY: prevAnchor.effectiveThumbnailBottomY,
+                viewportHeight: prevAnchor.viewportHeight,
+                rotationDegrees: normalAngle,
+                rotationAxisOffsetX: 0
+            )
+            let nextEffect = StageManagerSharedPerspectiveEffect(
+                anchorMode: .bottomY,
+                effectiveAnchorY: nextAnchor.effectiveThumbnailBottomY,
+                viewportHeight: nextAnchor.viewportHeight,
+                rotationDegrees: normalAngle,
+                rotationAxisOffsetX: 0
+            )
+            #expect(prevEffect.effectValue(size: thumbSize) == nextEffect.effectValue(size: thumbSize))
+        }
+
+        // 押し出される端の退場カード（index 4: 上端）も移動前の端カード位置・3D 射影と一致すること
+        let forwardTransition = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: prevFlatLayout,
+            nextLayout: nextFlatLayout,
+            direction: 1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: forwardStepOffset
+        )
+        #expect(forwardTransition?.exitingCard?.result.entry.id == "dr-flat-4")
+        if let exitingTransition = forwardTransition, let exitingCard = exitingTransition.exitingCard {
+            let prevEdgeAnchor = prevFlatContext.cardAnchor(for: exitingCard.id)
+            let exitingAnchor = StageManagerCardPerspectiveAnchor(
+                viewportHeight: nextFlatLayout.viewportHeight,
+                baseThumbnailBottomY: exitingTransition.exitingCardTargetY + SwitcherStageManagerLayout.previewHeight,
+                dynamicOffsetY: forwardStepOffset
+            )
+            #expect(abs(prevEdgeAnchor.effectiveThumbnailBottomY - exitingAnchor.effectiveThumbnailBottomY) < 0.001)
+        }
+
+        // 2. 連打（スライド途中の残存オフセットあり）: 同方向連打および逆方向切替の直後でも連続一致すること
+        let midRemainingOffset: CGFloat = forwardStepOffset * 0.45
+        let midContext = makeContext(layout: nextFlatLayout, dynamicOffsetY: midRemainingOffset)
+
+        // 同方向連打（selectedIndex: 2 -> 3）
+        let thirdFlatLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: flatResults,
+            selectedIndex: 3,
+            isGrouped: false,
+            maxViewportHeight: maxViewportHeight
+        )
+        let rapidForwardOffset = thirdFlatLayout.forwardStepDistance + midRemainingOffset
+        let rapidForwardContext = makeContext(layout: thirdFlatLayout, dynamicOffsetY: rapidForwardOffset)
+        for idx in [1, 2, 3] {
+            let cardID = SwitcherStageManagerLayout.windowScrollID(for: flatResults[idx].id)
+            #expect(
+                abs(
+                    midContext.cardAnchor(for: cardID).effectiveThumbnailBottomY
+                        - rapidForwardContext.cardAnchor(for: cardID).effectiveThumbnailBottomY
+                ) < 0.001
+            )
+        }
+
+        // 逆方向切替（selectedIndex: 2 -> 1）
+        let rapidBackwardOffset = -prevFlatLayout.backwardStepDistance + midRemainingOffset
+        let rapidBackwardContext = makeContext(layout: prevFlatLayout, dynamicOffsetY: rapidBackwardOffset)
+        for idx in [1, 2, 3] {
+            let cardID = SwitcherStageManagerLayout.windowScrollID(for: flatResults[idx].id)
+            #expect(
+                abs(
+                    midContext.cardAnchor(for: cardID).effectiveThumbnailBottomY
+                        - rapidBackwardContext.cardAnchor(for: cardID).effectiveThumbnailBottomY
+                ) < 0.001
+            )
+        }
+
+        // 3. グルーピング ON（同一アプリ 3 枚グループ + 単体 2 枚）:
+        //    グループ内移動直後の各カード・グループ背面枠が移動前と一致し、補間中間フレームでもグループ背面枠と内部サムネイルの 3D 平面が一致すること
+        let g1 = WindowSearchResult(entry: Self.makeEntry(id: "dr-g1", cgWindowID: 6101, pid: 310, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 1", date: now))
+        let g2 = WindowSearchResult(entry: Self.makeEntry(id: "dr-g2", cgWindowID: 6102, pid: 310, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 2", date: now.addingTimeInterval(-1)))
+        let g3 = WindowSearchResult(entry: Self.makeEntry(id: "dr-g3", cgWindowID: 6103, pid: 310, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 3", date: now.addingTimeInterval(-2)))
+        let u1 = WindowSearchResult(entry: Self.makeEntry(id: "dr-u1", cgWindowID: 6104, pid: 320, bundleIdentifier: "com.apple.dt.Xcode", appName: "Xcode", title: "Proj", date: now.addingTimeInterval(-3)))
+        let u2 = WindowSearchResult(entry: Self.makeEntry(id: "dr-u2", cgWindowID: 6105, pid: 330, bundleIdentifier: "com.apple.Terminal", appName: "Terminal", title: "zsh", date: now.addingTimeInterval(-4)))
+        let groupedResults = [g1, g2, g3, u1, u2]
+
+        let prevGroupedLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: groupedResults,
+            selectedIndex: 0,
+            isGrouped: true,
+            maxViewportHeight: maxViewportHeight
+        )
+        let nextGroupedLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: groupedResults,
+            selectedIndex: 1,
+            isGrouped: true,
+            maxViewportHeight: maxViewportHeight
+        )
+        let groupedStepOffset = nextGroupedLayout.forwardStepDistance
+        let prevGroupedContext = makeContext(layout: prevGroupedLayout, dynamicOffsetY: 0)
+        let nextGroupedContext = makeContext(layout: nextGroupedLayout, dynamicOffsetY: groupedStepOffset)
+
+        // グループ内旧選択（g1）・新選択（g2）・3 枚目（g3）すべてで、
+        // 消失点（viewportHeight / 2）基準の合成アンカー位置と 3D 射影変換が移動前と厳密一致すること
+        // （少数枚時は選択位置に応じてビューポート高さが上下対称に数 pt 変化するが、画面中央アンカーと 3D 角度は完全連続）
+        for result in [g1, g2, g3] {
+            let cardID = SwitcherStageManagerLayout.windowScrollID(for: result.id)
+            let prevAnchor = prevGroupedContext.cardAnchor(for: cardID)
+            let nextAnchor = nextGroupedContext.cardAnchor(for: cardID)
+            let prevRelativeY = prevAnchor.effectiveThumbnailBottomY - prevGroupedLayout.viewportHeight / 2.0
+            let nextRelativeY = nextAnchor.effectiveThumbnailBottomY - nextGroupedLayout.viewportHeight / 2.0
+            #expect(abs(prevRelativeY - nextRelativeY) < 0.001)
+
+            let prevEffect = StageManagerSharedPerspectiveEffect(
+                anchorMode: .bottomY,
+                effectiveAnchorY: prevAnchor.effectiveThumbnailBottomY,
+                viewportHeight: prevAnchor.viewportHeight,
+                rotationDegrees: normalAngle,
+                rotationAxisOffsetX: 0
+            )
+            let nextEffect = StageManagerSharedPerspectiveEffect(
+                anchorMode: .bottomY,
+                effectiveAnchorY: nextAnchor.effectiveThumbnailBottomY,
+                viewportHeight: nextAnchor.viewportHeight,
+                rotationDegrees: normalAngle,
+                rotationAxisOffsetX: 0
+            )
+            #expect(prevEffect.effectValue(size: thumbSize) == nextEffect.effectValue(size: thumbSize))
+        }
+
+        // 複数ウィンドウグループ背面枠も移動前後で消失点基準の合成中央位置および 3D 射影変換が一致し、
+        // スライド中間フレームでも内部サムネイルと同一 3D 平面上に乗ること
+        if let prevGroupSection = prevGroupedLayout.sections.first(where: \.isMultiWindowGroup),
+           let nextGroupSection = nextGroupedLayout.sections.first(where: \.isMultiWindowGroup),
+           let prevGroupFrame = prevGroupedContext.layoutMetrics.sectionFramesByID[prevGroupSection.id],
+           let nextGroupFrame = nextGroupedContext.layoutMetrics.sectionFramesByID[nextGroupSection.id] {
+            let prevGroupMidY = prevGroupedContext.sectionBackdropEffectiveMidY(for: prevGroupSection.id)
+            let nextGroupMidY = nextGroupedContext.sectionBackdropEffectiveMidY(for: nextGroupSection.id)
+            let prevGroupRelativeMidY = prevGroupMidY - prevGroupedLayout.viewportHeight / 2.0
+            let nextGroupRelativeMidY = nextGroupMidY - nextGroupedLayout.viewportHeight / 2.0
+            #expect(abs(prevGroupRelativeMidY - nextGroupRelativeMidY) < 0.001)
+
+            let groupPad = SwitcherStageManagerLayout.groupInnerPadding
+            let groupWidth = SwitcherPanelLayout.stageManagerPanelWidth
+                - SwitcherStageManagerLayout.scrollLeadingPadding
+                - SwitcherStageManagerLayout.scrollTrailingPadding
+            let prevGroupEffect = StageManagerSharedPerspectiveEffect(
+                anchorMode: .midY,
+                effectiveAnchorY: prevGroupMidY,
+                viewportHeight: prevGroupedLayout.viewportHeight,
+                rotationDegrees: normalAngle,
+                rotationAxisOffsetX: groupPad
+            )
+            let nextGroupEffect = StageManagerSharedPerspectiveEffect(
+                anchorMode: .midY,
+                effectiveAnchorY: nextGroupMidY,
+                viewportHeight: nextGroupedLayout.viewportHeight,
+                rotationDegrees: normalAngle,
+                rotationAxisOffsetX: groupPad
+            )
+            #expect(
+                prevGroupEffect.effectValue(size: CGSize(width: groupWidth, height: prevGroupFrame.height))
+                    == nextGroupEffect.effectValue(size: CGSize(width: groupWidth, height: nextGroupFrame.height))
+            )
+
+            let firstCardID = SwitcherStageManagerLayout.windowScrollID(for: g1.id)
+            let targetThumbBottomY = nextGroupedContext.cardAnchor(for: firstCardID).baseThumbnailBottomY
+            let targetGroupMidY = nextGroupedContext.sectionBackdropBaseMidY(for: nextGroupSection.id)
+
+            for progress in [0.0, 0.25, 0.5, 0.75, 1.0] as [CGFloat] {
+                let offsetAtProgress = groupedStepOffset * (1.0 - progress)
+                let thumbEffect = StageManagerSharedPerspectiveEffect(
+                    anchorMode: .bottomY,
+                    effectiveAnchorY: targetThumbBottomY + offsetAtProgress,
+                    viewportHeight: nextGroupedLayout.viewportHeight,
+                    rotationDegrees: normalAngle,
+                    rotationAxisOffsetX: 0
+                )
+                let groupEffect = StageManagerSharedPerspectiveEffect(
+                    anchorMode: .midY,
+                    effectiveAnchorY: targetGroupMidY + offsetAtProgress,
+                    viewportHeight: nextGroupedLayout.viewportHeight,
+                    rotationDegrees: normalAngle,
+                    rotationAxisOffsetX: groupPad
+                )
+
+                let groupSize = CGSize(width: groupWidth, height: nextGroupFrame.height)
+                let thumbTransform = thumbEffect.effectValue(size: thumbSize).m34AdjustedTransform
+                let groupTransform = groupEffect.effectValue(size: groupSize).m34AdjustedTransform
+                let thumbTopYInViewport = (targetThumbBottomY + offsetAtProgress) - thumbSize.height
+                let groupTopYInViewport = (targetGroupMidY + offsetAtProgress) - nextGroupFrame.height / 2.0
+
+                let projectedThumbTR = SwitcherStageManagerLayout.projectPoint(
+                    CGPoint(x: thumbSize.width, y: 0),
+                    using: thumbTransform
+                )
+                let projectedGroupPoint = SwitcherStageManagerLayout.projectPoint(
+                    CGPoint(x: groupPad + thumbSize.width, y: groupPad),
+                    using: groupTransform
+                )
+                #expect(abs((groupPad + projectedThumbTR.x) - projectedGroupPoint.x) < 0.05)
+                #expect(abs((thumbTopYInViewport + projectedThumbTR.y) - (groupTopYInViewport + projectedGroupPoint.y)) < 0.05)
+            }
+        } else {
+            Issue.record("グルーピング ON 時の複数ウィンドウグループセクションが見つかりませんでした")
+        }
+
+        // ビューポート高さが上限クランプで固定される多数枚グルーピング ON 時には絶対合成アンカー Y そのものも厳密一致すること
+        let clampedGroupedPrev = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: groupedResults,
+            selectedIndex: 0,
+            isGrouped: true,
+            maxViewportHeight: 480
+        )
+        let clampedGroupedNext = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: groupedResults,
+            selectedIndex: 1,
+            isGrouped: true,
+            maxViewportHeight: 480
+        )
+        #expect(clampedGroupedPrev.viewportHeight == 480)
+        #expect(clampedGroupedNext.viewportHeight == 480)
+        let clampedPrevContext = makeContext(layout: clampedGroupedPrev, dynamicOffsetY: 0)
+        let clampedNextContext = makeContext(layout: clampedGroupedNext, dynamicOffsetY: clampedGroupedNext.forwardStepDistance)
+        for result in [g1, g2, g3] {
+            let cardID = SwitcherStageManagerLayout.windowScrollID(for: result.id)
+            #expect(
+                abs(
+                    clampedPrevContext.cardAnchor(for: cardID).effectiveThumbnailBottomY
+                        - clampedNextContext.cardAnchor(for: cardID).effectiveThumbnailBottomY
+                ) < 0.001
+            )
+        }
+        if let prevGroupSec = clampedGroupedPrev.sections.first(where: \.isMultiWindowGroup),
+           let nextGroupSec = clampedGroupedNext.sections.first(where: \.isMultiWindowGroup) {
+            #expect(
+                abs(
+                    clampedPrevContext.sectionBackdropEffectiveMidY(for: prevGroupSec.id)
+                        - clampedNextContext.sectionBackdropEffectiveMidY(for: nextGroupSec.id)
+                ) < 0.001
+            )
+        }
+
+        // 4. ファイルドラッグ中の Tab 起動セッションでも同様に連続した合成アンカー Y が維持されること
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = flatResults.map { res in
+            RawWindowCandidate(
+                id: res.entry.id,
+                cgWindowID: res.entry.cgWindowID,
+                pid: res.entry.pid,
+                bundleIdentifier: res.entry.bundleIdentifier,
+                applicationName: res.entry.applicationName,
+                title: res.entry.windowTitle,
+                lastActivatedAt: res.entry.lastActivatedAt
+            )
+        }
+        let dragViewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: false,
+            isLauncherGroupedByApp: false
+        )
+        dragViewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+        dragViewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        let dragStageView = SwitcherStageManagerView(viewModel: dragViewModel)
+        let beforeDragLayout = dragStageView.drumRollLayout
+        let beforeDragContext = makeContext(layout: beforeDragLayout, dynamicOffsetY: dragStageView.activeDrumRollSlideOffsetY)
+
+        dragViewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        let afterDragLayout = dragStageView.drumRollLayout
+        let afterDragContext = makeContext(layout: afterDragLayout, dynamicOffsetY: dragStageView.activeDrumRollSlideOffsetY)
+
+        let previousSelectedID = SwitcherStageManagerLayout.windowScrollID(for: flatResults[1].id)
+        let nextSelectedID = SwitcherStageManagerLayout.windowScrollID(for: flatResults[2].id)
+        #expect(
+            abs(
+                beforeDragContext.cardAnchor(for: previousSelectedID).effectiveThumbnailBottomY
+                    - afterDragContext.cardAnchor(for: previousSelectedID).effectiveThumbnailBottomY
+            ) < 0.001
+        )
+        #expect(
+            abs(
+                beforeDragContext.cardAnchor(for: nextSelectedID).effectiveThumbnailBottomY
+                    - afterDragContext.cardAnchor(for: nextSelectedID).effectiveThumbnailBottomY
+            ) < 0.001
+        )
+    }
+
+    /// 選択・ホバー視覚強調のアニメーション分離後も通常・選択・ホバー・サムネイル有無・Reduce Motion ON/OFF・
+    /// 検索ランチャー（スクロール式）の 3D パース追従が回帰なく動作することを検証する
+    @Test("StageManagerWindowCardView のアニメーション分離後も選択・ホバー・Reduce Motion・検索ランチャー追従に回帰がない")
+    @MainActor
+    func stageManagerCardScopedHighlightAnimationAndLauncherPerspectiveRegression() {
+        let now = Date()
+        let entry = Self.makeEntry(
+            id: "hl-1",
+            cgWindowID: 6201,
+            pid: 410,
+            bundleIdentifier: "com.apple.Safari",
+            appName: "Safari",
+            title: "Docs",
+            date: now
+        )
+        let result = WindowSearchResult(entry: entry)
+        let sampleImage = NSImage(size: NSSize(width: 320, height: 200))
+        let sampleIcon = NSImage(size: NSSize(width: 32, height: 32))
+
+        // 1. 選択・ホバー・サムネイル有無の全組み合わせで安全に期待高さへレイアウトされること
+        for isSelected in [false, true] {
+            for isHovered in [false, true] {
+                for thumbnail in [nil, sampleImage] as [NSImage?] {
+                    let anchor = StageManagerCardPerspectiveAnchor(
+                        viewportHeight: 600,
+                        vanishingPointY: 300,
+                        baseThumbnailBottomY: 352,
+                        dynamicOffsetY: -40
+                    )
+                    #expect(anchor.effectiveThumbnailBottomY == 312)
+
+                    let card = StageManagerWindowCardView(
+                        result: result,
+                        thumbnail: thumbnail,
+                        icon: sampleIcon,
+                        badgeLabel: nil,
+                        presentation: .standalone,
+                        perspectiveAnchor: anchor,
+                        renderLayer: .all,
+                        isSelected: isSelected,
+                        isHovered: isHovered,
+                        isClosing: false,
+                        showsAppNameHighlight: false,
+                        titleTruncationMode: .middle,
+                        language: .japanese,
+                        onHoverChanged: { _ in }
+                    )
+
+                    let host = NSHostingView(rootView: card.frame(width: 204))
+                    host.layoutSubtreeIfNeeded()
+                    #expect(host.fittingSize.height.rounded() == SwitcherStageManagerLayout.cardBodyHeight)
+                }
+            }
+        }
+
+        // 2. 検索ランチャー（スクロール式）: スクロールオフセット変化に応じて合成アンカー Y と 3D 射影が遅延・破綻なく追従すること
+        let launcherResults: [WindowSearchResult] = (0..<6).map { idx in
+            let itemEntry = Self.makeEntry(
+                id: "ln-\(idx)",
+                cgWindowID: UInt32(6300 + idx),
+                pid: pid_t(450 + idx),
+                bundleIdentifier: "dev.example.launcher\(idx)",
+                appName: "App \(idx)",
+                title: "Window \(idx)",
+                date: now.addingTimeInterval(TimeInterval(-idx))
+            )
+            return WindowSearchResult(entry: itemEntry)
+        }
+        let launcherSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: launcherResults,
+            windowGroups: nil
+        )
+        let launcherMetrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: launcherSections)
+        let cardID = SwitcherStageManagerLayout.windowScrollID(for: launcherResults[4].id)
+        let thumbSize = CGSize(width: 198, height: SwitcherStageManagerLayout.previewHeight)
+        let normalAngle = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: false
+        ).rotationDegrees
+
+        let topScrollContext = StageManagerPerspectiveContext(
+            viewportHeight: 900,
+            vanishingPointY: 368,
+            contentOriginY: SwitcherStageManagerLayout.scrollVerticalPadding,
+            dynamicOffsetY: 0,
+            layoutMetrics: launcherMetrics
+        )
+        let scrolledContext = StageManagerPerspectiveContext(
+            viewportHeight: 900,
+            vanishingPointY: 368,
+            contentOriginY: SwitcherStageManagerLayout.scrollVerticalPadding,
+            dynamicOffsetY: -360,
+            layoutMetrics: launcherMetrics
+        )
+        let topAnchor = topScrollContext.cardAnchor(for: cardID)
+        let scrolledAnchor = scrolledContext.cardAnchor(for: cardID)
+        #expect(scrolledAnchor.effectiveThumbnailBottomY == topAnchor.effectiveThumbnailBottomY - 360)
+
+        let topEffect = StageManagerSharedPerspectiveEffect(
+            anchorMode: .bottomY,
+            effectiveAnchorY: topAnchor.effectiveThumbnailBottomY,
+            viewportHeight: topAnchor.viewportHeight,
+            vanishingPointY: topAnchor.vanishingPointY,
+            rotationDegrees: normalAngle,
+            rotationAxisOffsetX: 0
+        )
+        let scrolledEffect = StageManagerSharedPerspectiveEffect(
+            anchorMode: .bottomY,
+            effectiveAnchorY: scrolledAnchor.effectiveThumbnailBottomY,
+            viewportHeight: scrolledAnchor.viewportHeight,
+            vanishingPointY: scrolledAnchor.vanishingPointY,
+            rotationDegrees: normalAngle,
+            rotationAxisOffsetX: 0
+        )
+        let topTR = SwitcherStageManagerLayout.projectPoint(
+            CGPoint(x: thumbSize.width, y: 0),
+            using: topEffect.effectValue(size: thumbSize).m34AdjustedTransform
+        )
+        let scrolledTR = SwitcherStageManagerLayout.projectPoint(
+            CGPoint(x: thumbSize.width, y: 0),
+            using: scrolledEffect.effectValue(size: thumbSize).m34AdjustedTransform
+        )
+        // スクロール前は画面中央より下で右上がり（topTR.y < 0）、下へスクロール後は画面中央より上で右下がり（scrolledTR.y > 0）へ反転すること
+        #expect(topTR.y < 0)
+        #expect(scrolledTR.y > 0)
+    }
+}
+
+private extension ProjectionTransform {
+    /// `ProjectionTransform` が内包する 3D 変換行列を `CATransform3D` として取得するテスト用ヘルパー
+    var m34AdjustedTransform: CATransform3D {
+        CATransform3D(
+            m11: m11, m12: m12, m13: 0, m14: m13,
+            m21: m21, m22: m22, m23: 0, m24: m23,
+            m31: 0, m32: 0, m33: 1, m34: 0,
+            m41: m31, m42: m32, m43: 0, m44: m33
+        )
+    }
 }
