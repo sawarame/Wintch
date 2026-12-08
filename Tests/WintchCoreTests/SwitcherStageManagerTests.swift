@@ -2661,4 +2661,232 @@ struct SwitcherStageManagerTests {
         // 検索バー＋2枚グループ基本高さに対して、3D 突き出し分の追加下余白込みの高さが確保されていること
         #expect(fittedHeight >= baseMinHeight + groupExtraBottom)
     }
+
+    /// 通常スイッチャーおよび検索ランチャーにおけるスポットライト横帯ハイライトのジオメトリ・表示判定・上下ソフトフェードを検証する
+    @Test("ステージマネージャ型のスポットライト横帯ジオメトリ算出（通常中央固定・ランチャー単体／グループ追従・非表示条件・上下フェード）が仕様通り動作する")
+    func stageManagerSpotlightGeometryPureLogic() {
+        // インジケーター領域の高さは 1 カードスロット（114pt・上下追加余白なし）
+        #expect(SwitcherStageManagerLayout.spotlightVerticalPadding == 0)
+        #expect(SwitcherStageManagerLayout.spotlightHeight == SwitcherStageManagerLayout.cardBodyHeight)
+        #expect(SwitcherStageManagerLayout.spotlightHeight == 114)
+
+        let now = Date()
+        let s1 = WindowSearchResult(entry: Self.makeEntry(id: "sp-s1", cgWindowID: 5001, pid: 51, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 1", date: now))
+        let s2 = WindowSearchResult(entry: Self.makeEntry(id: "sp-s2", cgWindowID: 5002, pid: 51, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 2", date: now.addingTimeInterval(-1)))
+        let s3 = WindowSearchResult(entry: Self.makeEntry(id: "sp-s3", cgWindowID: 5003, pid: 51, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Tab 3", date: now.addingTimeInterval(-2)))
+        let x1 = WindowSearchResult(entry: Self.makeEntry(id: "sp-x1", cgWindowID: 5004, pid: 52, bundleIdentifier: "com.apple.dt.Xcode", appName: "Xcode", title: "Project", date: now.addingTimeInterval(-3)))
+
+        // 1. 通常スイッチャー（ドラムロール式）: 候補 0 件時は非表示（nil）
+        #expect(SwitcherStageManagerLayout.drumRollSpotlightGeometry(for: .empty) == nil)
+
+        // 1 件・複数件・グルーピング ON・上限クランプ時いずれもビューポート縦中央固定で 1 カード分の高さになること
+        let singleDrumRoll = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: [s1],
+            selectedIndex: 0,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        let singleSpotlight = SwitcherStageManagerLayout.drumRollSpotlightGeometry(for: singleDrumRoll)
+        #expect(singleSpotlight?.height == SwitcherStageManagerLayout.spotlightHeight)
+        #expect(singleSpotlight?.centerY == singleDrumRoll.viewportHeight / 2.0)
+        #expect(singleSpotlight?.topY == (singleDrumRoll.viewportHeight - SwitcherStageManagerLayout.spotlightHeight) / 2.0)
+        #expect(singleSpotlight?.bottomY == (singleDrumRoll.viewportHeight + SwitcherStageManagerLayout.spotlightHeight) / 2.0)
+
+        let groupedDrumRoll = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: [s1, s2, s3, x1],
+            selectedIndex: 1,
+            isGrouped: true,
+            maxViewportHeight: 852
+        )
+        let groupedDrumRollSpotlight = SwitcherStageManagerLayout.drumRollSpotlightGeometry(for: groupedDrumRoll)
+        #expect(groupedDrumRollSpotlight?.height == SwitcherStageManagerLayout.spotlightHeight)
+        #expect(groupedDrumRollSpotlight?.centerY == groupedDrumRoll.viewportHeight / 2.0)
+
+        // 2. 検索ランチャー（スクロール式）: 空配列および負インデックス時は非表示（nil）
+        #expect(SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: [], selectedIndex: 0) == nil)
+
+        let results = [s1, s2, s3, x1]
+        let flatSections = SwitcherStageManagerLayout.buildSections(windowResults: results, windowGroups: nil)
+        #expect(SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: flatSections, selectedIndex: -1) == nil)
+
+        // グルーピング OFF: 各インデックスの中心 Y が厳密に 1 ステップずつ増加すること
+        for idx in results.indices {
+            let spotlight = SwitcherStageManagerLayout.launcherSpotlightGeometry(
+                sections: flatSections,
+                selectedIndex: idx
+            )
+            let expectedCenterY = SwitcherStageManagerLayout.scrollVerticalPadding
+                + CGFloat(idx) * SwitcherStageManagerLayout.defaultCardStepDistance
+                + SwitcherStageManagerLayout.cardBodyHeight / 2.0
+            #expect(spotlight?.height == SwitcherStageManagerLayout.spotlightHeight)
+            #expect(spotlight?.centerY == expectedCenterY)
+            #expect(spotlight?.topY == expectedCenterY - SwitcherStageManagerLayout.spotlightHeight / 2.0)
+        }
+
+        // グルーピング ON: 3 枚展開グループ内の先頭・中間・末尾および後続単体カードそれぞれで 1 枚分の正確な中心 Y が算出されること
+        let groups = WindowAppGrouping.group(results)
+        let groupedSections = SwitcherStageManagerLayout.buildSections(windowResults: results, windowGroups: groups)
+        let groupStep = SwitcherStageManagerLayout.cardBodyHeight + SwitcherStageManagerLayout.groupCardSpacing
+
+        let g0 = SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: groupedSections, selectedIndex: 0)
+        let g1 = SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: groupedSections, selectedIndex: 1)
+        let g2 = SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: groupedSections, selectedIndex: 2)
+        let g3 = SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: groupedSections, selectedIndex: 3)
+
+        let expectedG0Center = SwitcherStageManagerLayout.scrollVerticalPadding
+            + SwitcherStageManagerLayout.groupInnerPadding
+            + SwitcherStageManagerLayout.cardBodyHeight / 2.0
+        #expect(g0?.height == SwitcherStageManagerLayout.spotlightHeight)
+        #expect(g0?.centerY == expectedG0Center)
+        #expect(g1?.centerY == expectedG0Center + groupStep)
+        #expect(g2?.centerY == expectedG0Center + groupStep * 2)
+
+        let groupTotalHeight = SwitcherStageManagerLayout.groupInnerPadding * 2
+            + SwitcherStageManagerLayout.cardBodyHeight * 3
+            + SwitcherStageManagerLayout.groupCardSpacing * 2
+        let expectedG3Center = SwitcherStageManagerLayout.scrollVerticalPadding
+            + groupTotalHeight
+            + SwitcherStageManagerLayout.sectionSpacing
+            + SwitcherStageManagerLayout.cardBodyHeight / 2.0
+        #expect(g3?.height == SwitcherStageManagerLayout.spotlightHeight)
+        #expect(g3?.centerY == expectedG3Center)
+
+        // 下部「アプリを起動」候補行の統一インデックス（ウィンドウ件数以上）では非表示（nil）となること
+        #expect(SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: groupedSections, selectedIndex: 4) == nil)
+        #expect(SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: groupedSections, selectedIndex: 5) == nil)
+
+        // 3. 検索ランチャー上下端ソフトフェード割合: 非スクロール時は 0、スクロール時は先頭カードおよびインジケーター上端（14pt）より外側に収まること
+        #expect(SwitcherStageManagerLayout.launcherScrollEdgeFadeFraction(viewportHeight: 700, isScrollable: false) == 0)
+        #expect(SwitcherStageManagerLayout.launcherScrollEdgeFadeFraction(viewportHeight: 0, isScrollable: true) == 0)
+        let fadeFraction = SwitcherStageManagerLayout.launcherScrollEdgeFadeFraction(viewportHeight: 700, isScrollable: true)
+        #expect(fadeFraction > 0)
+        let fadeHeightInPoints = CGFloat(fadeFraction) * 700
+        let firstFlatSpotlightTopY = (SwitcherStageManagerLayout.launcherSpotlightGeometry(sections: flatSections, selectedIndex: 0)?.topY) ?? -1
+        #expect(firstFlatSpotlightTopY == SwitcherStageManagerLayout.scrollVerticalPadding)
+        #expect(fadeHeightInPoints < firstFlatSpotlightTopY)
+    }
+
+    /// 通常スイッチャー・ドラッグ起動・検索ランチャー（ウィンドウ選択／アプリ起動候補選択／空状態）・ライト／ダーク双方でのスポットライト横帯制御とビュー構築を検証する
+    @Test("SwitcherStageManagerView の通常スイッチャー・検索ランチャー・空状態・アプリ起動候補選択・ライト／ダーク双方でスポットライト横帯が期待通りに制御・描画される")
+    @MainActor
+    func stageManagerSpotlightViewIntegrationAndRendering() {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "sv-s1", cgWindowID: 5101, pid: 61, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Docs", lastActivatedAt: now),
+            RawWindowCandidate(id: "sv-s2", cgWindowID: 5102, pid: 61, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Release", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "sv-x1", cgWindowID: 5103, pid: 62, bundleIdentifier: "com.apple.dt.Xcode", applicationName: "Xcode", title: "Wintch", lastActivatedAt: now.addingTimeInterval(-2))
+        ]
+        let installedAppService = MockInstalledAppService()
+        installedAppService.stubbedApps = [
+            LaunchableApp(
+                id: "/Applications/Notes.app",
+                displayName: "Notes",
+                alternateName: "メモ",
+                bundleIdentifier: "com.apple.Notes",
+                bundleURL: URL(fileURLWithPath: "/Applications/Notes.app")
+            ),
+            LaunchableApp(
+                id: "/Applications/SafariTech.app",
+                displayName: "Safari Technology Preview",
+                alternateName: "",
+                bundleIdentifier: "com.apple.SafariTechnologyPreview",
+                bundleURL: URL(fileURLWithPath: "/Applications/SafariTechnologyPreview.app")
+            )
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            installedAppService: installedAppService,
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: true,
+            isLauncherGroupedByApp: true
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+
+        // 1. 通常スイッチャー（グルーピング ON）: 縦中央固定のスポットライト横帯が有効で、ライト・ダーク双方で安全に描画できること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        let normalStageView = SwitcherStageManagerView(viewModel: viewModel)
+        let normalSpotlight = normalStageView.drumRollSpotlightGeometry
+        #expect(normalSpotlight != nil)
+        #expect(normalSpotlight?.height == SwitcherStageManagerLayout.spotlightHeight)
+        #expect(normalSpotlight?.centerY == normalStageView.drumRollLayout.viewportHeight / 2.0)
+
+        for scheme in [ColorScheme.light, .dark] {
+            let hosting = NSHostingView(
+                rootView: SwitcherStageManagerView(viewModel: viewModel)
+                    .environment(\.colorScheme, scheme)
+            )
+            hosting.layoutSubtreeIfNeeded()
+            #expect(hosting.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
+            #expect(hosting.fittingSize.height > 200)
+        }
+
+        // 2. ファイルドラッグ中の Tab 起動セッションでも同様に縦中央固定スポットライト横帯が有効であること
+        viewModel.cancel()
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        let dragStageView = SwitcherStageManagerView(viewModel: viewModel)
+        #expect(dragStageView.usesDrumRollLayout == true)
+        #expect(dragStageView.drumRollSpotlightGeometry != nil)
+
+        // 3. 検索ランチャー（グルーピング ON）: ウィンドウ選択中は選択カード位置へ追従し、アプリ起動候補選択中および空状態では非表示となること
+        viewModel.cancel()
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        let launcherStageView = SwitcherStageManagerView(viewModel: viewModel)
+        #expect(launcherStageView.drumRollSpotlightGeometry == nil)
+
+        let firstSpotlight = launcherStageView.launcherSpotlightGeometry(for: launcherStageView.sections)
+        #expect(firstSpotlight != nil)
+
+        // グループ内の 2 枚目（index 1）へ移動すると、1 カード＋グループ内間隔分だけ下へ追従すること
+        viewModel.moveSelection(.down)
+        #expect(viewModel.selectedIndex == 1)
+        let secondSpotlight = launcherStageView.launcherSpotlightGeometry(for: launcherStageView.sections)
+        #expect(secondSpotlight != nil)
+        if let firstSpotlight, let secondSpotlight {
+            let expectedDelta = SwitcherStageManagerLayout.cardBodyHeight + SwitcherStageManagerLayout.groupCardSpacing
+            #expect(secondSpotlight.centerY - firstSpotlight.centerY == expectedDelta)
+        }
+
+        // 検索絞り込みでウィンドウ候補（Safari 2 件）＋アプリ起動候補（Safari Technology Preview 1 件）を同時表示
+        viewModel.updateSearchQuery("Safari")
+        #expect(viewModel.displayedResults.count == 2)
+        #expect(viewModel.displayedAppResults.count == 1)
+        #expect(launcherStageView.launcherSpotlightGeometry(for: launcherStageView.sections) != nil)
+
+        // 下部「アプリを起動」候補行（index 2）へ移動するとスポットライト横帯が非表示（nil）になること
+        viewModel.moveSelection(.down)
+        viewModel.moveSelection(.down)
+        #expect(viewModel.selectedIndex == 2)
+        #expect(launcherStageView.launcherSpotlightGeometry(for: launcherStageView.sections) == nil)
+
+        // ウィンドウ候補 0 件（アプリ起動候補のみヒット）の場合も非表示（nil）であること
+        viewModel.updateSearchQuery("Notes")
+        #expect(viewModel.displayedResults.isEmpty)
+        #expect(viewModel.displayedAppResults.count == 1)
+        #expect(launcherStageView.launcherSpotlightGeometry(for: launcherStageView.sections) == nil)
+
+        // 検索不一致（空状態）の場合も非表示（nil）であること
+        viewModel.updateSearchQuery("no-match-xyz")
+        #expect(viewModel.emptyState != nil)
+        #expect(launcherStageView.launcherSpotlightGeometry(for: launcherStageView.sections) == nil)
+
+        // 4. StageManagerSpotlightHighlightView 単体がライト／ダーク双方で期待高さにレイアウトされること
+        for scheme in [ColorScheme.light, .dark] {
+            let spotlightHosting = NSHostingView(
+                rootView: StageManagerSpotlightHighlightView()
+                    .frame(width: SwitcherPanelLayout.stageManagerPanelWidth)
+                    .environment(\.colorScheme, scheme)
+            )
+            spotlightHosting.layoutSubtreeIfNeeded()
+            #expect(spotlightHosting.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
+            #expect(spotlightHosting.fittingSize.height.rounded() == SwitcherStageManagerLayout.spotlightHeight)
+        }
+    }
 }
