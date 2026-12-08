@@ -1898,4 +1898,123 @@ struct SwitcherStageManagerTests {
         #expect(captureHost.fittingSize.height.rounded() == SwitcherStageManagerLayout.cardBodyHeight)
         #expect(overlayHost.fittingSize.height.rounded() == SwitcherStageManagerLayout.cardBodyHeight)
     }
+
+    /// ドラムロールのスムーズスクロールが OS の「視差効果を減らす」設定に依存せず有効化され、初期表示・モード切替・1 件以下・方向 0 時は即時リセットされることを検証する
+    @Test("ステージマネージャ型のドラムロールスライドとフェード遷移が通常起動・ドラッグ起動で常時有効化され、対象外条件では即時リセットされる")
+    @MainActor
+    func stageManagerDrumRollSmoothScrollPolicyAndImmediateResetConditions() async {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedReduceMotionEnabled = true
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "w1", cgWindowID: 1201, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "One", lastActivatedAt: now),
+            RawWindowCandidate(id: "w2", cgWindowID: 1202, pid: 20, bundleIdentifier: "com.apple.dt.Xcode", applicationName: "Xcode", title: "Two", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "w3", cgWindowID: 1203, pid: 30, bundleIdentifier: "com.apple.Terminal", applicationName: "Terminal", title: "Three", lastActivatedAt: now.addingTimeInterval(-2))
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: false,
+            isLauncherGroupedByApp: false
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+        let stageView = SwitcherStageManagerView(viewModel: viewModel)
+
+        // 1. 初期表示時（selectionStepSequence == 0）はスライドせず即時配置されること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.selectionStepSequence == 0)
+        #expect(viewModel.lastSelectionStepDirection == 0)
+        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: viewModel.selectionStepSequence) == false)
+        #expect(stageView.activeDrumRollSlideOffsetY == 0)
+        #expect(stageView.activeDrumRollTransition == nil)
+        stageView.triggerDrumRollSlide(forSequence: 0)
+        #expect(viewModel.drumRollSlideOffsetY == 0)
+        #expect(viewModel.drumRollTransition == nil)
+        #expect(viewModel.drumRollTransitionProgress == 1.0)
+
+        // 2. 通常起動の Tab（次へ）移動では、視差効果を減らす設定に依存せずスライドおよび退場・登場フェードが適用され復帰完了すること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.selectionStepSequence == 1)
+        #expect(viewModel.lastSelectionStepDirection == 1)
+        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: viewModel.selectionStepSequence) == true)
+        #expect(stageView.activeDrumRollSlideOffsetY == SwitcherStageManagerLayout.defaultCardStepDistance)
+        #expect(stageView.activeDrumRollTransition?.exitingEdge == .top)
+        #expect(stageView.activeDrumRollTransition?.exitingCard?.result.entry.id == "w1")
+        #expect(stageView.activeDrumRollTransition?.enteringWindowID == "w1")
+
+        stageView.triggerDrumRollSlide(forSequence: viewModel.selectionStepSequence)
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(viewModel.drumRollSlideOffsetY == 0)
+        #expect(viewModel.drumRollTransitionProgress == 1.0)
+
+        // 3. 静止状態からの Shift+Tab（前へ）移動でも下方向スライドと下端退場・上端登場フェードが適用されること
+        viewModel.resetDrumRollSlideOffset()
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
+        #expect(viewModel.lastSelectionStepDirection == -1)
+        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: viewModel.selectionStepSequence) == true)
+        #expect(stageView.activeDrumRollSlideOffsetY == -SwitcherStageManagerLayout.defaultCardStepDistance)
+        #expect(stageView.activeDrumRollTransition?.exitingEdge == .bottom)
+
+        // 4. ファイルドラッグ中の Tab 起動セッションでも同様にドラムロールのスライドおよびフェードが適用されること
+        viewModel.cancel()
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        #expect(viewModel.isDragSessionForCurrentPresentation == true)
+        #expect(stageView.usesDrumRollLayout == true)
+        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: viewModel.selectionStepSequence) == false)
+
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: viewModel.selectionStepSequence) == true)
+        #expect(stageView.activeDrumRollSlideOffsetY == SwitcherStageManagerLayout.defaultCardStepDistance)
+        #expect(stageView.activeDrumRollTransition?.exitingEdge == .top)
+
+        // 5. 移動方向が 0 のときは sequence > 0 でも即時リセットされること
+        viewModel.cancel()
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        _ = viewModel.beginDrumRollSlideOffset(SwitcherStageManagerLayout.defaultCardStepDistance)
+        #expect(viewModel.lastSelectionStepDirection == 0)
+        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: 1) == false)
+        stageView.triggerDrumRollSlide(forSequence: 1)
+        #expect(viewModel.drumRollSlideOffsetY == 0)
+        #expect(viewModel.drumRollTransition == nil)
+        #expect(viewModel.drumRollTransitionProgress == 1.0)
+
+        // 6. 検索ランチャーモードではドラムロール対象外として即時リセットされること
+        viewModel.cancel()
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        #expect(stageView.usesDrumRollLayout == false)
+        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: 1) == false)
+        _ = viewModel.beginDrumRollSlideOffset(SwitcherStageManagerLayout.defaultCardStepDistance)
+        stageView.triggerDrumRollSlide(forSequence: 1)
+        #expect(viewModel.drumRollSlideOffsetY == 0)
+        #expect(viewModel.drumRollTransition == nil)
+
+        // 7. 候補 1 件以下のときは通常スイッチャーでも即時リセットされること
+        viewModel.cancel()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "only-1", cgWindowID: 1299, pid: 99, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Single", lastActivatedAt: now)
+        ]
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.displayedResults.count == 1)
+        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: 1) == false)
+        _ = viewModel.beginDrumRollSlideOffset(SwitcherStageManagerLayout.defaultCardStepDistance)
+        stageView.triggerDrumRollSlide(forSequence: 1)
+        #expect(viewModel.drumRollSlideOffsetY == 0)
+        #expect(viewModel.drumRollTransition == nil)
+
+        // 8. 対象外の既存挙動（Reduce Motion ON 時の 3D パース角度 14° 維持）が変わっていないこと
+        let reducedVisual = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: true,
+            isHovered: false,
+            reduceMotion: true
+        )
+        #expect(reducedVisual.rotationDegrees == 14)
+        #expect(reducedVisual.scale == 1.0)
+    }
 }
