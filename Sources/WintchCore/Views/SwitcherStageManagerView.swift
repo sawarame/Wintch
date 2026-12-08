@@ -946,10 +946,8 @@ public struct SwitcherStageManagerView: View {
                             }
                             .modifier(
                                 StageManagerSharedPerspectiveEffect(
-                                    anchorReference: .midY(
-                                        perspectiveContext.sectionBackdropBaseMidY(for: section.id)
-                                    ),
-                                    dynamicOffsetY: perspectiveContext.dynamicOffsetY,
+                                    anchorMode: .midY,
+                                    effectiveAnchorY: perspectiveContext.sectionBackdropEffectiveMidY(for: section.id),
                                     viewportHeight: perspectiveContext.viewportHeight,
                                     vanishingPointY: perspectiveContext.vanishingPointY,
                                     rotationDegrees: groupRotationDegrees,
@@ -1349,7 +1347,7 @@ private struct StageManagerScrollOffsetObserverView: NSViewRepresentable {
 }
 
 /// ステージマネージャ型一覧の共通消失点 3D 射影に必要なビューポート座標コンテキスト
-private struct StageManagerPerspectiveContext: Equatable, Sendable {
+internal struct StageManagerPerspectiveContext: Equatable, Sendable {
     /// 共通消失点の既定基準およびクランプ基準となる高さ（ポイント）
     let viewportHeight: CGFloat
     /// 任意の共通消失点 Y 座標（ビューポート上端基準・nil の場合は `viewportHeight / 2.0` を使用）
@@ -1413,6 +1411,13 @@ private struct StageManagerPerspectiveContext: Equatable, Sendable {
             .map { contentOriginY + $0.midY }
             ?? resolvedVanishingPointY
     }
+
+    /// 指定セクション ID に対応するグループ背面枠の合成済み縦中央 Y 座標（ビューポート上端基準）を返す
+    /// - Parameter sectionID: 対象セクションの一意識別子
+    /// - Returns: 静的縦中央 Y 座標へ動的オフセットを加算した合成済み縦中央 Y 座標（ポイント）
+    func sectionBackdropEffectiveMidY(for sectionID: String) -> CGFloat {
+        sectionBackdropBaseMidY(for: sectionID) + dynamicOffsetY
+    }
 }
 
 /// 個別ウィンドウカードのサムネイル層へ渡す共通消失点 3D 射影アンカー情報
@@ -1425,6 +1430,11 @@ internal struct StageManagerCardPerspectiveAnchor: Equatable, Sendable {
     let baseThumbnailBottomY: CGFloat
     /// ドラムロールスライド中またはスクロール中の動的垂直オフセット（ポイント）
     let dynamicOffsetY: CGFloat
+
+    /// 静的基準座標と動的オフセットを合成したビューポート上端基準のサムネイル下端 Y 座標（ポイント）
+    var effectiveThumbnailBottomY: CGFloat {
+        baseThumbnailBottomY + dynamicOffsetY
+    }
 
     /// カード射影アンカーを初期化する
     /// - Parameters:
@@ -1454,19 +1464,21 @@ internal struct StageManagerCardPerspectiveAnchor: Equatable, Sendable {
 }
 
 /// 共通消失点とした 1 点透視 3D 射影変換を適用するアニメーション対応 GeometryEffect
-private struct StageManagerSharedPerspectiveEffect: GeometryEffect {
-    /// 要素の縦位置参照方式
-    enum AnchorReference: Equatable {
+/// 基準位置と動的オフセットを合成したビューポート上端基準のアンカー Y 座標を `animatableData` として扱うことで、
+/// ドラムロール候補切替直後に基準座標だけ先行変化して 3D 角度がジャンプする現象を防ぎ、スライド移動と完全に同期させる
+internal struct StageManagerSharedPerspectiveEffect: GeometryEffect {
+    /// 合成済みアンカー Y 座標の要素内参照位置
+    internal enum AnchorMode: Equatable, Sendable {
         /// ビューポート上端基準の要素下端 Y 座標（アスペクト比で実描画高さが変わるサムネイル向け）
-        case bottomY(CGFloat)
+        case bottomY
         /// ビューポート上端基準の要素中心 Y 座標（グループ背面枠向け）
-        case midY(CGFloat)
+        case midY
     }
 
-    /// ビューポート上端基準の静的 Y 位置参照
-    let anchorReference: AnchorReference
-    /// ドラムロール移動中またはスクロール中の動的垂直オフセット（ポイント）
-    var dynamicOffsetY: CGFloat
+    /// 要素内の縦位置参照方式
+    let anchorMode: AnchorMode
+    /// ビューポート上端基準の合成済みアンカー Y 座標（`baseAnchorY + dynamicOffsetY`・ポイント）
+    var effectiveAnchorY: CGFloat
     /// 共通消失点の既定基準およびクランプ基準となる高さ（ポイント）
     let viewportHeight: CGFloat
     /// 任意の共通消失点 Y 座標（ビューポート上端基準・nil の場合は `viewportHeight / 2.0` を使用）
@@ -1476,46 +1488,74 @@ private struct StageManagerSharedPerspectiveEffect: GeometryEffect {
     /// 要素ローカル左端から共通回転軸までの水平オフセット（ポイント）
     let rotationAxisOffsetX: CGFloat
 
-    /// 共通消失点 3D 射影エフェクトを初期化する
+    /// 合成済みアンカー Y 座標を指定して共通消失点 3D 射影エフェクトを初期化する
     /// - Parameters:
-    ///   - anchorReference: 要素の縦位置参照方式
-    ///   - dynamicOffsetY: 動的垂直オフセット（ポイント）
+    ///   - anchorMode: 要素内の縦位置参照方式（`.bottomY` または `.midY`）
+    ///   - effectiveAnchorY: ビューポート上端基準の合成済みアンカー Y 座標（ポイント）
     ///   - viewportHeight: 基準高さ（ポイント）
     ///   - vanishingPointY: 任意の共通消失点 Y 座標（未指定時は `viewportHeight / 2.0`）
     ///   - rotationDegrees: Y 軸まわりの 3D 回転角度（度）
     ///   - rotationAxisOffsetX: 要素ローカル左端から共通回転軸までの水平オフセット（ポイント）
     init(
-        anchorReference: AnchorReference,
-        dynamicOffsetY: CGFloat,
+        anchorMode: AnchorMode,
+        effectiveAnchorY: CGFloat,
         viewportHeight: CGFloat,
         vanishingPointY: CGFloat? = nil,
         rotationDegrees: Double,
         rotationAxisOffsetX: CGFloat
     ) {
-        self.anchorReference = anchorReference
-        self.dynamicOffsetY = dynamicOffsetY
+        self.anchorMode = anchorMode
+        self.effectiveAnchorY = effectiveAnchorY
         self.viewportHeight = viewportHeight
         self.vanishingPointY = vanishingPointY
         self.rotationDegrees = rotationDegrees
         self.rotationAxisOffsetX = rotationAxisOffsetX
     }
 
-    /// ドラムロールのスライドアニメーションに毎フレーム追従させるアニメーションデータ
-    var animatableData: CGFloat {
-        get { dynamicOffsetY }
-        set { dynamicOffsetY = newValue }
+    /// 静的基準 Y 座標と動的オフセットから合成済みアンカー Y 座標を算出して初期化する
+    /// - Parameters:
+    ///   - anchorMode: 要素内の縦位置参照方式（`.bottomY` または `.midY`）
+    ///   - baseAnchorY: ビューポート上端基準の静的基準 Y 座標（ポイント）
+    ///   - dynamicOffsetY: ドラムロール移動中またはスクロール中の動的垂直オフセット（ポイント）
+    ///   - viewportHeight: 基準高さ（ポイント）
+    ///   - vanishingPointY: 任意の共通消失点 Y 座標（未指定時は `viewportHeight / 2.0`）
+    ///   - rotationDegrees: Y 軸まわりの 3D 回転角度（度）
+    ///   - rotationAxisOffsetX: 要素ローカル左端から共通回転軸までの水平オフセット（ポイント）
+    init(
+        anchorMode: AnchorMode,
+        baseAnchorY: CGFloat,
+        dynamicOffsetY: CGFloat,
+        viewportHeight: CGFloat,
+        vanishingPointY: CGFloat? = nil,
+        rotationDegrees: Double,
+        rotationAxisOffsetX: CGFloat
+    ) {
+        self.init(
+            anchorMode: anchorMode,
+            effectiveAnchorY: baseAnchorY + dynamicOffsetY,
+            viewportHeight: viewportHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: rotationDegrees,
+            rotationAxisOffsetX: rotationAxisOffsetX
+        )
     }
 
-    /// 対象要素の実描画サイズと現在位置から共通消失点 3D 射影変換を算出する
+    /// ドラムロールのスライド移動と毎フレーム同期させるビューポート上端基準の合成済みアンカー Y 座標
+    var animatableData: CGFloat {
+        get { effectiveAnchorY }
+        set { effectiveAnchorY = newValue }
+    }
+
+    /// 対象要素の実描画サイズと現在の合成済みアンカー Y 座標から共通消失点 3D 射影変換を算出する
     /// - Parameter size: 対象ビューの実際の描画サイズ
     /// - Returns: 適用する `ProjectionTransform`
     func effectValue(size: CGSize) -> ProjectionTransform {
         let elementCenterY: CGFloat
-        switch anchorReference {
-        case let .bottomY(baseBottomY):
-            elementCenterY = baseBottomY + dynamicOffsetY - size.height / 2.0
-        case let .midY(baseMidY):
-            elementCenterY = baseMidY + dynamicOffsetY
+        switch anchorMode {
+        case .bottomY:
+            elementCenterY = effectiveAnchorY - size.height / 2.0
+        case .midY:
+            elementCenterY = effectiveAnchorY
         }
 
         let transform3D = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
@@ -1683,6 +1723,21 @@ internal struct StageManagerWindowCardView: View {
         )
     }
 
+    /// 選択状態の視覚強調（枠線・スケルトン・タイトルカプセル）へ限定適用するアニメーション（視差効果を減らす設定時は無効）
+    private var selectionHighlightAnimation: Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.14)
+    }
+
+    /// ホバー状態の視覚強調（枠線）へ限定適用するアニメーション（視差効果を減らす設定時は無効）
+    private var hoverHighlightAnimation: Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.12)
+    }
+
+    /// ドロップシャドウ変化へスコープ限定で適用するアニメーション（視差効果を減らす設定時は無効）
+    private var shadowHighlightAnimation: Animation? {
+        reduceMotion ? nil : .easeOut(duration: isSelected ? 0.14 : 0.12)
+    }
+
     /// カードビューの本体構築
     var body: some View {
         let content = ZStack(alignment: .bottomLeading) {
@@ -1704,8 +1759,6 @@ internal struct StageManagerWindowCardView: View {
             maxHeight: SwitcherStageManagerLayout.cardBodyHeight,
             alignment: .bottomLeading
         )
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
 
         if renderLayer == .overlayOnly {
             content
@@ -1739,20 +1792,23 @@ internal struct StageManagerWindowCardView: View {
             .scaleEffect(visualState.scale, anchor: .leading)
             .modifier(
                 StageManagerSharedPerspectiveEffect(
-                    anchorReference: .bottomY(perspectiveAnchor.baseThumbnailBottomY),
-                    dynamicOffsetY: perspectiveAnchor.dynamicOffsetY,
+                    anchorMode: .bottomY,
+                    effectiveAnchorY: perspectiveAnchor.effectiveThumbnailBottomY,
                     viewportHeight: perspectiveAnchor.viewportHeight,
                     vanishingPointY: perspectiveAnchor.vanishingPointY,
                     rotationDegrees: visualState.rotationDegrees,
                     rotationAxisOffsetX: 0
                 )
             )
-            .shadow(
-                color: .black.opacity(isSelected ? 0.38 : 0.28),
-                radius: visualState.shadowRadius,
-                x: 2,
-                y: visualState.shadowYOffset
-            )
+            .animation(shadowHighlightAnimation) { content in
+                // スコープ限定アニメーションにより内側の 3D 射影エフェクトへ干渉せず、ドロップシャドウ変化のみを補間する
+                content.shadow(
+                    color: .black.opacity(isSelected ? 0.38 : 0.28),
+                    radius: visualState.shadowRadius,
+                    x: 2,
+                    y: visualState.shadowYOffset
+                )
+            }
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -1773,7 +1829,12 @@ internal struct StageManagerWindowCardView: View {
                 .frame(width: fittedSize.width, height: fittedSize.height)
                 .overlay { closingOverlay }
                 .clipShape(shape)
-                .overlay { thumbnailBorderOverlay(shape: shape) }
+                .overlay {
+                    // 枠線の選択・ホバー変化のみを 3D 射影エフェクトの内側で独立アニメーションさせる
+                    thumbnailBorderOverlay(shape: shape)
+                        .animation(selectionHighlightAnimation, value: isSelected)
+                        .animation(hoverHighlightAnimation, value: isHovered)
+                }
         } else {
             ZStack {
                 shape
@@ -1783,12 +1844,18 @@ internal struct StageManagerWindowCardView: View {
                     surface: .stageManager,
                     isOnSelectedBackground: isSelected
                 )
+                .animation(selectionHighlightAnimation, value: isSelected)
             }
             .frame(maxWidth: .infinity)
             .frame(height: SwitcherStageManagerLayout.previewHeight)
             .overlay { closingOverlay }
             .clipShape(shape)
-            .overlay { thumbnailBorderOverlay(shape: shape) }
+            .overlay {
+                // 枠線の選択・ホバー変化のみを 3D 射影エフェクトの内側で独立アニメーションさせる
+                thumbnailBorderOverlay(shape: shape)
+                    .animation(selectionHighlightAnimation, value: isSelected)
+                    .animation(hoverHighlightAnimation, value: isHovered)
+            }
         }
     }
 
@@ -1874,6 +1941,7 @@ internal struct StageManagerWindowCardView: View {
                 .strokeBorder(.white.opacity(isSelected ? 0.45 : 0.18), lineWidth: 0.75)
         }
         .shadow(color: .black.opacity(0.24), radius: 3.5, x: 0, y: 1.5)
+        .animation(selectionHighlightAnimation, value: isSelected)
     }
 }
 
