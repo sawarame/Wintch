@@ -492,7 +492,8 @@ public final class AppCoordinator {
                     mode: mode,
                     activateApp: self.switcherViewModel.shouldActivateAppForCurrentSession,
                     makeKeyWindow: self.switcherViewModel.shouldMakeKeyWindowForCurrentSession,
-                    verticalPlacement: self.switcherViewModel.panelVerticalPlacement
+                    verticalPlacement: self.switcherViewModel.panelVerticalPlacement,
+                    cornerRadius: self.switcherViewModel.panelCornerRadius
                 )
             case .inactive:
                 // ランチャーモードで Esc / トグル終了した場合のみ直前アプリへフォーカスを戻す

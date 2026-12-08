@@ -98,49 +98,115 @@ internal struct SwitcherGridRowModel: Identifiable {
     }
 }
 
+/// 固定グリッドの複数ウィンドウグループ背面枠の表示スタイル
+internal enum SwitcherGridGroupFrameStyle: Equatable, Sendable {
+    /// キャプチャ表示型向け（角丸 13pt・アクセント強調）
+    case capture
+    /// アイコン型向け（大型アイコン・macOS Command+Tab 風パネルに調和する大角丸 24pt・ニュートラルガラス調）
+    case icon
+}
+
 /// 固定グリッド（キャプチャ表示型・アイコン型）において、複数ウィンドウを持つアプリグループを
 /// 1 行単位で視覚的にまとめる背面コンテナ枠ビュー
 /// 行をまたいで分断されたグループは、前後行へ続く側の辺を開放エッジとして描画し連続性を示す
 struct SwitcherGridGroupFrameView: View {
+    /// 現在の環境カラースキーム
+    @Environment(\.colorScheme) private var colorScheme
+
     /// 描画対象の行内グループセグメント
     let segment: SwitcherGridGroupSegment
 
     /// 現在選択中のカード／タイルがこのグループに属しているため強調表示するかどうか
     let isHighlighted: Bool
 
-    /// 閉じた側のコーナー半径（カード／タイル角丸 10pt + インセット 3pt の同心角丸）
-    private static let closedCornerRadius: CGFloat = 13
+    /// 背面枠の視覚スタイル（既定値はキャプチャ表示型向けの `.capture`）
+    let style: SwitcherGridGroupFrameStyle
+
+    /// グループ背面枠ビューを初期化する
+    /// - Parameters:
+    ///   - segment: 描画対象の行内グループセグメント
+    ///   - isHighlighted: 現在選択中アイテムがこのグループに属する場合は true
+    ///   - style: 背面枠の視覚スタイル（既定値は `.capture`）
+    init(
+        segment: SwitcherGridGroupSegment,
+        isHighlighted: Bool,
+        style: SwitcherGridGroupFrameStyle = .capture
+    ) {
+        self.segment = segment
+        self.isHighlighted = isHighlighted
+        self.style = style
+    }
+
+    /// 閉じた側のコーナー半径
+    private var closedCornerRadius: CGFloat {
+        switch style {
+        case .capture:
+            // カード角丸 10pt + インセット 3pt の同心角丸
+            return 13
+        case .icon:
+            // 大型アイコンハイライト枠（22pt）とパネル外枠（30pt）に調和する大きめ連続角丸
+            return 24
+        }
+    }
 
     /// 開放エッジ側のコーナー半径（わずかな丸みを残しつつ次行・前行への連続性を示す）
-    private static let openCornerRadius: CGFloat = 2
+    private var openCornerRadius: CGFloat {
+        switch style {
+        case .capture:
+            return 2
+        case .icon:
+            return 4
+        }
+    }
 
     /// 枠線の太さ
     private var strokeLineWidth: CGFloat {
-        isHighlighted ? 1.5 : 1.0
+        switch style {
+        case .capture:
+            return isHighlighted ? 1.5 : 1.0
+        case .icon:
+            return isHighlighted ? 1.25 : 1.0
+        }
     }
 
     /// 背景コンテナの塗りつぶし色
     private var fillColor: Color {
-        isHighlighted
-            ? Color.accentColor.opacity(0.14)
-            : Color.primary.opacity(0.08)
+        switch style {
+        case .capture:
+            return isHighlighted
+                ? Color.accentColor.opacity(0.14)
+                : Color.primary.opacity(0.08)
+        case .icon:
+            if isHighlighted {
+                return Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.08)
+            }
+            return Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.045)
+        }
     }
 
     /// 外枠のストローク色
     private var strokeColor: Color {
-        isHighlighted
-            ? Color.accentColor.opacity(0.60)
-            : Color.primary.opacity(0.22)
+        switch style {
+        case .capture:
+            return isHighlighted
+                ? Color.accentColor.opacity(0.60)
+                : Color.primary.opacity(0.22)
+        case .icon:
+            if isHighlighted {
+                return Color.primary.opacity(colorScheme == .dark ? 0.34 : 0.26)
+            }
+            return Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.13)
+        }
     }
 
     /// 前後行への継続状態に応じた四隅角丸の背景シェイプ
     private var backgroundShape: UnevenRoundedRectangle {
         let leadingRadius = segment.continuesFromPreviousRow
-            ? Self.openCornerRadius
-            : Self.closedCornerRadius
+            ? openCornerRadius
+            : closedCornerRadius
         let trailingRadius = segment.continuesToNextRow
-            ? Self.openCornerRadius
-            : Self.closedCornerRadius
+            ? openCornerRadius
+            : closedCornerRadius
 
         return UnevenRoundedRectangle(
             cornerRadii: RectangleCornerRadii(
@@ -160,8 +226,8 @@ struct SwitcherGridGroupFrameView: View {
                 .fill(fillColor)
 
             SwitcherGridGroupBorderShape(
-                closedCornerRadius: Self.closedCornerRadius,
-                openEdgeInset: Self.openCornerRadius,
+                closedCornerRadius: closedCornerRadius,
+                openEdgeInset: openCornerRadius,
                 lineWidth: strokeLineWidth,
                 openLeading: segment.continuesFromPreviousRow,
                 openTrailing: segment.continuesToNextRow

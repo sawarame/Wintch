@@ -189,10 +189,12 @@ struct SwitcherCaptureGridViewTests {
         viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
 
-        // アイコン型起動時に画面収録権限チェックやキャプチャ処理が一切呼ばれていないこと
+        // アイコン型起動時に画面収録権限チェックやキャプチャ処理が一切呼ばれていないこと、および中央配置・大角丸 30pt が選択されること
         #expect(screenRecordingService.currentStatusCallCount == 0)
         #expect(captureService.capturedRequestWindowIDs.isEmpty)
         #expect(viewModel.gridColumnCount == 3)
+        #expect(viewModel.panelVerticalPlacement == .centered)
+        #expect(viewModel.panelCornerRadius == SwitcherPanelLayout.iconPanelCornerRadius)
 
         let iconGridView = SwitcherIconGridView(viewModel: viewModel)
         let hostingView = NSHostingView(rootView: iconGridView)
@@ -200,17 +202,48 @@ struct SwitcherCaptureGridViewTests {
         let fittingSize = hostingView.fittingSize
 
         let expectedWidth = 3 * SwitcherGridLayout.iconTileWidth
-            + 2 * SwitcherGridLayout.cardSpacing
-            + SwitcherGridLayout.gridPadding * 2
+            + 2 * SwitcherGridLayout.iconTileSpacing
+            + SwitcherGridLayout.iconGridPadding * 2
         #expect(fittingSize.width == expectedWidth)
-        #expect(fittingSize.height >= SwitcherGridLayout.iconTileHeight + SwitcherGridLayout.gridPadding * 2)
+        #expect(fittingSize.height == SwitcherGridLayout.iconTileHeight + SwitcherGridLayout.iconGridPadding * 2)
+
+        // 選択・非選択・バッジ有無・終了処理中で単体タイル寸法が常に完全一致し、アイコン位置・タイル高さがガタつかないこと
+        let sampleEntry = WindowEntry(
+            id: "tile-sample",
+            cgWindowID: 999,
+            pid: 99,
+            bundleIdentifier: "com.apple.Safari",
+            applicationName: "Safari",
+            windowTitle: "Very Long Window Title For Fixed Height Verification"
+        )
+        let sampleIcon = NSImage(size: NSSize(width: 32, height: 32))
+        for isSelected in [false, true] {
+            for badgeLabel in [nil, "99+"] as [String?] {
+                for isClosing in [false, true] {
+                    let tileHost = NSHostingView(
+                        rootView: SwitcherIconTileView(
+                            entry: sampleEntry,
+                            icon: sampleIcon,
+                            badgeLabel: badgeLabel,
+                            isSelected: isSelected,
+                            isClosing: isClosing,
+                            titleTruncationMode: .middle,
+                            language: .japanese
+                        )
+                    )
+                    tileHost.layoutSubtreeIfNeeded()
+                    #expect(tileHost.fittingSize.width == SwitcherGridLayout.iconTileWidth)
+                    #expect(tileHost.fittingSize.height == SwitcherGridLayout.iconTileHeight)
+                }
+            }
+        }
 
         // グルーピング OFF の通常モード・アイコン型はアイコングリッド幅でレイアウトされること
         let flatContentHosting = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
         flatContentHosting.layoutSubtreeIfNeeded()
         #expect(flatContentHosting.fittingSize.width == expectedWidth)
 
-        // グルーピング ON に切り替えても、アイコン型は固定グリッド（3 列・同一幅）を維持し画面収録権限を参照しないこと
+        // グルーピング ON に切り替えても、アイコン型は固定グリッド（3 列・同一幅・中央配置）を維持し画面収録権限を参照しないこと
         let expectedGroupedListWidth = SwitcherPanelLayout.listPanelWidth(
             availableScreenWidth: viewModel.availableScreenSize.width
         )
@@ -218,6 +251,8 @@ struct SwitcherCaptureGridViewTests {
         viewModel.updateNormalSwitcherGrouping(true)
         #expect(viewModel.usesGridLayoutForCurrentMode == true)
         #expect(viewModel.gridColumnCount == 3)
+        #expect(viewModel.panelVerticalPlacement == .centered)
+        #expect(viewModel.panelCornerRadius == SwitcherPanelLayout.iconPanelCornerRadius)
         #expect(screenRecordingService.currentStatusCallCount == 0)
 
         let normalContentHosting = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
