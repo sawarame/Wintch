@@ -1772,4 +1772,52 @@ struct SwitcherStageManagerTests {
         #expect(metrics.thumbnailBottomYByCardID[sections[1].items[0].id] == singleMinY + previewH)
         #expect(metrics.totalHeight == singleMinY + cardH)
     }
+
+    /// ViewModel がステージマネージャ型検索ランチャーのスクロール位置と実測ビューポート高さを安全に更新・リセットすることを検証する
+    @Test("SwitcherViewModel がステージマネージャ型検索ランチャーのスクロール位置とビューポート高さを管理・リセットする")
+    @MainActor
+    func switcherViewModelManagesStageManagerLauncherScrollMetrics() {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "w1", cgWindowID: 1001, pid: 10, applicationName: "Safari", title: "One", lastActivatedAt: now)
+        ]
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager
+        )
+
+        #expect(viewModel.stageManagerLauncherScrollOriginY == 0)
+        #expect(viewModel.stageManagerLauncherViewportHeight == 0)
+
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        viewModel.updateStageManagerLauncherScrollOriginY(-120)
+        viewModel.updateStageManagerLauncherViewportHeight(640)
+        #expect(viewModel.stageManagerLauncherScrollOriginY == -120)
+        #expect(viewModel.stageManagerLauncherViewportHeight == 640)
+
+        // 微小変化・不正値は無視されること
+        viewModel.updateStageManagerLauncherScrollOriginY(-120.1)
+        viewModel.updateStageManagerLauncherScrollOriginY(.nan)
+        viewModel.updateStageManagerLauncherViewportHeight(640.2)
+        viewModel.updateStageManagerLauncherViewportHeight(-10)
+        viewModel.updateStageManagerLauncherViewportHeight(.infinity)
+        #expect(viewModel.stageManagerLauncherScrollOriginY == -120)
+        #expect(viewModel.stageManagerLauncherViewportHeight == 640)
+
+        // クエリ変更等で先頭オフセットのみリセット可能であること
+        viewModel.resetStageManagerLauncherScrollOriginY()
+        #expect(viewModel.stageManagerLauncherScrollOriginY == 0)
+        #expect(viewModel.stageManagerLauncherViewportHeight == 640)
+
+        // パネルキャンセル時に両メトリクスが初期状態へリセットされること
+        viewModel.updateStageManagerLauncherScrollOriginY(-48)
+        viewModel.cancel()
+        #expect(viewModel.stageManagerLauncherScrollOriginY == 0)
+        #expect(viewModel.stageManagerLauncherViewportHeight == 0)
+    }
 }

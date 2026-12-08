@@ -143,6 +143,12 @@ public final class SwitcherViewModel {
     /// ドラムロール遷移のフェード進捗（0.0 = 移動開始、1.0 = 移動完了・静止状態）
     public private(set) var drumRollTransitionProgress: Double = 1.0
 
+    /// ステージマネージャ型検索ランチャーのスクロール上端 Y 座標（ビューポート上端基準、初期値 0）
+    public private(set) var stageManagerLauncherScrollOriginY: CGFloat = 0
+
+    /// ステージマネージャ型検索ランチャーのスクロール領域実測ビューポート高さ（ポイント）
+    public private(set) var stageManagerLauncherViewportHeight: CGFloat = 0
+
     /// 直前のドラムロールスライド開始時に適用したオフセット値（連続キー移動時の残り移動量引き継ぎに使用）
     @ObservationIgnored private var drumRollSlideStartOffsetY: CGFloat = 0
 
@@ -536,6 +542,35 @@ public final class SwitcherViewModel {
         } else if hoveredWindowID == windowID {
             hoveredWindowID = nil
         }
+    }
+
+    /// ステージマネージャ型検索ランチャーのスクロール上端 Y 座標（ビューポート基準）を更新する
+    /// - Parameter originY: ビューポート上端を 0 としたコンテンツ上端の Y 座標（ポイント）
+    public func updateStageManagerLauncherScrollOriginY(_ originY: CGFloat) {
+        guard originY.isFinite, abs(stageManagerLauncherScrollOriginY - originY) >= 0.25 else {
+            return
+        }
+        stageManagerLauncherScrollOriginY = originY
+    }
+
+    /// ステージマネージャ型検索ランチャーのスクロール領域実測ビューポート高さを更新する
+    /// - Parameter height: 実測されたビューポート高さ（ポイント）
+    public func updateStageManagerLauncherViewportHeight(_ height: CGFloat) {
+        guard height.isFinite, height > 0, abs(stageManagerLauncherViewportHeight - height) >= 0.5 else {
+            return
+        }
+        stageManagerLauncherViewportHeight = height
+    }
+
+    /// ステージマネージャ型検索ランチャーのスクロール位置オフセットを先頭（0）へリセットする
+    public func resetStageManagerLauncherScrollOriginY() {
+        stageManagerLauncherScrollOriginY = 0
+    }
+
+    /// ステージマネージャ型検索ランチャーのスクロール位置および実測ビューポート高さを初期状態へリセットする
+    public func resetStageManagerLauncherScrollMetrics() {
+        stageManagerLauncherScrollOriginY = 0
+        stageManagerLauncherViewportHeight = 0
     }
 
     /// ドラムロールのスライドオフセットおよび退場・登場フェード状態を即座にリセットし、進行中の復帰アニメーションを無効化する
@@ -1639,6 +1674,7 @@ public final class SwitcherViewModel {
         lastSelectionStepDirection = 0
         selectionStepSequence = 0
         resetDrumRollSlideOffset()
+        resetStageManagerLauncherScrollMetrics()
         hoveredWindowID = nil
         cancelStageManagerPreviewTask(clearSidePreview: true)
         livePreviewOriginalWindow = StageManagerPreviewPolicy.resolveOriginalFrontmostWindow(from: sorted)
@@ -1735,6 +1771,7 @@ public final class SwitcherViewModel {
         lastSelectionStepDirection = 0
         selectionStepSequence = 0
         resetDrumRollSlideOffset()
+        resetStageManagerLauncherScrollMetrics()
         hoveredWindowID = nil
         cancelStageManagerPreviewTask(clearSidePreview: true)
         didLivePreviewInCurrentSession = false

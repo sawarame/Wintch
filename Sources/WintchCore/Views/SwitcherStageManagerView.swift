@@ -20,12 +20,6 @@ public struct SwitcherStageManagerView: View {
     /// 検索ランチャーのスクロールビュー表示枠を基準とする座標空間名
     private static let launcherViewportCoordinateSpaceName = "__wintch_stage_manager_launcher_viewport__"
 
-    /// 検索ランチャーのスクロール位置追跡用（ビューポート上端基準のコンテンツ上端オフセット、初期値 0）
-    @State private var launcherScrollOriginY: CGFloat = 0
-
-    /// 検索ランチャーのスクロール領域の実測ビューポート高さ（ポイント）
-    @State private var launcherViewportHeight: CGFloat = 0
-
     /// ステージマネージャ型ビューを初期化する
     /// - Parameters:
     ///   - viewModel: スイッチャー ViewModel
@@ -487,11 +481,13 @@ public struct SwitcherStageManagerView: View {
                 ),
                 maxScrollHeight
             )
-        let resolvedViewportHeight = launcherViewportHeight > 0 ? launcherViewportHeight : fallbackViewportHeight
+        let resolvedViewportHeight = viewModel.stageManagerLauncherViewportHeight > 0
+            ? viewModel.stageManagerLauncherViewportHeight
+            : fallbackViewportHeight
         let perspectiveContext = StageManagerPerspectiveContext(
             viewportHeight: resolvedViewportHeight,
             contentOriginY: SwitcherStageManagerLayout.scrollVerticalPadding,
-            dynamicOffsetY: launcherScrollOriginY,
+            dynamicOffsetY: viewModel.stageManagerLauncherScrollOriginY,
             layoutMetrics: layoutMetrics
         )
 
@@ -540,16 +536,12 @@ public struct SwitcherStageManagerView: View {
                     let measuredHeight = proxy.size.height.rounded()
                     Color.clear
                         .onChange(of: measuredHeight, initial: true) { _, newHeight in
-                            if newHeight > 0, abs(launcherViewportHeight - newHeight) >= 0.5 {
-                                launcherViewportHeight = newHeight
-                            }
+                            viewModel.updateStageManagerLauncherViewportHeight(newHeight)
                         }
                 }
             )
             .onPreferenceChange(StageManagerScrollOriginYPreferenceKey.self) { newOriginY in
-                if newOriginY.isFinite, abs(launcherScrollOriginY - newOriginY) >= 0.25 {
-                    launcherScrollOriginY = newOriginY
-                }
+                viewModel.updateStageManagerLauncherScrollOriginY(newOriginY)
             }
             .onAppear {
                 scrollToSelectedItem(using: proxy, animated: false)
@@ -558,7 +550,7 @@ public struct SwitcherStageManagerView: View {
                 scrollToItem(at: newIndex, using: proxy, animated: true)
             }
             .onChange(of: viewModel.searchQuery) { _, _ in
-                launcherScrollOriginY = 0
+                viewModel.resetStageManagerLauncherScrollOriginY()
                 scrollToSelectedItem(using: proxy, animated: false)
                 DispatchQueue.main.async {
                     scrollToSelectedItem(using: proxy, animated: false)
@@ -566,7 +558,7 @@ public struct SwitcherStageManagerView: View {
             }
             .onChange(of: viewModel.mode) { _, newMode in
                 guard newMode != .inactive else { return }
-                launcherScrollOriginY = 0
+                viewModel.resetStageManagerLauncherScrollOriginY()
                 scrollToSelectedItem(using: proxy, animated: false)
             }
         }
