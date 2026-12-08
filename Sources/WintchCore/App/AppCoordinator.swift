@@ -704,7 +704,10 @@ public final class AppCoordinator {
         window.contentViewController = splitViewController
         window.toolbar = splitViewController.makeToolbar()
         window.toolbarStyle = .unified
-        window.titlebarSeparatorStyle = .automatic
+        // OS 互換モードの自動タイトルバー背景帯がサイドバー側へ約 2pt はみ出す段差を防ぐため、
+        // タイトルバー標準背景・区切り線を透過無効化し、右ペインコンテナ側で縦区切り線に厳密一致させて描画する
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.title = settingsViewModel.selectedTab.title(in: resolvedLanguage)
         window.isReleasedWhenClosed = false
         window.contentMinSize = minimumSize
