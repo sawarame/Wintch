@@ -1878,11 +1878,11 @@ internal struct StageManagerWindowCardView: View {
     }
 }
 
-/// ステージマネージャ型で選択中ウィンドウカードの背後に敷く、左端アクセントバーおよび右方向フェード付きのスポットライト横帯ハイライトビュー
-/// 左端（x = 0）から右端（panelWidth）へ滑らかに透明へ溶ける明るめの半透明ガラス／白系横帯として描画し、
+/// ステージマネージャ型で選択中ウィンドウカードの背後に敷く、左端アクセントバーおよび右方向・上下方向フェード付きのスポットライト横帯ハイライトビュー
+/// 左端（x = 0）から右端（panelWidth）および上下端へ滑らかに透明へ溶ける明るめの半透明ガラス／白系横帯として描画し、
 /// ライト・ダーク両外観モードおよび明るい壁紙上でも選択中 1 枚の視認性を高める
 internal struct StageManagerSpotlightHighlightView: View {
-    /// 現在の外観モード（ライト／ダークに応じてガラス濃度・白系ハイライトおよび上下境界線のコントラストを調整）
+    /// 現在の外観モード（ライト／ダークに応じてガラス濃度・白系ハイライトおよびコントラストを調整）
     @Environment(\.colorScheme) private var colorScheme
 
     /// 横帯の縦幅（ポイント）
@@ -1897,44 +1897,41 @@ internal struct StageManagerSpotlightHighlightView: View {
     /// ビューの本体構築
     var body: some View {
         ZStack(alignment: .leading) {
-            // ベース 1: 半透明ガラス層（右方向へ滑らかに透明フェードさせ右端に四角い境界線を出さない）
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .opacity(colorScheme == .dark ? 0.52 : 0.68)
-                .mask(horizontalFadeMask)
+            // 背景横帯全体（ガラス＋白系グラデーション＋ライトモード陰影）を右方向・上下端の双方へ滑らかに透明フェードさせる
+            ZStack {
+                // ベース 1: 半透明ガラス層（右方向へ滑らかに透明フェードさせ右端に四角い境界線を出さない）
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .opacity(colorScheme == .dark ? 0.52 : 0.68)
+                    .mask(horizontalFadeMask)
 
-            // ベース 2: ライトモードの白系壁紙上でも背景に溶けにくい繊細な陰影コントラスト層
-            if colorScheme == .light {
+                // ベース 2: ライトモードの白系壁紙上でも背景に溶けにくい繊細な陰影コントラスト層
+                if colorScheme == .light {
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.black.opacity(0.06), location: 0.0),
+                            .init(color: Color.black.opacity(0.03), location: 0.54),
+                            .init(color: Color.black.opacity(0.0), location: 0.88),
+                            .init(color: Color.black.opacity(0.0), location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+
+                // ベース 3: サムネイルの色味と干渉しにくいニュートラルな白系明色グラデーション横帯
                 LinearGradient(
                     stops: [
-                        .init(color: Color.black.opacity(0.06), location: 0.0),
-                        .init(color: Color.black.opacity(0.03), location: 0.54),
-                        .init(color: Color.black.opacity(0.0), location: 0.88),
-                        .init(color: Color.black.opacity(0.0), location: 1.0)
+                        .init(color: Color.white.opacity(colorScheme == .dark ? 0.26 : 0.64), location: 0.0),
+                        .init(color: Color.white.opacity(colorScheme == .dark ? 0.18 : 0.46), location: 0.52),
+                        .init(color: Color.white.opacity(colorScheme == .dark ? 0.06 : 0.16), location: 0.82),
+                        .init(color: Color.white.opacity(0.0), location: 1.0)
                     ],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
             }
-
-            // ベース 3: サムネイルの色味と干渉しにくいニュートラルな白系明色グラデーション横帯
-            LinearGradient(
-                stops: [
-                    .init(color: Color.white.opacity(colorScheme == .dark ? 0.24 : 0.62), location: 0.0),
-                    .init(color: Color.white.opacity(colorScheme == .dark ? 0.17 : 0.44), location: 0.52),
-                    .init(color: Color.white.opacity(colorScheme == .dark ? 0.06 : 0.16), location: 0.82),
-                    .init(color: Color.white.opacity(0.0), location: 1.0)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-
-            // 上辺・下辺の繊細なフェード境界線（選択スロットの輪郭を明確化）
-            VStack(spacing: 0) {
-                edgeHighlightBorderLine(isTop: true)
-                Spacer(minLength: 0)
-                edgeHighlightBorderLine(isTop: false)
-            }
+            .mask(verticalFadeMask)
 
             // 左端の縦向きアクセントカラーインジケーターバー（明るい壁紙上でも一目で選択位置を判別可能）
             Capsule(style: .continuous)
@@ -1967,48 +1964,22 @@ internal struct StageManagerSpotlightHighlightView: View {
         )
     }
 
-    /// 横帯の上辺・下辺に配置する右方向フェード付きの境界線ビュー
-    /// - Parameter isTop: 上辺境界線の場合は true、下辺境界線の場合は false
-    /// - Returns: ライト／ダーク両外観モードに対応した 1pt 境界線ビュー
-    private func edgeHighlightBorderLine(isTop: Bool) -> some View {
-        let lightStroke = LinearGradient(
+    /// 横帯の上端・下端をカード本体の明るい芯から滑らかに透明（不透明度 0.0）へ溶かす垂直マスク
+    private var verticalFadeMask: some View {
+        LinearGradient(
             stops: [
-                .init(color: Color.white.opacity(colorScheme == .dark ? 0.36 : 0.78), location: 0.0),
-                .init(color: Color.white.opacity(colorScheme == .dark ? 0.20 : 0.44), location: 0.55),
-                .init(color: Color.white.opacity(colorScheme == .dark ? 0.06 : 0.14), location: 0.84),
-                .init(color: Color.white.opacity(0.0), location: 1.0)
+                .init(color: .clear, location: 0.0),
+                .init(color: .black.opacity(0.38), location: 0.04),
+                .init(color: .black.opacity(0.82), location: 0.09),
+                .init(color: .black, location: 0.14),
+                .init(color: .black, location: 0.86),
+                .init(color: .black.opacity(0.82), location: 0.91),
+                .init(color: .black.opacity(0.38), location: 0.96),
+                .init(color: .clear, location: 1.0)
             ],
-            startPoint: .leading,
-            endPoint: .trailing
+            startPoint: .top,
+            endPoint: .bottom
         )
-        .frame(height: 1)
-
-        // ライトモードの白系壁紙上でも輪郭が溶けないよう外側に添える微細な暗色ライン
-        let lightModeContrastStroke = LinearGradient(
-            stops: [
-                .init(color: Color.black.opacity(0.14), location: 0.0),
-                .init(color: Color.black.opacity(0.08), location: 0.55),
-                .init(color: Color.black.opacity(0.0), location: 0.86),
-                .init(color: Color.black.opacity(0.0), location: 1.0)
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
-        .frame(height: 0.75)
-
-        return VStack(spacing: 0) {
-            if colorScheme == .light {
-                if isTop {
-                    lightModeContrastStroke
-                    lightStroke
-                } else {
-                    lightStroke
-                    lightModeContrastStroke
-                }
-            } else {
-                lightStroke
-            }
-        }
     }
 }
 
