@@ -144,7 +144,7 @@ public struct SwitcherStageManagerView: View {
                 stageScrollView
             }
         }
-        .frame(width: panelWidth)
+        .frame(width: panelWidth, alignment: .top)
         .background(stageBackdropGradient)
         .background(
             GeometryReader { proxy in
@@ -571,16 +571,16 @@ public struct SwitcherStageManagerView: View {
     private var stageScrollView: some View {
         let currentSections = sections
         let layoutMetrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: currentSections)
+        let exactContentHeight = SwitcherStageManagerLayout.minimumContentHeight(
+            sections: currentSections,
+            appLaunchCount: viewModel.displayedAppResults.count,
+            hasLaunchSectionHeader: viewModel.isShowingLaunchCandidates
+        )
+        let resolvedStaticScrollHeight = min(exactContentHeight, maxScrollHeight).rounded()
+        let isOverflowingScrollViewport = usesFixedMaxScrollHeight || exactContentHeight > maxScrollHeight + 0.5
         let fallbackViewportHeight: CGFloat = usesFixedMaxScrollHeight
             ? maxScrollHeight
-            : min(
-                SwitcherStageManagerLayout.minimumContentHeight(
-                    sections: currentSections,
-                    appLaunchCount: viewModel.displayedAppResults.count,
-                    hasLaunchSectionHeader: viewModel.isShowingLaunchCandidates
-                ),
-                maxScrollHeight
-            )
+            : resolvedStaticScrollHeight
         let resolvedViewportHeight = viewModel.stageManagerLauncherViewportHeight > 0
             ? viewModel.stageManagerLauncherViewportHeight
             : fallbackViewportHeight
@@ -593,8 +593,27 @@ public struct SwitcherStageManagerView: View {
 
         return ScrollViewReader { proxy in
             Group {
-                if usesFixedMaxScrollHeight {
-                    // 最大高さへ達する件数時は固定高さ＋LazyVStack として再計測循環を遮断する
+                if !viewModel.isShowingLaunchCandidates {
+                    // ウィンドウ候補のみの表示時は各カード・スタック高さが確定しているため固定計算高さで単一 ScrollView を維持し、
+                    // 展開・折りたたみアニメーションの中間フレームによるパネルリサイズ連打と ScrollView 再生成を防ぐ
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            topScrollAnchorView
+                            VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                                stageContentBlocks(
+                                    sections: currentSections,
+                                    perspectiveContext: perspectiveContext,
+                                    usesLazyStack: false
+                                )
+                            }
+                            .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
+                            .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
+                            .padding(.bottom, SwitcherStageManagerLayout.scrollVerticalPadding)
+                        }
+                    }
+                    .frame(height: resolvedStaticScrollHeight)
+                } else if usesFixedMaxScrollHeight {
+                    // 起動候補併用かつ最大高さ到達時は固定高さ＋LazyVStack として再計測循環を遮断する
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: 0) {
                             topScrollAnchorView
@@ -612,7 +631,7 @@ public struct SwitcherStageManagerView: View {
                     }
                     .frame(height: maxScrollHeight)
                 } else {
-                    // 少数件数時は非遅延 VStack で 1 パス確定計測し、高さ振動を防ぐ
+                    // 起動候補併用かつ少数件数時は非遅延 VStack で 1 パス確定計測し、高さ振動を防ぐ
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: 0) {
                             topScrollAnchorView
@@ -631,6 +650,13 @@ public struct SwitcherStageManagerView: View {
                     .frame(maxHeight: maxScrollHeight)
                     .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+            .clipped()
+            .mask {
+                drumRollViewportMask(
+                    viewportHeight: resolvedViewportHeight,
+                    isOverflowing: isOverflowingScrollViewport
+                )
             }
             .coordinateSpace(name: Self.launcherViewportCoordinateSpaceName)
             .background(

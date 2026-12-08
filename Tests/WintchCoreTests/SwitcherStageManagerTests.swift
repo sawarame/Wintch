@@ -2280,4 +2280,124 @@ struct SwitcherStageManagerTests {
         #expect(host.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
         #expect(host.fittingSize.height > 0)
     }
+
+    /// ステージマネージャ型（通常スイッチャー・検索ランチャー）でスタック展開・折りたたみを何度往復しても
+    /// SwitcherPanel がコンテンツ高さへ正確に追従し、検索窓や上下グラデーションがクリップされないことを検証する
+    @Test("ステージマネージャ型のスタック展開・折りたたみ往復で SwitcherPanel の高さが毎回コンテンツ実寸に追従する")
+    @MainActor
+    func stageManagerPanelHeightFollowsRepeatedStackExpandAndCollapse() {
+        let now = Date()
+        let windowService = MockWindowService()
+        // 単体(Safari 1枚) + 6枚グループ(Finder: 展開時に maxScrollHeight を超過) + 3枚グループ(Xcode) で
+        // 非超過↔超過の境界跨ぎを含む展開・折りたたみ高さ差を作る
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "s0", cgWindowID: 1600, pid: 10, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Home", lastActivatedAt: now),
+            RawWindowCandidate(id: "f0", cgWindowID: 1601, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "F0", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "f1", cgWindowID: 1602, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "F1", lastActivatedAt: now.addingTimeInterval(-2)),
+            RawWindowCandidate(id: "f2", cgWindowID: 1603, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "F2", lastActivatedAt: now.addingTimeInterval(-3)),
+            RawWindowCandidate(id: "f3", cgWindowID: 1604, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "F3", lastActivatedAt: now.addingTimeInterval(-4)),
+            RawWindowCandidate(id: "f4", cgWindowID: 1605, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "F4", lastActivatedAt: now.addingTimeInterval(-5)),
+            RawWindowCandidate(id: "f5", cgWindowID: 1606, pid: 20, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "F5", lastActivatedAt: now.addingTimeInterval(-6)),
+            RawWindowCandidate(id: "x0", cgWindowID: 1607, pid: 30, bundleIdentifier: "com.apple.dt.Xcode", applicationName: "Xcode", title: "X0", lastActivatedAt: now.addingTimeInterval(-7)),
+            RawWindowCandidate(id: "x1", cgWindowID: 1608, pid: 30, bundleIdentifier: "com.apple.dt.Xcode", applicationName: "Xcode", title: "X1", lastActivatedAt: now.addingTimeInterval(-8)),
+            RawWindowCandidate(id: "x2", cgWindowID: 1609, pid: 30, bundleIdentifier: "com.apple.dt.Xcode", applicationName: "Xcode", title: "X2", lastActivatedAt: now.addingTimeInterval(-9))
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: true,
+            isLauncherGroupedByApp: true
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+
+        var panel: SwitcherPanel!
+        let contentView = SwitcherContentView(
+            viewModel: viewModel,
+            onContentSizeChanged: { newSize in
+                panel?.updateAnchoredSize(to: newSize)
+            }
+        )
+        panel = SwitcherPanel(contentView: contentView)
+        viewModel.onSearchResultsUpdated = {
+            panel.beginContentResizeCycle()
+        }
+        defer { panel.hidePanel(restorePreviousApp: false) }
+
+        /// RunLoop を進めて SwiftUI のレイアウト通知と非同期リサイズ反映を完了させるヘルパー
+        func pumpRunLoop() {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+            panel.contentView?.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        }
+
+        // 1. 検索ランチャーモード（左端上寄せ）: 単体（Safari）↔ 4 枚展開（Finder）を 8 回往復しても毎回実寸と一致すること
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        panel.show(
+            mode: .launcher,
+            activateApp: false,
+            makeKeyWindow: false,
+            verticalPlacement: .leftUpperAnchored
+        )
+        pumpRunLoop()
+
+        let initialLauncherTopY = panel.frame.maxY.rounded()
+        let collapsedLauncherHeight = panel.measuredContentSize().height.rounded()
+        #expect(abs(panel.frame.height.rounded() - collapsedLauncherHeight) <= 1.0)
+
+        var expandedLauncherHeight: CGFloat = collapsedLauncherHeight
+        for _ in 0..<4 {
+            // Safari(index 0) -> Finder(index 1: 4 枚展開)
+            viewModel.moveSelection(.down)
+            pumpRunLoop()
+            let expectedExpanded = panel.measuredContentSize().height.rounded()
+            expandedLauncherHeight = expectedExpanded
+            #expect(expectedExpanded > collapsedLauncherHeight)
+            #expect(abs(panel.frame.height.rounded() - expectedExpanded) <= 1.0)
+            #expect(abs(panel.frame.maxY.rounded() - initialLauncherTopY) <= 1.0)
+
+            // Finder(index 1) -> Safari(index 0: Finder 折りたたみ)
+            viewModel.moveSelection(.up)
+            pumpRunLoop()
+            let expectedCollapsed = panel.measuredContentSize().height.rounded()
+            #expect(abs(panel.frame.height.rounded() - expectedCollapsed) <= 1.0)
+            #expect(abs(panel.frame.maxY.rounded() - initialLauncherTopY) <= 1.0)
+        }
+        #expect(expandedLauncherHeight > collapsedLauncherHeight)
+
+        // 2. 通常スイッチャーモード（左端中央・ドラムロール）: Finder 展開 ↔ Safari 単体を往復しても毎回実寸と一致すること
+        viewModel.cancel()
+        panel.hidePanel(restorePreviousApp: false)
+
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        panel.show(
+            mode: .normal,
+            activateApp: false,
+            makeKeyWindow: false,
+            verticalPlacement: .leftCentered
+        )
+        pumpRunLoop()
+
+        for _ in 0..<4 {
+            // 初期選択は index 1（Finder 4 枚展開）-> 上移動で index 0（Safari 単体・他スタック）
+            viewModel.moveSelection(.up)
+            pumpRunLoop()
+            let expectedCollapsedNormal = panel.measuredContentSize().height.rounded()
+            #expect(abs(panel.frame.height.rounded() - expectedCollapsedNormal) <= 1.0)
+
+            // 下移動で index 1（Finder 4 枚展開）へ戻る
+            viewModel.moveSelection(.down)
+            pumpRunLoop()
+            let expectedExpandedNormal = panel.measuredContentSize().height.rounded()
+            #expect(expectedExpandedNormal > expectedCollapsedNormal)
+            #expect(abs(panel.frame.height.rounded() - expectedExpandedNormal) <= 1.0)
+        }
+    }
 }

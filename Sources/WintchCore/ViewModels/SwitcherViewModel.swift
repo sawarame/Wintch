@@ -1476,6 +1476,19 @@ public final class SwitcherViewModel {
         scheduleStageManagerPreviewUpdate()
     }
 
+    /// 選択カーソル移動に伴うステージマネージャ型のスタック展開・折りたたみでパネル高さが変化し得る状態かどうか
+    private var shouldResetResizeCycleOnSelectionChange: Bool {
+        guard isGroupingActiveForCurrentMode else { return false }
+        switch mode {
+        case .normal:
+            return normalDisplayStyle == .stageManager
+        case .launcher:
+            return launcherDisplayStyle == .stageManager && !hasActiveSearchQuery
+        case .inactive:
+            return false
+        }
+    }
+
     /// 選択カーソルを指定方向へ移動する（リストが空の場合は何もしない）
     /// - Parameter direction: 移動方向
     public func moveSelection(_ direction: ArrowDirection) {
@@ -1514,6 +1527,10 @@ public final class SwitcherViewModel {
                     previousSelectedIndex: previousSelectedIndex
                 )
             }
+        }
+        if selectedIndex != previousSelectedIndex && shouldResetResizeCycleOnSelectionChange {
+            // スタック展開・折りたたみによる正当なパネル高さ変化（A→B→A 往復を含む）をリサイズ安定化器へ許可する
+            onSearchResultsUpdated?()
         }
         scheduleStageManagerPreviewUpdate()
     }
