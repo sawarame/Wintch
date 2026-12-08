@@ -93,16 +93,6 @@ public struct SwitcherStageManagerView: View {
         )
     }
 
-    /// 確実に最大高さへ到達するため固定高さ＋遅延スタックを使うべきかどうか
-    private var usesFixedMaxScrollHeight: Bool {
-        SwitcherStageManagerLayout.shouldUseFixedMaxScrollHeight(
-            sections: sections,
-            appLaunchCount: viewModel.displayedAppResults.count,
-            hasLaunchSectionHeader: viewModel.isShowingLaunchCandidates,
-            maxScrollHeight: maxScrollHeight
-        )
-    }
-
     /// ビューの本体構築（左端から右方向へ滑らかに溶ける薄い灰色のグラデーション背景の上にカードや検索欄を浮かせる）
     public var body: some View {
         VStack(spacing: 8) {
@@ -532,27 +522,56 @@ public struct SwitcherStageManagerView: View {
     private var stageScrollView: some View {
         let currentSections = sections
         let layoutMetrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: currentSections)
-        let fallbackViewportHeight: CGFloat = usesFixedMaxScrollHeight
-            ? maxScrollHeight
-            : min(
-                SwitcherStageManagerLayout.minimumContentHeight(
-                    sections: currentSections,
-                    appLaunchCount: viewModel.displayedAppResults.count,
-                    hasLaunchSectionHeader: viewModel.isShowingLaunchCandidates
-                ),
-                maxScrollHeight
-            )
-        let resolvedViewportHeight = viewModel.stageManagerLauncherViewportHeight > 0
-            ? viewModel.stageManagerLauncherViewportHeight
-            : fallbackViewportHeight
         let fallbackScrollViewportMinY: CGFloat =
             (viewModel.mode == .launcher ? SwitcherPanelLayout.searchHeaderReservedHeight : 0)
             + (showsScreenRecordingPermissionBanner ? SwitcherPanelLayout.permissionBannerReservedHeight : 0)
         let resolvedScrollViewportMinY = viewModel.stageManagerLauncherScrollViewportMinY > 0
             ? viewModel.stageManagerLauncherScrollViewportMinY
             : fallbackScrollViewportMinY
-        let resolvedPanelHeight = viewModel.stageManagerLauncherPanelHeight > 0
-            ? viewModel.stageManagerLauncherPanelHeight
+        let measuredPanelHeight = viewModel.stageManagerLauncherPanelHeight
+        let initialScreenCenteredVanishingPointY = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: viewModel.availableScreenSize.height,
+            panelHeight: measuredPanelHeight,
+            scrollViewportMinYInPanel: resolvedScrollViewportMinY
+        )
+        let currentRotationDegrees = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: reduceMotion
+        ).rotationDegrees
+        let initialReferenceHeight = max(maxScrollHeight, viewModel.availableScreenSize.height)
+        // 画面中央より上に残ったグループ枠やカードの右下がり 3D 突き出しで下端が切れないよう追加下余白を算出する
+        let windowSectionsExtraBottomPadding = SwitcherStageManagerLayout.launcherWindowSectionsExtraBottomPadding(
+            sections: currentSections,
+            panelWidth: panelWidth,
+            contentOriginY: SwitcherStageManagerLayout.scrollVerticalPadding,
+            viewportHeight: initialReferenceHeight,
+            vanishingPointY: initialScreenCenteredVanishingPointY,
+            rotationDegrees: currentRotationDegrees
+        )
+        let usesFixedHeight = SwitcherStageManagerLayout.shouldUseFixedMaxScrollHeight(
+            sections: currentSections,
+            appLaunchCount: viewModel.displayedAppResults.count,
+            hasLaunchSectionHeader: viewModel.isShowingLaunchCandidates,
+            maxScrollHeight: maxScrollHeight,
+            extraBottomPadding: windowSectionsExtraBottomPadding
+        )
+        let fallbackViewportHeight: CGFloat = usesFixedHeight
+            ? maxScrollHeight
+            : min(
+                SwitcherStageManagerLayout.minimumContentHeight(
+                    sections: currentSections,
+                    appLaunchCount: viewModel.displayedAppResults.count,
+                    hasLaunchSectionHeader: viewModel.isShowingLaunchCandidates,
+                    extraBottomPadding: windowSectionsExtraBottomPadding
+                ),
+                maxScrollHeight
+            )
+        let resolvedViewportHeight = viewModel.stageManagerLauncherViewportHeight > 0
+            ? viewModel.stageManagerLauncherViewportHeight
+            : fallbackViewportHeight
+        let resolvedPanelHeight = measuredPanelHeight > 0
+            ? measuredPanelHeight
             : (resolvedScrollViewportMinY + resolvedViewportHeight)
         let screenCenteredVanishingPointY = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
             availableScreenHeight: viewModel.availableScreenSize.height,
@@ -570,7 +589,7 @@ public struct SwitcherStageManagerView: View {
 
         return ScrollViewReader { proxy in
             Group {
-                if usesFixedMaxScrollHeight {
+                if usesFixedHeight {
                     // 最大高さへ達する件数時は固定高さ＋LazyVStack として再計測循環を遮断する
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: 0) {
@@ -579,7 +598,8 @@ public struct SwitcherStageManagerView: View {
                                 stageContentBlocks(
                                     sections: currentSections,
                                     perspectiveContext: perspectiveContext,
-                                    usesLazyStack: true
+                                    usesLazyStack: true,
+                                    windowSectionsExtraBottomPadding: windowSectionsExtraBottomPadding
                                 )
                             }
                             .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
@@ -602,7 +622,8 @@ public struct SwitcherStageManagerView: View {
                                 stageContentBlocks(
                                     sections: currentSections,
                                     perspectiveContext: perspectiveContext,
-                                    usesLazyStack: false
+                                    usesLazyStack: false,
+                                    windowSectionsExtraBottomPadding: windowSectionsExtraBottomPadding
                                 )
                             }
                             .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
@@ -670,11 +691,13 @@ public struct SwitcherStageManagerView: View {
     ///   - sections: 構築済みのウィンドウセクション配列
     ///   - perspectiveContext: 共通消失点 3D パース計算用コンテキスト
     ///   - usesLazyStack: 多数件数時に遅延スタック（`LazyVStack`）を使用する場合は true
+    ///   - windowSectionsExtraBottomPadding: 3D 射影の下方向突き出し回避用に確保する追加下余白（ポイント）
     @ViewBuilder
     private func stageContentBlocks(
         sections: [SwitcherStageManagerSection],
         perspectiveContext: StageManagerPerspectiveContext,
-        usesLazyStack: Bool
+        usesLazyStack: Bool,
+        windowSectionsExtraBottomPadding: CGFloat
     ) -> some View {
         if !sections.isEmpty {
             ZStack(alignment: .topLeading) {
@@ -726,6 +749,7 @@ public struct SwitcherStageManagerView: View {
                     .allowsHitTesting(false)
                 }
             }
+            .padding(.bottom, windowSectionsExtraBottomPadding)
         }
 
         if viewModel.isShowingLaunchCandidates {

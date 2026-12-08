@@ -2453,4 +2453,212 @@ struct SwitcherStageManagerTests {
         #expect(viewModel.selectedIndex == 9)
         #expect(viewModel.stageManagerLauncherScrollOriginY < -100)
     }
+
+    /// 検索絞り込みで複数ウィンドウグループや単体カードが画面上側のみに残った際、
+    /// 3D 射影の下方向突き出し量が正確に算出され十分な下余白が確保されることを検証する
+    @Test("projectedBottomOverhang と launcherWindowSectionsExtraBottomPadding がグループ枠・単体カードの下端切れを防ぐ")
+    @MainActor
+    func stageManagerLauncherBottomPerspectivePaddingPreventsClipping() {
+        let now = Date()
+        let safari1 = WindowSearchResult(
+            entry: Self.makeEntry(
+                id: "saf-1",
+                cgWindowID: 4001,
+                pid: 40,
+                bundleIdentifier: "com.apple.Safari",
+                appName: "Safari",
+                title: "機能拡張"
+            )
+        )
+        let safari2 = WindowSearchResult(
+            entry: Self.makeEntry(
+                id: "saf-2",
+                cgWindowID: 4002,
+                pid: 40,
+                bundleIdentifier: "com.apple.Safari",
+                appName: "Safari",
+                title: "スタートページ"
+            )
+        )
+        let groupedResults = [safari1, safari2]
+        let groupedSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: groupedResults,
+            windowGroups: WindowAppGrouping.group(groupedResults)
+        )
+        #expect(groupedSections.count == 1)
+        #expect(groupedSections[0].isMultiWindowGroup == true)
+
+        let panelWidth = SwitcherPanelLayout.stageManagerPanelWidth
+        let screenHeight: CGFloat = 1080
+        let contentOriginY = SwitcherStageManagerLayout.scrollVerticalPadding
+        guard let vanishingPointY = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: screenHeight,
+            panelHeight: 360,
+            scrollViewportMinYInPanel: 58
+        ) else {
+            Issue.record("画面中央消失点の算出に失敗")
+            return
+        }
+        let normalAngle = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: false
+        ).rotationDegrees
+        let reducedAngle = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: true
+        ).rotationDegrees
+
+        // 1. 画面上側に残った 2 枚グループでは青い背面枠右下角が下へ突き出すため、正の突き出し量＋安全余裕が確保されること
+        let groupOverhang = SwitcherStageManagerLayout.projectedBottomOverhang(
+            sections: groupedSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle
+        )
+        let groupExtraBottom = SwitcherStageManagerLayout.launcherWindowSectionsExtraBottomPadding(
+            sections: groupedSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle
+        )
+        #expect(groupOverhang > 15)
+        #expect(groupExtraBottom == groupOverhang + SwitcherStageManagerLayout.bottomPerspectiveSafetyMargin)
+
+        // 実際に背面枠右下角を射影した Y 座標が、確保された下余白（scrollVerticalPadding + groupExtraBottom）の内側へ収まること
+        let metrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: groupedSections)
+        guard let groupFrame = metrics.sectionFramesByID[groupedSections[0].id] else {
+            Issue.record("グループセクションフレームの取得に失敗")
+            return
+        }
+        let contentWidth = panelWidth - SwitcherStageManagerLayout.scrollLeadingPadding - SwitcherStageManagerLayout.scrollTrailingPadding
+        let groupTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: groupFrame.height,
+            elementCenterY: contentOriginY + groupFrame.midY,
+            viewportHeight: screenHeight,
+            rotationDegrees: normalAngle,
+            rotationAxisOffsetX: SwitcherStageManagerLayout.groupInnerPadding,
+            vanishingPointY: vanishingPointY
+        )
+        let projectedBR = SwitcherStageManagerLayout.projectPoint(
+            CGPoint(x: contentWidth, y: groupFrame.height),
+            using: groupTransform
+        )
+        let projectedGroupBottomInViewport = contentOriginY + groupFrame.minY + projectedBR.y
+        let viewportBottomWithPadding = contentOriginY + metrics.totalHeight + groupExtraBottom + SwitcherStageManagerLayout.scrollVerticalPadding
+        #expect(projectedGroupBottomInViewport + SwitcherStageManagerLayout.bottomPerspectiveSafetyMargin <= viewportBottomWithPadding)
+
+        // 2. Reduce Motion（14°）時は通常時（22°）より控えめだが依然として正の突き出し量分が確保されること
+        let reducedGroupOverhang = SwitcherStageManagerLayout.projectedBottomOverhang(
+            sections: groupedSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: reducedAngle
+        )
+        #expect(reducedGroupOverhang > 0)
+        #expect(reducedGroupOverhang < groupOverhang)
+
+        // 3. 単体カード 1 枚のみ残った場合も下方向突き出し量が正になり切れないこと
+        let singleSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: [safari1],
+            windowGroups: nil
+        )
+        let singleOverhang = SwitcherStageManagerLayout.projectedBottomOverhang(
+            sections: singleSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle
+        )
+        #expect(singleOverhang > 0)
+
+        // 4. 候補が多く末尾セクションが画面中央より下にある場合は見上げパースになるため不要な追加余白は 0 であること
+        var manyResults: [WindowSearchResult] = []
+        for index in 1...8 {
+            let entry = Self.makeEntry(
+                id: "many-\(index)",
+                cgWindowID: CGWindowID(4100 + index),
+                pid: pid_t(50 + index),
+                bundleIdentifier: "com.example.App\(index)",
+                appName: "App \(index)",
+                title: "Window \(index)"
+            )
+            manyResults.append(WindowSearchResult(entry: entry))
+        }
+        let manySections = SwitcherStageManagerLayout.buildSections(
+            windowResults: manyResults,
+            windowGroups: nil
+        )
+        let manyExtraBottom = SwitcherStageManagerLayout.launcherWindowSectionsExtraBottomPadding(
+            sections: manySections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle
+        )
+        #expect(manyExtraBottom == 0)
+
+        // 5. minimumContentHeight に extraBottomPadding がそのまま加算されること
+        let baseMinHeight = SwitcherStageManagerLayout.minimumContentHeight(
+            sections: groupedSections,
+            appLaunchCount: 0,
+            hasLaunchSectionHeader: false
+        )
+        let paddedMinHeight = SwitcherStageManagerLayout.minimumContentHeight(
+            sections: groupedSections,
+            appLaunchCount: 0,
+            hasLaunchSectionHeader: false,
+            extraBottomPadding: groupExtraBottom
+        )
+        #expect(paddedMinHeight == baseMinHeight + groupExtraBottom)
+
+        // 6. 実際の SwitcherStageManagerView（検索絞り込み後の 2 枚グループ）でも追加下余白込みの高さが確保されること
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(
+                id: "saf-1",
+                cgWindowID: 4001,
+                pid: 40,
+                bundleIdentifier: "com.apple.Safari",
+                applicationName: "Safari",
+                title: "機能拡張",
+                lastActivatedAt: now
+            ),
+            RawWindowCandidate(
+                id: "saf-2",
+                cgWindowID: 4002,
+                pid: 40,
+                bundleIdentifier: "com.apple.Safari",
+                applicationName: "Safari",
+                title: "スタートページ",
+                lastActivatedAt: now.addingTimeInterval(-1)
+            )
+        ]
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1728, height: screenHeight))
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        viewModel.updateSearchQuery("saf")
+
+        let hostingView = NSHostingView(rootView: SwitcherStageManagerView(viewModel: viewModel))
+        hostingView.layoutSubtreeIfNeeded()
+        let fittedHeight = hostingView.fittingSize.height
+        // 検索バー＋2枚グループ基本高さに対して、3D 突き出し分の追加下余白込みの高さが確保されていること
+        #expect(fittedHeight >= baseMinHeight + groupExtraBottom)
+    }
 }

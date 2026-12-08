@@ -499,6 +499,9 @@ public enum SwitcherStageManagerLayout {
     /// 共通回転軸の水平オフセット許容上限（ポイント・透視除算の分母反転を防止）
     public static let sharedPerspectiveMaxAxisOffsetX: CGFloat = 64
 
+    /// 3D 射影によって下方向へ突き出したグループ枠・カードに対して枠線・影・角丸クリップを回避するための安全余裕マージン（ポイント）
+    public static let bottomPerspectiveSafetyMargin: CGFloat = 8
+
     /// アクティブディスプレイ有効領域の縦中央（画面中央）を、スクロール領域上端を 0 とした座標系の消失点 Y 座標へ変換する
     /// 検索ランチャー（左端・上寄せ上端固定）では、上端余白・検索バー・権限未許可バナー・候補件数に伴うパネル高さ変化を考慮し、
     /// 常に画面全体の縦中央へ 3D パースを収束させるために使用する
@@ -668,6 +671,112 @@ public enum SwitcherStageManagerLayout {
             return point
         }
         return CGPoint(x: x / w, y: y / w)
+    }
+
+    /// ステージマネージャ型一覧のウィンドウセクション群が共通消失点 3D 射影によって
+    /// 2D レイアウト下端より下方向へ突き出す最大距離（ポイント）を算出する
+    /// - Parameters:
+    ///   - sections: 表示対象のウィンドウセクション配列
+    ///   - panelWidth: ステージマネージャ型パネルの横幅（ポイント）
+    ///   - contentOriginY: ビューポート上端からセクション一覧上端までの基準 Y 座標（ポイント）
+    ///   - viewportHeight: 共通消失点の既定基準およびクランプ基準となる高さ（ポイント）
+    ///   - vanishingPointY: 任意の共通消失点 Y 座標（ビューポート上端基準・nil の場合は `viewportHeight / 2.0`）
+    ///   - rotationDegrees: Y 軸まわりの 3D 回転角度（度）
+    /// - Returns: 2D コンテンツ下端から下方向への最大突き出し距離（0 以上の整数ポイント・切り上げ）
+    public static func projectedBottomOverhang(
+        sections: [SwitcherStageManagerSection],
+        panelWidth: CGFloat,
+        contentOriginY: CGFloat,
+        viewportHeight: CGFloat,
+        vanishingPointY: CGFloat?,
+        rotationDegrees: Double
+    ) -> CGFloat {
+        guard !sections.isEmpty,
+              panelWidth.isFinite, panelWidth > 0,
+              contentOriginY.isFinite,
+              viewportHeight.isFinite, viewportHeight > 0,
+              rotationDegrees.isFinite, abs(rotationDegrees) >= 0.001 else {
+            return 0
+        }
+
+        let metrics = contentLayoutMetrics(for: sections)
+        guard metrics.totalHeight > 0 else { return 0 }
+
+        let listBottomY = contentOriginY + metrics.totalHeight
+        let contentWidth = max(panelWidth - scrollLeadingPadding - scrollTrailingPadding, 80)
+        let standaloneThumbMaxWidth = maxPreviewWidth(panelWidth: panelWidth, isMultiWindowGroup: false)
+
+        var maxOverhang: CGFloat = 0
+
+        for section in sections {
+            guard let frame = metrics.sectionFramesByID[section.id] else { continue }
+            let elementTopY = contentOriginY + frame.minY
+
+            if section.isMultiWindowGroup {
+                // 複数ウィンドウグループの透過背面枠（全幅・回転軸 = groupInnerPadding）の下端 2 頂点を射影する
+                let transform = sharedVanishingPointTransform3D(
+                    elementHeight: frame.height,
+                    elementCenterY: elementTopY + frame.height / 2.0,
+                    viewportHeight: viewportHeight,
+                    rotationDegrees: rotationDegrees,
+                    rotationAxisOffsetX: groupInnerPadding,
+                    vanishingPointY: vanishingPointY
+                )
+                let projectedBL = projectPoint(CGPoint(x: 0, y: frame.height), using: transform)
+                let projectedBR = projectPoint(CGPoint(x: contentWidth, y: frame.height), using: transform)
+                let projectedMaxY = elementTopY + max(projectedBL.y, projectedBR.y)
+                if projectedMaxY.isFinite {
+                    maxOverhang = max(maxOverhang, projectedMaxY - listBottomY)
+                }
+            } else {
+                // 単体カードはプレビュー領域（高さ previewHeight、最大幅 standaloneThumbMaxWidth）の下端 2 頂点を射影する
+                let transform = sharedVanishingPointTransform3D(
+                    elementHeight: previewHeight,
+                    elementCenterY: elementTopY + previewHeight / 2.0,
+                    viewportHeight: viewportHeight,
+                    rotationDegrees: rotationDegrees,
+                    rotationAxisOffsetX: 0,
+                    vanishingPointY: vanishingPointY
+                )
+                let projectedBL = projectPoint(CGPoint(x: 0, y: previewHeight), using: transform)
+                let projectedBR = projectPoint(CGPoint(x: standaloneThumbMaxWidth, y: previewHeight), using: transform)
+                let projectedMaxY = elementTopY + max(projectedBL.y, projectedBR.y)
+                if projectedMaxY.isFinite {
+                    maxOverhang = max(maxOverhang, projectedMaxY - listBottomY)
+                }
+            }
+        }
+
+        return maxOverhang > 0 ? ceil(maxOverhang) : 0
+    }
+
+    /// 検索ランチャーのウィンドウセクション群下端に確保すべき 3D 射影突き出し分の追加下余白（ポイント）を算出する
+    /// - Parameters:
+    ///   - sections: 表示対象のウィンドウセクション配列
+    ///   - panelWidth: ステージマネージャ型パネルの横幅（ポイント）
+    ///   - contentOriginY: ビューポート上端からセクション一覧上端までの基準 Y 座標（ポイント）
+    ///   - viewportHeight: 共通消失点の既定基準およびクランプ基準となる高さ（ポイント）
+    ///   - vanishingPointY: 任意の共通消失点 Y 座標（ビューポート上端基準・nil の場合は `viewportHeight / 2.0`）
+    ///   - rotationDegrees: Y 軸まわりの 3D 回転角度（度）
+    /// - Returns: 突き出しが発生する場合は突き出し量＋安全余裕マージン、発生しない場合は 0
+    public static func launcherWindowSectionsExtraBottomPadding(
+        sections: [SwitcherStageManagerSection],
+        panelWidth: CGFloat,
+        contentOriginY: CGFloat,
+        viewportHeight: CGFloat,
+        vanishingPointY: CGFloat?,
+        rotationDegrees: Double
+    ) -> CGFloat {
+        let overhang = projectedBottomOverhang(
+            sections: sections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: viewportHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: rotationDegrees
+        )
+        guard overhang > 0 else { return 0 }
+        return overhang + bottomPerspectiveSafetyMargin
     }
 
     /// セクション配列から、各セクション（グループ背面枠）および各カードサムネイルのコンテンツ上端基準 Y 座標を算出する
@@ -1063,12 +1172,15 @@ public enum SwitcherStageManagerLayout {
     ///   - sections: 表示対象のウィンドウセクション一覧
     ///   - appLaunchCount: 表示対象のアプリ起動候補件数
     ///   - hasLaunchSectionHeader: アプリ起動候補セクション見出しを表示するかどうか
+    ///   - extraBottomPadding: 3D 射影の下方向突き出し回避用に確保する追加下余白（ポイント・既定値 0）
     /// - Returns: 上下余白とスペーシングを含む最小保証高さ（ポイント）
     public static func minimumContentHeight(
         sections: [SwitcherStageManagerSection],
         appLaunchCount: Int,
-        hasLaunchSectionHeader: Bool
+        hasLaunchSectionHeader: Bool,
+        extraBottomPadding: CGFloat = 0
     ) -> CGFloat {
+        let safeExtraBottom = (extraBottomPadding.isFinite && extraBottomPadding > 0) ? extraBottomPadding : 0
         let verticalPadding = scrollVerticalPadding * 2
         let launchRowsCount = hasLaunchSectionHeader ? (appLaunchCount + 1) : 0
         let totalBlocks = sections.count + launchRowsCount
@@ -1084,6 +1196,10 @@ public enum SwitcherStageManagerLayout {
             } else {
                 totalHeight += cardsHeight
             }
+        }
+
+        if !sections.isEmpty {
+            totalHeight += safeExtraBottom
         }
 
         if hasLaunchSectionHeader {
@@ -1105,18 +1221,21 @@ public enum SwitcherStageManagerLayout {
     ///   - appLaunchCount: 表示対象のアプリ起動候補件数
     ///   - hasLaunchSectionHeader: アプリ起動候補セクション見出しを表示するかどうか
     ///   - maxScrollHeight: スクロール領域の最大高さ（ポイント）
+    ///   - extraBottomPadding: 3D 射影の下方向突き出し回避用に確保する追加下余白（ポイント・既定値 0）
     /// - Returns: 確実に最大高さへ達するため固定最大高さモードを使うべき場合は true
     public static func shouldUseFixedMaxScrollHeight(
         sections: [SwitcherStageManagerSection],
         appLaunchCount: Int,
         hasLaunchSectionHeader: Bool,
-        maxScrollHeight: CGFloat
+        maxScrollHeight: CGFloat,
+        extraBottomPadding: CGFloat = 0
     ) -> Bool {
         guard maxScrollHeight > 0 else { return false }
         return minimumContentHeight(
             sections: sections,
             appLaunchCount: appLaunchCount,
-            hasLaunchSectionHeader: hasLaunchSectionHeader
+            hasLaunchSectionHeader: hasLaunchSectionHeader,
+            extraBottomPadding: extraBottomPadding
         ) >= maxScrollHeight
     }
 
