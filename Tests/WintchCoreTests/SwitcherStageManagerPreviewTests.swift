@@ -951,8 +951,17 @@ struct SwitcherStageManagerPreviewTests {
             title: "画面収録とシステムオーディオ録音",
             isOnScreen: true
         )
-        // システム設定のような縦長画像（幅:高さ = 1:1.34 → 高さ 134pt 時の幅は約 100pt）
+        // システム設定のような縦長画像（幅:高さ = 200:268 → previewHeight 104pt 時の幅は約 78pt）
         let portraitThumbnail = Self.makeDummyImage(size: CGSize(width: 200, height: 268))
+        let maxPreviewWidth = SwitcherStageManagerLayout.maxPreviewWidth(
+            panelWidth: SwitcherPanelLayout.stageManagerPanelWidth,
+            isMultiWindowGroup: false
+        )
+        let expectedWidth = SwitcherStageManagerLayout.fittedThumbnailSize(
+            imageSize: portraitThumbnail.size,
+            maxWidth: maxPreviewWidth,
+            maxHeight: SwitcherStageManagerLayout.previewHeight
+        ).width
         let card = StageManagerWindowCardView(
             result: WindowSearchResult(entry: entry),
             thumbnail: portraitThumbnail,
@@ -968,12 +977,12 @@ struct SwitcherStageManagerPreviewTests {
         )
 
         let hostingView = NSHostingView(
-            rootView: card.previewContent.frame(maxWidth: 232, alignment: .leading)
+            rootView: card.previewContent.frame(maxWidth: maxPreviewWidth, alignment: .leading)
         )
         hostingView.layoutSubtreeIfNeeded()
         let fittingSize = hostingView.fittingSize
-        // previewHeight (134pt) に対する実画像幅 (~100pt) に収まり、232pt いっぱいへ引き伸ばされないこと
+        // previewHeight (104pt) に対する実画像幅 (~78pt) に収まり、maxPreviewWidth いっぱいへ引き伸ばされないこと
         #expect(fittingSize.height <= SwitcherStageManagerLayout.previewHeight + 1)
-        #expect(fittingSize.width >= 95 && fittingSize.width <= 105)
+        #expect(fittingSize.width >= expectedWidth - 5 && fittingSize.width <= expectedWidth + 5)
     }
 }
