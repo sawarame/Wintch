@@ -17,8 +17,11 @@ public final class SwitcherPanel: NSPanel {
     /// ランチャー表示中に上端位置を固定するための Y 座標アンカー（AppKit 座標系での frame.maxY）
     private var anchoredTopY: CGFloat?
 
-    /// 縦中央配置（通常スイッチャーのステージマネージャ型）でリサイズ時も縦中央を維持するための Y 座標アンカー（AppKit 座標系での frame.midY）
+    /// 縦中央配置（通常スイッチャーのアイコン型・キャプチャ表示型・ステージマネージャ型）でリサイズ時も縦中央を維持するための Y 座標アンカー（AppKit 座標系での frame.midY）
     private var anchoredCenterY: CGFloat?
+
+    /// 水平中央配置（`.centered` / `.upperAnchored`）でリサイズ時も水平中央を維持するための X 座標アンカー（AppKit 座標系での frame.midX）
+    private var anchoredCenterX: CGFloat?
 
     /// ステージマネージャ型表示中に左端位置を固定するための X 座標アンカー（AppKit 座標系での frame.minX）
     private var anchoredLeftX: CGFloat?
@@ -55,6 +58,11 @@ public final class SwitcherPanel: NSPanel {
 
     /// テスト検証用：現在の表示セッション中に実際に `setFrame` を適用した回数
     internal private(set) var appliedResizeCountForTesting: Int = 0
+
+    /// テスト検証用：現在のホスティングビューレイヤーに適用されている角丸半径
+    internal var hostingCornerRadiusForTesting: CGFloat {
+        hostingView.layer?.cornerRadius ?? 0
+    }
 
     /// パネル内にホストしている SwiftUI コンテンツのホスティングビュー
     private let hostingView: NSHostingView<SwitcherContentView>
@@ -95,7 +103,7 @@ public final class SwitcherPanel: NSPanel {
         hostingView.autoresizingMask = [.width, .height]
         // ホスティングビューのレイヤー自体も角丸でクリップし、四隅の描画漏れを防ぐ
         hostingView.wantsLayer = true
-        hostingView.layer?.cornerRadius = 14
+        hostingView.layer?.cornerRadius = SwitcherPanelLayout.standardPanelCornerRadius
         hostingView.layer?.cornerCurve = .continuous
         hostingView.layer?.masksToBounds = true
         self.contentView = hostingView
@@ -171,6 +179,7 @@ public final class SwitcherPanel: NSPanel {
         guard needsSizeUpdate || needsOriginUpdate || forceOriginUpdate else {
             anchoredTopY = frame.maxY.rounded()
             anchoredCenterY = frame.midY.rounded()
+            anchoredCenterX = frame.midX.rounded()
             anchoredLeftX = frame.minX.rounded()
             return false
         }
@@ -187,6 +196,7 @@ public final class SwitcherPanel: NSPanel {
         }
         anchoredTopY = frame.maxY.rounded()
         anchoredCenterY = frame.midY.rounded()
+        anchoredCenterX = frame.midX.rounded()
         anchoredLeftX = frame.minX.rounded()
         return true
     }
@@ -258,7 +268,7 @@ public final class SwitcherPanel: NSPanel {
         // 非 Retina 環境（backingScale = 1.0）でも端数ズレが起きないよう整数ポイント座標で適用する
         let newOriginY: CGFloat
         if currentPlacement.isVerticallyCenteredOnResize, let anchoredCenterY {
-            // 通常スイッチャーのステージマネージャ型はリサイズ時も選択カードが画面縦中央からずれないよう中央アンカーを維持する
+            // 縦中央配置スタイルではリサイズ時も画面縦中央を維持し、有効領域内へ安全にクランプする
             let idealOriginY = (anchoredCenterY - (targetSize.height / 2.0)).rounded()
             if let visibleFrame = currentTargetVisibleFrame {
                 if targetSize.height >= visibleFrame.height {
@@ -278,7 +288,18 @@ public final class SwitcherPanel: NSPanel {
             // ステージマネージャ型ではリサイズ時も左端アンカー位置を維持する
             newOriginX = anchoredLeftX.rounded()
         } else {
-            newOriginX = (frame.midX - (targetSize.width / 2.0)).rounded()
+            let centerX = anchoredCenterX ?? frame.midX
+            let idealOriginX = (centerX - (targetSize.width / 2.0)).rounded()
+            if let visibleFrame = currentTargetVisibleFrame {
+                if targetSize.width >= visibleFrame.width {
+                    newOriginX = visibleFrame.minX.rounded()
+                } else {
+                    let maxOriginX = visibleFrame.maxX - targetSize.width
+                    newOriginX = min(max(idealOriginX, visibleFrame.minX), maxOriginX).rounded()
+                }
+            } else {
+                newOriginX = idealOriginX
+            }
         }
         isApplyingFrameUpdate = true
         defer { isApplyingFrameUpdate = false }
@@ -313,15 +334,17 @@ public final class SwitcherPanel: NSPanel {
     ///   - activateApp: 表示時に自アプリを一時アクティブ化するか（nil 時は .launcher のみ true）
     ///   - makeKeyWindow: 表示時にパネルをキーウィンドウにするか（ドラッグセッション維持のため非フォーカス表示にする場合は false）
     ///   - verticalPlacement: パネルの垂直配置スタイル（既定値はディスプレイ上部寄りの上端固定 `.upperAnchored`）
+    ///   - cornerRadius: パネル外枠およびホスティングレイヤーへ適用する連続角丸半径（ポイント、既定値は標準 `14pt`）
     public func show(
         mode: SwitcherMode,
         activateApp: Bool? = nil,
         makeKeyWindow: Bool = true,
-        verticalPlacement: SwitcherPanelVerticalPlacement = .upperAnchored
+        verticalPlacement: SwitcherPanelVerticalPlacement = .upperAnchored,
+        cornerRadius: CGFloat = SwitcherPanelLayout.standardPanelCornerRadius
     ) {
         currentMode = mode
         currentPlacement = verticalPlacement
-        applyPanelChromeStyle(for: verticalPlacement)
+        applyPanelChromeStyle(for: verticalPlacement, cornerRadius: cornerRadius)
         resizeSessionToken &+= 1
         pendingTargetSize = nil
         hasScheduledSizeUpdate = false
@@ -369,6 +392,7 @@ public final class SwitcherPanel: NSPanel {
             // 表示中のウィンドウクローズ等で高さが変わった際に上端位置・中央位置および左端位置を維持するためアンカー座標を記録する
             anchoredTopY = frame.maxY.rounded()
             anchoredCenterY = frame.midY.rounded()
+            anchoredCenterX = frame.midX.rounded()
             anchoredLeftX = frame.minX.rounded()
         }
 
@@ -397,17 +421,23 @@ public final class SwitcherPanel: NSPanel {
         }
     }
 
-    /// 配置スタイルに応じてパネル外枠のシャドウおよび角丸クリッピングを切り替える
+    /// 配置スタイルと角丸半径に応じてパネル外枠のシャドウおよび角丸クリッピングを切り替える
     /// ステージマネージャ型（背景透過）では外枠シャドウとクリップを外し、各カード独自の 3D 影・アイコン重ねを自然に描画する
-    /// - Parameter placement: 適用するパネル配置スタイル
-    private func applyPanelChromeStyle(for placement: SwitcherPanelVerticalPlacement) {
-        if placement.isLeftAnchored {
+    /// - Parameters:
+    ///   - placement: 適用するパネル配置スタイル
+    ///   - cornerRadius: 適用する外枠連続角丸半径（ポイント）
+    private func applyPanelChromeStyle(
+        for placement: SwitcherPanelVerticalPlacement,
+        cornerRadius: CGFloat
+    ) {
+        if placement.isLeftAnchored || cornerRadius <= 0 {
             hasShadow = false
             hostingView.layer?.cornerRadius = 0
             hostingView.layer?.masksToBounds = false
         } else {
             hasShadow = true
-            hostingView.layer?.cornerRadius = 14
+            hostingView.layer?.cornerRadius = cornerRadius
+            hostingView.layer?.cornerCurve = .continuous
             hostingView.layer?.masksToBounds = true
         }
     }
@@ -439,6 +469,7 @@ public final class SwitcherPanel: NSPanel {
         resizeStabilizer.resetCycle()
         anchoredTopY = nil
         anchoredCenterY = nil
+        anchoredCenterX = nil
         anchoredLeftX = nil
         currentTargetVisibleFrame = nil
         currentPlacement = .upperAnchored

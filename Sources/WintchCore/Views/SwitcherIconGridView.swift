@@ -1,7 +1,14 @@
+import AppKit
 import SwiftUI
 
-/// フローティングパネル内に表示される macOS Command+Tab 風のウィンドウアイコングリッドビュー
+/// 画面中央のフローティングパネル内に表示される macOS Command+Tab 風の大型ウィンドウアイコングリッドビュー
 public struct SwitcherIconGridView: View {
+    /// 現在の環境カラースキーム
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// パネル外枠の連続角丸半径（`SwitcherPanel` 側のレイヤー角丸と単一参照で同期する）
+    internal static let panelCornerRadius: CGFloat = SwitcherPanelLayout.iconPanelCornerRadius
+
     /// スイッチャーの状態管理を行う ViewModel
     private let viewModel: SwitcherViewModel
 
@@ -32,15 +39,15 @@ public struct SwitcherIconGridView: View {
     /// グリッド内のタイル領域の合計横幅
     private var tilesWidth: CGFloat {
         CGFloat(columnsCount) * SwitcherGridLayout.iconTileWidth
-            + CGFloat(max(columnsCount - 1, 0)) * SwitcherGridLayout.cardSpacing
+            + CGFloat(max(columnsCount - 1, 0)) * SwitcherGridLayout.iconTileSpacing
     }
 
     /// グリッドコンテンツの全体横幅
     private var panelWidth: CGFloat {
-        tilesWidth + SwitcherGridLayout.gridPadding * 2
+        tilesWidth + SwitcherGridLayout.iconGridPadding * 2
     }
 
-    /// グリッド領域の最大スクロール高さ（上寄せ配置に合わせてディスプレイ有効高さから動的に算出する）
+    /// グリッド領域の最大スクロール高さ（中央配置基準でディスプレイ有効高さから動的に算出する）
     private var maxScrollHeight: CGFloat {
         SwitcherPanelLayout.maxIconGridScrollHeight(
             availableScreenHeight: viewModel.availableScreenSize.height
@@ -103,15 +110,15 @@ public struct SwitcherIconGridView: View {
                 }
             )
             .background(.ultraThinMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous))
             .overlay {
                 ZStack {
-                    // 明るい背景でも角丸の輪郭を視認できる外側の暗色ボーダー
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(.black.opacity(0.16), lineWidth: 1)
-                    // 暗い背景でガラス調の輪郭を際立たせる内側の明色ハイライト
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .strokeBorder(.white.opacity(0.20), lineWidth: 1)
+                    // 明るい背景でも大角丸の輪郭を視認できる外側の暗色ボーダー
+                    RoundedRectangle(cornerRadius: Self.panelCornerRadius, style: .continuous)
+                        .strokeBorder(.black.opacity(colorScheme == .dark ? 0.30 : 0.14), lineWidth: 1)
+                    // ガラス調の奥行きと輪郭を際立たせる内側の明色ハイライト
+                    RoundedRectangle(cornerRadius: Self.panelCornerRadius - 1, style: .continuous)
+                        .strokeBorder(.white.opacity(colorScheme == .dark ? 0.22 : 0.36), lineWidth: 1)
                         .padding(1)
                 }
             }
@@ -130,7 +137,7 @@ public struct SwitcherIconGridView: View {
 
         return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .center, spacing: SwitcherGridLayout.cardSpacing) {
+                LazyVStack(alignment: .center, spacing: SwitcherGridLayout.iconTileSpacing) {
                     ForEach(rows) { row in
                         gridRowView(
                             row: row,
@@ -139,7 +146,7 @@ public struct SwitcherIconGridView: View {
                         .id(Self.rowScrollID(for: row.rowIndex))
                     }
                 }
-                .padding(SwitcherGridLayout.gridPadding)
+                .padding(SwitcherGridLayout.iconGridPadding)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             .frame(height: scrollHeight)
@@ -166,17 +173,20 @@ public struct SwitcherIconGridView: View {
                 let frame = SwitcherGridLayout.segmentFrameInRow(
                     for: segment,
                     itemWidth: SwitcherGridLayout.iconTileWidth,
-                    itemHeight: SwitcherGridLayout.iconTileHeight
+                    itemHeight: SwitcherGridLayout.iconTileHeight,
+                    spacing: SwitcherGridLayout.iconTileSpacing,
+                    frameInset: SwitcherGridLayout.iconGroupFrameInset
                 )
                 SwitcherGridGroupFrameView(
                     segment: segment,
-                    isHighlighted: segment.groupID == highlightedGroupID
+                    isHighlighted: segment.groupID == highlightedGroupID,
+                    style: .icon
                 )
                 .frame(width: frame.width, height: frame.height)
                 .offset(x: frame.minX, y: frame.minY)
             }
 
-            HStack(spacing: SwitcherGridLayout.cardSpacing) {
+            HStack(spacing: SwitcherGridLayout.iconTileSpacing) {
                 ForEach(row.items) { item in
                     SwitcherIconTileView(
                         entry: item.result.entry,
@@ -232,8 +242,28 @@ public struct SwitcherIconGridView: View {
     }
 }
 
-/// アイコングリッド内の 1 ウィンドウ分タイル（大型アプリアイコン・アプリ名・ウィンドウタイトル）を表すビュー
-private struct SwitcherIconTileView: View {
+/// アイコングリッド内の 1 ウィンドウ分タイル（大型 96pt アプリアイコン・Command+Tab 風選択枠・下部テキスト）を表すビュー
+internal struct SwitcherIconTileView: View {
+    /// アプリアイコンの表示サイズ（ポイント）
+    internal static let iconDisplaySize: CGFloat = 96
+    /// 選択中アイコンを囲う正方形ハイライト枠の一辺サイズ（ポイント）
+    internal static let iconHighlightSize: CGFloat = 116
+    /// 選択中アイコンハイライト枠の連続角丸半径（ポイント）
+    internal static let iconHighlightCornerRadius: CGFloat = 22
+    /// アイコン未取得時に表示する `macwindow` フォールバックシンボルサイズ（ポイント）
+    internal static let fallbackSymbolSize: CGFloat = 68
+    /// ウィンドウ終了処理中に重ねる暗色円形オーバーレイの直径（ポイント）
+    internal static let closingOverlayDiameter: CGFloat = 48
+    /// テキスト 1 行分の固定高さ（ポイント）
+    internal static let labelLineHeight: CGFloat = 16
+    /// アプリ名とウィンドウタイトルの行間（ポイント）
+    internal static let labelLineSpacing: CGFloat = 2
+    /// 選択・非選択でアイコン位置とタイル高さが変動しないよう確保する下部 2 行分テキスト領域の固定高さ（ポイント）
+    internal static let textAreaHeight: CGFloat = labelLineHeight * 2 + labelLineSpacing
+
+    /// 現在の環境カラースキーム
+    @Environment(\.colorScheme) private var colorScheme
+
     /// 表示対象のウィンドウ項目
     let entry: WindowEntry
     /// 所有アプリアイコン
@@ -249,19 +279,53 @@ private struct SwitcherIconTileView: View {
     /// 補助表示テキストに使用する解決済み言語
     let language: ResolvedAppLanguage
 
+    /// 選択中アイコンハイライト枠の塗りつぶし色（ライト／ダーク両外観モード対応の落ち着いた半透明グレー）
+    private var selectionFillColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.11)
+    }
+
+    /// 選択中アイコンハイライト枠の輪郭線色
+    private var selectionStrokeColor: Color {
+        colorScheme == .dark ? Color.white.opacity(0.28) : Color.black.opacity(0.18)
+    }
+
     /// タイルビューの本体構築
     var body: some View {
         VStack(spacing: 6) {
+            iconContainer
+            labelArea
+        }
+        .padding(.vertical, 4)
+        .padding(.horizontal, 4)
+        .frame(
+            width: SwitcherGridLayout.iconTileWidth,
+            height: SwitcherGridLayout.iconTileHeight,
+            alignment: .top
+        )
+    }
+
+    /// アイコン周囲の正方形ハイライト枠（選択中のみニュートラル半透明グレー角丸枠を描画・非選択時は背景なし）
+    private var iconContainer: some View {
+        ZStack {
+            if isSelected {
+                RoundedRectangle(cornerRadius: Self.iconHighlightCornerRadius, style: .continuous)
+                    .fill(selectionFillColor)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Self.iconHighlightCornerRadius, style: .continuous)
+                            .strokeBorder(selectionStrokeColor, lineWidth: 1)
+                    }
+            }
+
             appIconArea
-                .frame(width: 60, height: 60)
+                .frame(width: Self.iconDisplaySize, height: Self.iconDisplaySize)
                 .overlay(alignment: .topTrailing) {
                     if let badgeLabel {
                         NotificationBadgeView(
                             label: badgeLabel,
                             style: .iconOverlay,
-                            isOnSelectedBackground: isSelected
+                            isOnSelectedBackground: false
                         )
-                        .offset(x: 4, y: -2)
+                        .offset(x: 2, y: -2)
                     }
                 }
                 .opacity(isClosing ? 0.35 : 1.0)
@@ -269,58 +333,101 @@ private struct SwitcherIconTileView: View {
                     if isClosing {
                         ZStack {
                             Circle()
-                                .fill(Color.black.opacity(0.42))
-                                .frame(width: 32, height: 32)
-                            SwitcherClosingIndicatorView(usesLightAppearance: true)
+                                .fill(Color.black.opacity(0.45))
+                                .frame(
+                                    width: Self.closingOverlayDiameter,
+                                    height: Self.closingOverlayDiameter
+                                )
+                            SwitcherClosingIndicatorView(
+                                usesLightAppearance: true,
+                                controlSize: .regular
+                            )
                         }
                     }
                 }
-
-            VStack(spacing: 2) {
-                Text(entry.displayApplicationName(in: language))
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(isSelected ? .white : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .center)
-
-                Text(entry.displayTitle(in: language))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(isSelected ? .white.opacity(0.88) : .secondary)
-                    .lineLimit(1)
-                    .truncationMode(titleTruncationMode)
-                    .frame(maxWidth: .infinity, alignment: .center)
-            }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 10)
-        .frame(width: SwitcherGridLayout.iconTileWidth, height: SwitcherGridLayout.iconTileHeight)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.90) : Color.primary.opacity(0.06))
-        )
-        .overlay {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(.white.opacity(0.55), lineWidth: 1.5)
-            }
-        }
+        .frame(width: Self.iconHighlightSize, height: Self.iconHighlightSize)
     }
 
-    /// タイル上部中央に配置する大きなアプリアイコン（未取得時は macwindow シンボルフォールバック）
+    /// タイル下部の固定 2 行高さテキスト領域
+    /// 選択中タイルは「アプリ名（太字）＋ウィンドウタイトル」、非選択タイルは「ウィンドウタイトルのみ（控えめ 1 行）」を表示する
+    private var labelArea: some View {
+        VStack(spacing: Self.labelLineSpacing) {
+            if isSelected {
+                Text(entry.displayApplicationName(in: language))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: Self.labelLineHeight,
+                        maxHeight: Self.labelLineHeight,
+                        alignment: .center
+                    )
+
+                Text(entry.displayTitle(in: language))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(titleTruncationMode)
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: Self.labelLineHeight,
+                        maxHeight: Self.labelLineHeight,
+                        alignment: .center
+                    )
+            } else {
+                Text(entry.displayTitle(in: language))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary.opacity(0.82))
+                    .lineLimit(1)
+                    .truncationMode(titleTruncationMode)
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: Self.labelLineHeight,
+                        maxHeight: Self.labelLineHeight,
+                        alignment: .center
+                    )
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: Self.textAreaHeight,
+            maxHeight: Self.textAreaHeight,
+            alignment: .top
+        )
+    }
+
+    /// タイル上部中央に配置する大型アプリアイコン（未取得時は macwindow シンボルフォールバック）
     @ViewBuilder
     private var appIconArea: some View {
         if let icon {
-            Image(nsImage: icon)
+            Image(nsImage: Self.highResolutionIcon(from: icon))
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 56, height: 56)
+                .frame(width: Self.iconDisplaySize, height: Self.iconDisplaySize)
         } else {
             Image(systemName: "macwindow")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 40, height: 40)
-                .foregroundStyle(isSelected ? .white.opacity(0.9) : .secondary)
+                .frame(width: Self.fallbackSymbolSize, height: Self.fallbackSymbolSize)
+                .foregroundStyle(isSelected ? Color.primary.opacity(0.85) : Color.secondary)
         }
+    }
+
+    /// `NSRunningApplication.icon` 等（既定サイズ 32×32pt）が大型表示時に低解像度表現で描画されるのを防ぐため、
+    /// 元キャッシュを変更せず描画目標サイズを `iconDisplaySize` 以上へ合わせたコピーを返す
+    /// - Parameter icon: 元のアプリアイコン画像
+    /// - Returns: 大型描画向けのサイズを持つアイコン画像
+    private static func highResolutionIcon(from icon: NSImage) -> NSImage {
+        guard !icon.representations.isEmpty,
+              icon.size.width < iconDisplaySize || icon.size.height < iconDisplaySize,
+              let copied = icon.copy() as? NSImage else {
+            return icon
+        }
+        copied.size = NSSize(width: iconDisplaySize, height: iconDisplaySize)
+        return copied
     }
 }

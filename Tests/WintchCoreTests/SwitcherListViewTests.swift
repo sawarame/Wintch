@@ -476,8 +476,8 @@ struct SwitcherListViewTests {
             availableScreenWidth: normalListVM.availableScreenSize.width
         )
         let expectedIconGridWidth = 2 * SwitcherGridLayout.iconTileWidth
-            + SwitcherGridLayout.cardSpacing
-            + SwitcherGridLayout.gridPadding * 2
+            + SwitcherGridLayout.iconTileSpacing
+            + SwitcherGridLayout.iconGridPadding * 2
         let expectedCaptureGridWidth = 2 * SwitcherGridLayout.cardWidth
             + SwitcherGridLayout.cardSpacing
             + SwitcherGridLayout.gridPadding * 2
@@ -489,7 +489,7 @@ struct SwitcherListViewTests {
         #expect(normalCaptureDeniedSize.width == expectedCaptureGridWidth)
 
         // アイコン型・キャプチャ表示型（許可済み）は固定グリッド高さに一致する
-        #expect(normalIconSize.height == SwitcherGridLayout.iconTileHeight + SwitcherGridLayout.gridPadding * 2)
+        #expect(normalIconSize.height == SwitcherGridLayout.iconTileHeight + SwitcherGridLayout.iconGridPadding * 2)
         #expect(normalCaptureGrantedSize.height == SwitcherGridLayout.cardHeight + SwitcherGridLayout.gridPadding * 2)
 
         // キャプチャ表示型で権限未許可時のみ上部に警告バナーが追加され高さが増える（アイコン型は未許可でもバナー無し）
@@ -778,8 +778,8 @@ struct SwitcherListViewTests {
         let scenarios: [Scenario] = [
             Scenario(mode: .normal, normalStyle: .list, launcherStyle: .list, grouped: false, placement: .upperAnchored),
             Scenario(mode: .normal, normalStyle: .list, launcherStyle: .list, grouped: true, placement: .upperAnchored),
-            Scenario(mode: .normal, normalStyle: .icon, launcherStyle: .list, grouped: false, placement: .upperAnchored),
-            Scenario(mode: .normal, normalStyle: .icon, launcherStyle: .list, grouped: true, placement: .upperAnchored),
+            Scenario(mode: .normal, normalStyle: .icon, launcherStyle: .list, grouped: false, placement: .centered),
+            Scenario(mode: .normal, normalStyle: .icon, launcherStyle: .list, grouped: true, placement: .centered),
             Scenario(mode: .normal, normalStyle: .capture, launcherStyle: .list, grouped: false, placement: .centered),
             Scenario(mode: .normal, normalStyle: .capture, launcherStyle: .list, grouped: true, placement: .centered),
             Scenario(mode: .launcher, normalStyle: .list, launcherStyle: .list, grouped: false, placement: .upperAnchored),
@@ -822,7 +822,12 @@ struct SwitcherListViewTests {
             panelRef = panel
             panel.alphaValue = 0
             panel.ignoresMouseEvents = true
-            panel.show(mode: scenario.mode, activateApp: false, verticalPlacement: scenario.placement)
+            panel.show(
+                mode: scenario.mode,
+                activateApp: false,
+                verticalPlacement: scenario.placement,
+                cornerRadius: viewModel.panelCornerRadius
+            )
             defer { panel.hidePanel(restorePreviousApp: false) }
 
             let measured = panel.measuredContentSize()
@@ -833,6 +838,7 @@ struct SwitcherListViewTests {
             #expect(measured.height > 0)
             #expect(abs(panel.frame.width - normalized.width) <= 1.0)
             #expect(abs(panel.frame.height - normalized.height) <= 1.0)
+            #expect(panel.hostingCornerRadiusForTesting == viewModel.panelCornerRadius)
 
             if viewModel.usesGridLayoutForCurrentMode {
                 let columns = SwitcherGridLayout.columnsCount(
@@ -840,12 +846,10 @@ struct SwitcherListViewTests {
                     availableScreenWidth: largeScreenSize.width,
                     style: scenario.normalStyle
                 )
-                let tileWidth = (scenario.normalStyle == .icon)
-                    ? SwitcherGridLayout.iconTileWidth
-                    : SwitcherGridLayout.cardWidth
-                let expectedGridWidth = CGFloat(columns) * tileWidth
-                    + CGFloat(max(columns - 1, 0)) * SwitcherGridLayout.cardSpacing
-                    + SwitcherGridLayout.gridPadding * 2
+                let expectedGridWidth = SwitcherGridLayout.panelWidth(
+                    columns: columns,
+                    style: scenario.normalStyle
+                )
                 #expect(abs(panel.frame.width - expectedGridWidth.rounded()) <= 1.0)
                 #expect(panel.frame.height > 240)
             } else {

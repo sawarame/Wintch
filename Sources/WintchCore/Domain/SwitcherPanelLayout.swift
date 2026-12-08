@@ -4,7 +4,7 @@ import CoreGraphics
 public enum SwitcherPanelVerticalPlacement: Equatable, Sendable {
     /// ディスプレイ上部寄りにパネル上端を配置し、下方向へ広く一覧を表示するモード（水平中央）
     case upperAnchored
-    /// ディスプレイ有効領域の中央に配置するモード（通常スイッチャーのキャプチャ表示型）
+    /// ディスプレイ有効領域の中央に配置するモード（通常スイッチャーのアイコン型・キャプチャ表示型）
     case centered
     /// ディスプレイ有効領域の左端・縦中央に配置するモード（通常スイッチャーのステージマネージャ型）
     case leftCentered
@@ -21,12 +21,12 @@ public enum SwitcherPanelVerticalPlacement: Equatable, Sendable {
         }
     }
 
-    /// リサイズ時に垂直方向の中央座標を維持するスタイルかどうか（通常スイッチャーのステージマネージャ型）
+    /// リサイズ時に垂直方向の中央座標を維持するスタイルかどうか（通常スイッチャーのアイコン型・キャプチャ表示型・ステージマネージャ型）
     public var isVerticallyCenteredOnResize: Bool {
         switch self {
-        case .leftCentered:
+        case .centered, .leftCentered:
             true
-        case .upperAnchored, .centered, .leftUpperAnchored:
+        case .upperAnchored, .leftUpperAnchored:
             false
         }
     }
@@ -70,6 +70,18 @@ public enum SwitcherPanelLayout {
     /// スクロール領域として最低限確保する高さの下限（ポイント）
     public static let minScrollHeight: CGFloat = 220
 
+    /// 標準パネル（リスト型・キャプチャ表示型・検索ランチャー）の外枠連続角丸半径（ポイント）
+    public static let standardPanelCornerRadius: CGFloat = 14
+
+    /// 通常スイッチャーのアイコン型パネル（macOS Command+Tab 風）の外枠連続角丸半径（ポイント）
+    public static let iconPanelCornerRadius: CGFloat = 30
+
+    /// 中央配置のアイコン型グリッドにおけるディスプレイ有効高さ比率
+    public static let centeredIconGridHeightRatio: CGFloat = 0.72
+
+    /// 中央配置のアイコン型グリッドにおける上下安全余白の基準値（ポイント）
+    public static let centeredIconGridVerticalMargin: CGFloat = 24
+
     /// 従来の中央配置キャプチャ表示型グリッドにおけるディスプレイ有効高さ比率
     public static let centeredCaptureGridHeightRatio: CGFloat = 0.72
 
@@ -104,13 +116,13 @@ public enum SwitcherPanelLayout {
         switch mode {
         case .normal:
             switch normalDisplayStyle {
-            case .capture:
-                // 通常スイッチャーのキャプチャ表示型はグルーピング ON/OFF ともにディスプレイ中央に配置する
+            case .icon, .capture:
+                // 通常スイッチャーのアイコン型・キャプチャ表示型はグルーピング ON/OFF ともにディスプレイ中央に配置する
                 return .centered
             case .stageManager:
                 // 通常スイッチャーのステージマネージャ型はディスプレイ左端・縦中央に配置する
                 return .leftCentered
-            case .list, .icon:
+            case .list:
                 return .upperAnchored
             }
         case .launcher:
@@ -121,6 +133,34 @@ public enum SwitcherPanelLayout {
             return .upperAnchored
         case .inactive:
             return .upperAnchored
+        }
+    }
+
+    /// 現在の表示モード・通常スイッチャー表示形式・検索ランチャー表示形式からパネル外枠の連続角丸半径を決定する
+    /// - Parameters:
+    ///   - mode: 現在のスイッチャー表示モード
+    ///   - normalDisplayStyle: 通常スイッチャーの表示形式
+    ///   - launcherDisplayStyle: 検索ランチャーの表示形式（既定値は `.list`）
+    /// - Returns: パネル外枠および `NSHostingView` レイヤーに適用する連続角丸半径（ポイント、透過背景時は `0`）
+    public static func panelCornerRadius(
+        mode: SwitcherMode,
+        normalDisplayStyle: SwitcherDisplayStyle,
+        launcherDisplayStyle: LauncherDisplayStyle = .list
+    ) -> CGFloat {
+        switch mode {
+        case .normal:
+            switch normalDisplayStyle {
+            case .icon:
+                return iconPanelCornerRadius
+            case .stageManager:
+                return 0
+            case .list, .capture:
+                return standardPanelCornerRadius
+            }
+        case .launcher:
+            return launcherDisplayStyle == .stageManager ? 0 : standardPanelCornerRadius
+        case .inactive:
+            return standardPanelCornerRadius
         }
     }
 
@@ -185,11 +225,20 @@ public enum SwitcherPanelLayout {
         return max(maxPanelHeight - reservedHeaderHeight, floorHeight)
     }
 
-    /// 上寄せ配置のアイコン型グリッド（グルーピング ON/OFF 共通）におけるスクロール領域最大高さを算出する
+    /// 中央配置のアイコン型グリッド（グルーピング ON/OFF 共通）におけるスクロール領域最大高さを算出する
+    /// 有効高さの 72% を基準に最小 `minScrollHeight`（220pt）を確保しつつ、画面上下の安全余白内に収まるようクランプする
     /// - Parameter availableScreenHeight: アクティブディスプレイの有効高さ（ポイント）
     /// - Returns: アイコングリッドの ScrollView に適用する最大高さ（ポイント）
     public static func maxIconGridScrollHeight(availableScreenHeight: CGFloat) -> CGFloat {
-        maxUpperAnchoredPanelHeight(availableScreenHeight: availableScreenHeight)
+        guard availableScreenHeight > 0 else { return 48 }
+        // 極小ディスプレイでも上下余白が画面高さの 20% を圧迫しないよう上限をクランプする
+        let verticalMargin = min(centeredIconGridVerticalMargin, availableScreenHeight * 0.10)
+        let maxUsableHeight = max(availableScreenHeight - verticalMargin * 2, 0)
+        guard maxUsableHeight >= minScrollHeight else {
+            return max(maxUsableHeight, min(availableScreenHeight, 48))
+        }
+        let proportional = availableScreenHeight * centeredIconGridHeightRatio
+        return min(max(proportional, minScrollHeight), maxUsableHeight)
     }
 
     /// 中央配置のキャプチャ表示型グリッド（グルーピング ON/OFF 共通）におけるスクロール領域最大高さを算出する

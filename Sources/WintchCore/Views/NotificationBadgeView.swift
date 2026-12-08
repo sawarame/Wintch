@@ -18,7 +18,7 @@ public enum NotificationBadgeStyle: Equatable, Sendable {
         case .compactInline:
             return 16
         case .iconOverlay:
-            return 21
+            return 26
         }
     }
 
@@ -35,7 +35,7 @@ public enum NotificationBadgeStyle: Equatable, Sendable {
         case .compactInline:
             return 42
         case .iconOverlay:
-            return 52
+            return 64
         }
     }
 
@@ -47,7 +47,7 @@ public enum NotificationBadgeStyle: Equatable, Sendable {
         case .compactInline:
             return 9
         case .iconOverlay:
-            return 11.5
+            return 14
         }
     }
 
@@ -59,7 +59,7 @@ public enum NotificationBadgeStyle: Equatable, Sendable {
         case .compactInline:
             return 4.5
         case .iconOverlay:
-            return 6
+            return 7.5
         }
     }
 

@@ -111,17 +111,24 @@ public enum SwitcherGridLayout {
     public static let cardWidth: CGFloat = 216
     /// キャプチャ表示型 1 枚のカードの固定高さ（ポイント）
     public static let cardHeight: CGFloat = 164
-    /// アイコン型 1 枚のタイルの固定横幅（ポイント）
-    public static let iconTileWidth: CGFloat = 128
-    /// アイコン型 1 枚のタイルの固定高さ（ポイント）
-    public static let iconTileHeight: CGFloat = 120
-    /// カード／タイル間の横・縦間隔（ポイント）
+    /// アイコン型 1 枚のタイルの固定横幅（ポイント：大型 96pt アイコン枠 116pt と下部テキストを収容）
+    public static let iconTileWidth: CGFloat = 136
+    /// アイコン型 1 枚のタイルの固定高さ（ポイント：上下余白 + 116pt アイコン枠 + 間隔 + 2 行分固定テキスト領域）
+    public static let iconTileHeight: CGFloat = 164
+    /// キャプチャ表示型カード間の横・縦間隔（ポイント）
     public static let cardSpacing: CGFloat = 10
-    /// グリッド外側の余白（ポイント）
+    /// アイコン型タイル間の横・縦間隔（ポイント）
+    public static let iconTileSpacing: CGFloat = 12
+    /// キャプチャ表示型グリッド外側の余白（ポイント）
     public static let gridPadding: CGFloat = 14
-    /// 複数ウィンドウグループの背面枠がカード／タイル外縁から外側へ広がる余白量（ポイント）
+    /// アイコン型グリッド外側の余白（ポイント：パネル角丸 30pt に調和するゆとりある外周余白）
+    public static let iconGridPadding: CGFloat = 24
+    /// キャプチャ表示型の複数ウィンドウグループ背面枠がカード外縁から外側へ広がる余白量（ポイント）
     /// `cardSpacing (10pt)` に対して隣接する別グループ枠間に `4pt` の余白を保ちつつ、カード角丸 `10pt` と同心角丸 `13pt` を構成する
     public static let groupFrameInset: CGFloat = 3
+    /// アイコン型の複数ウィンドウグループ背面枠がタイル外縁から外側へ広がる余白量（ポイント）
+    /// `iconTileSpacing (12pt)` に対して隣接する別グループ枠間に `4pt` の余白を保ちつつ、大型タイルに調和する背面枠を構成する
+    public static let iconGroupFrameInset: CGFloat = 4
     /// キャプチャ表示型で 1 行あたりに配置する最大列数上限
     public static let maxColumnsLimit: Int = 5
     /// アイコン型で 1 行あたりに配置する最大列数上限
@@ -146,40 +153,68 @@ public enum SwitcherGridLayout {
                 itemCount: itemCount,
                 availableScreenWidth: availableScreenWidth,
                 itemWidth: iconTileWidth,
-                maxColumns: iconMaxColumnsLimit
+                maxColumns: iconMaxColumnsLimit,
+                spacing: iconTileSpacing,
+                padding: iconGridPadding
             )
         case .capture, .list, .stageManager:
             return columnsCount(
                 itemCount: itemCount,
                 availableScreenWidth: availableScreenWidth,
                 itemWidth: cardWidth,
-                maxColumns: maxColumnsLimit
+                maxColumns: maxColumnsLimit,
+                spacing: cardSpacing,
+                padding: gridPadding
             )
         }
     }
 
-    /// 項目数、利用可能な画面幅、個別アイテム幅、および最大列数上限から、1 行あたりの列数を算出する
+    /// 項目数、利用可能な画面幅、個別アイテム幅、最大列数上限、および間隔・余白から、1 行あたりの列数を算出する
     /// - Parameters:
     ///   - itemCount: 表示するウィンドウ項目の総数
     ///   - availableScreenWidth: アクティブディスプレイの利用可能横幅（ポイント）
     ///   - itemWidth: 1 アイテムあたりの固定横幅（ポイント）
     ///   - maxColumns: 1 行あたりの最大列数上限
+    ///   - spacing: アイテム間の横間隔（ポイント、既定値は `cardSpacing`）
+    ///   - padding: グリッド外側の左右余白（ポイント、既定値は `gridPadding`）
     /// - Returns: 1 以上かつ項目数以下のグリッド列数
     public static func columnsCount(
         itemCount: Int,
         availableScreenWidth: CGFloat,
         itemWidth: CGFloat,
-        maxColumns: Int
+        maxColumns: Int,
+        spacing: CGFloat = cardSpacing,
+        padding: CGFloat = gridPadding
     ) -> Int {
         guard itemCount > 0 else { return 1 }
 
         let safeItemWidth = max(itemWidth, 1)
         let safeMaxColumns = max(maxColumns, 1)
-        let maxPanelWidth = max(availableScreenWidth * maxScreenWidthRatio, safeItemWidth + gridPadding * 2)
-        let innerWidth = max(maxPanelWidth - gridPadding * 2, safeItemWidth)
-        let rawFitColumns = Int(floor((innerWidth + cardSpacing) / (safeItemWidth + cardSpacing)))
+        let safeSpacing = max(spacing, 0)
+        let safePadding = max(padding, 0)
+        let maxPanelWidth = max(availableScreenWidth * maxScreenWidthRatio, safeItemWidth + safePadding * 2)
+        let innerWidth = max(maxPanelWidth - safePadding * 2, safeItemWidth)
+        let rawFitColumns = Int(floor((innerWidth + safeSpacing) / (safeItemWidth + safeSpacing)))
         let clampedFitColumns = min(max(rawFitColumns, 1), safeMaxColumns)
         return min(itemCount, clampedFitColumns)
+    }
+
+    /// 列数と表示形式からグリッドパネル全体の確定横幅を算出する
+    /// - Parameters:
+    ///   - columns: 1 行あたりの列数（1 以上）
+    ///   - style: 計算対象の表示形式（`.icon` または `.capture`）
+    /// - Returns: 外側余白とタイル／カード間隔を含むパネル全体横幅（ポイント）
+    public static func panelWidth(
+        columns: Int,
+        style: SwitcherDisplayStyle = .capture
+    ) -> CGFloat {
+        let safeColumns = max(columns, 1)
+        let itemWidth = (style == .icon) ? iconTileWidth : cardWidth
+        let spacing = (style == .icon) ? iconTileSpacing : cardSpacing
+        let padding = (style == .icon) ? iconGridPadding : gridPadding
+        return CGFloat(safeColumns) * itemWidth
+            + CGFloat(max(safeColumns - 1, 0)) * spacing
+            + padding * 2
     }
 
     /// 項目数・列数・表示形式からグリッド全体の確定コンテンツ高さを算出する
@@ -194,15 +229,17 @@ public enum SwitcherGridLayout {
         columns: Int,
         style: SwitcherDisplayStyle = .capture
     ) -> CGFloat {
+        let tileHeight = (style == .icon) ? iconTileHeight : cardHeight
+        let spacing = (style == .icon) ? iconTileSpacing : cardSpacing
+        let padding = (style == .icon) ? iconGridPadding : gridPadding
         guard itemCount > 0 else {
-            return gridPadding * 2
+            return padding * 2
         }
         let safeColumns = max(columns, 1)
         let rows = (itemCount + safeColumns - 1) / safeColumns
-        let tileHeight = (style == .icon) ? iconTileHeight : cardHeight
         return CGFloat(rows) * tileHeight
-            + CGFloat(max(rows - 1, 0)) * cardSpacing
-            + gridPadding * 2
+            + CGFloat(max(rows - 1, 0)) * spacing
+            + padding * 2
     }
 
     /// 現在の選択インデックスを指定された矢印方向へグリッド上で循環移動する

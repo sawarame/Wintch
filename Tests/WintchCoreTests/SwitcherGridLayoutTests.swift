@@ -29,7 +29,7 @@ struct SwitcherGridLayoutTests {
         #expect(SwitcherGridLayout.columnsCount(itemCount: 0, availableScreenWidth: 1440) == 1)
     }
 
-    /// アイコン型の拡大後タイル幅（128pt）と最大列数上限（10 列）に基づく列数算出および SwitcherDisplayStyle の定義を検証する
+    /// アイコン型の大型タイル寸法（136 × 164pt・間隔 12pt・余白 24pt）と最大列数上限（10 列）に基づく列数算出および SwitcherDisplayStyle の定義を検証する
     @Test("アイコン型の列数計算および SwitcherDisplayStyle の定義順・プロパティを検証する")
     func iconStyleColumnsCountAndDisplayStyleProperties() {
         // SwitcherDisplayStyle の列挙順・rawValue・displayName・default・usesCapture・usesGridLayout
@@ -51,22 +51,27 @@ struct SwitcherGridLayoutTests {
         #expect(SwitcherDisplayStyle.icon.usesGridLayout == true)
         #expect(SwitcherDisplayStyle.capture.usesGridLayout == true)
         #expect(SwitcherDisplayStyle.stageManager.usesGridLayout == false)
-        #expect(SwitcherGridLayout.iconTileWidth == 128)
+        #expect(SwitcherGridLayout.iconTileWidth == 136)
+        #expect(SwitcherGridLayout.iconTileHeight == 164)
+        #expect(SwitcherGridLayout.iconTileSpacing == 12)
+        #expect(SwitcherGridLayout.iconGridPadding == 24)
+        #expect(SwitcherGridLayout.iconGroupFrameInset == 4)
         #expect(SwitcherGridLayout.iconMaxColumnsLimit == 10)
 
         // アイコン型でも 1〜3 件のときは項目数に一致し、不要な空列を作らない
         #expect(SwitcherGridLayout.columnsCount(itemCount: 1, availableScreenWidth: 1440, style: .icon) == 1)
         #expect(SwitcherGridLayout.columnsCount(itemCount: 3, availableScreenWidth: 1440, style: .icon) == 3)
 
-        // 1440pt 画面では画面幅 85% 以内（8 列）に収まり、広い画面では最大列数上限（10 列）でクランプされる
+        // 1440pt 画面では画面幅 85% 以内（8 列: 1220pt <= 1224pt）に収まり、広い画面では最大列数上限（10 列）でクランプされる
         #expect(SwitcherGridLayout.columnsCount(itemCount: 12, availableScreenWidth: 1440, style: .icon) == 8)
+        #expect(SwitcherGridLayout.panelWidth(columns: 8, style: .icon) <= 1440 * SwitcherGridLayout.maxScreenWidthRatio)
         #expect(SwitcherGridLayout.columnsCount(itemCount: 12, availableScreenWidth: 1920, style: .icon) == 10)
         #expect(SwitcherGridLayout.columnsCount(itemCount: 20, availableScreenWidth: 2560, style: .icon) == 10)
 
         // 狭い画面では画面幅 85% 以内に収まる列数へ自動折り返しされる
-        // availableScreenWidth = 500 -> maxPanelWidth = 425 -> innerWidth = 397 -> floor((397 + 10) / 138) = 2 列
+        // availableScreenWidth = 500 -> maxPanelWidth = 425 -> innerWidth = 377 -> floor((377 + 12) / 148) = 2 列
         #expect(SwitcherGridLayout.columnsCount(itemCount: 10, availableScreenWidth: 500, style: .icon) == 2)
-        // availableScreenWidth = 300 -> maxPanelWidth = 255 -> innerWidth = 227 -> floor((227 + 10) / 138) = 1 列
+        // availableScreenWidth = 300 -> maxPanelWidth = 255 -> innerWidth = 207 -> floor((207 + 12) / 148) = 1 列
         #expect(SwitcherGridLayout.columnsCount(itemCount: 10, availableScreenWidth: 300, style: .icon) == 1)
         #expect(SwitcherGridLayout.columnsCount(itemCount: 0, availableScreenWidth: 1440, style: .icon) == 1)
     }
@@ -124,6 +129,10 @@ struct SwitcherGridLayoutTests {
             SwitcherGridLayout.contentHeight(itemCount: 0, columns: 5, style: .capture)
                 == SwitcherGridLayout.gridPadding * 2
         )
+        #expect(
+            SwitcherGridLayout.contentHeight(itemCount: 0, columns: 5, style: .icon)
+                == SwitcherGridLayout.iconGridPadding * 2
+        )
 
         // キャプチャ表示型: 1 行（3 件 / 3 列）= 164 + 28 = 192
         #expect(
@@ -139,12 +148,12 @@ struct SwitcherGridLayoutTests {
                     + SwitcherGridLayout.gridPadding * 2
         )
 
-        // アイコン型: 2 行（11 件 / 10 列）= 120*2 + 10 + 28 = 278
+        // アイコン型: 2 行（11 件 / 10 列）= 164*2 + 12 + 48 = 388
         #expect(
             SwitcherGridLayout.contentHeight(itemCount: 11, columns: 10, style: .icon)
                 == SwitcherGridLayout.iconTileHeight * 2
-                    + SwitcherGridLayout.cardSpacing
-                    + SwitcherGridLayout.gridPadding * 2
+                    + SwitcherGridLayout.iconTileSpacing
+                    + SwitcherGridLayout.iconGridPadding * 2
         )
     }
 
@@ -321,23 +330,44 @@ struct SwitcherGridLayoutTests {
         // 外側パディング内に枠インセットが十分に収まること
         #expect(SwitcherGridLayout.gridPadding - SwitcherGridLayout.groupFrameInset >= 8)
 
-        // 開放エッジ 4 パターンすべての枠線パスが有効な矩形内に生成されること
+        // アイコン型でも新寸法（136×164pt・間隔 12pt・インセット 4pt・外側余白 24pt）で隣接別グループ枠間および外縁余白が保たれること
+        let iconLeftRect = SwitcherGridLayout.segmentFrameInRow(
+            for: leftSegment,
+            itemWidth: SwitcherGridLayout.iconTileWidth,
+            itemHeight: SwitcherGridLayout.iconTileHeight,
+            spacing: SwitcherGridLayout.iconTileSpacing,
+            frameInset: SwitcherGridLayout.iconGroupFrameInset
+        )
+        let iconRightRect = SwitcherGridLayout.segmentFrameInRow(
+            for: rightSegment,
+            itemWidth: SwitcherGridLayout.iconTileWidth,
+            itemHeight: SwitcherGridLayout.iconTileHeight,
+            spacing: SwitcherGridLayout.iconTileSpacing,
+            frameInset: SwitcherGridLayout.iconGroupFrameInset
+        )
+        #expect(iconRightRect.minX - iconLeftRect.maxX == SwitcherGridLayout.iconTileSpacing - SwitcherGridLayout.iconGroupFrameInset * 2)
+        #expect(iconRightRect.minX - iconLeftRect.maxX >= 4)
+        #expect(SwitcherGridLayout.iconGridPadding - SwitcherGridLayout.iconGroupFrameInset >= 16)
+
+        // 開放エッジ 4 パターンすべての枠線パスが有効な矩形内に生成されること（キャプチャ型 13pt / アイコン型 24pt 双方）
         let sampleBounds = CGRect(x: 0, y: 0, width: leftRect.width, height: leftRect.height)
-        for openLeading in [false, true] {
-            for openTrailing in [false, true] {
-                let shape = SwitcherGridGroupBorderShape(
-                    closedCornerRadius: 13,
-                    openEdgeInset: 2,
-                    lineWidth: 1.5,
-                    openLeading: openLeading,
-                    openTrailing: openTrailing
-                )
-                let path = shape.path(in: sampleBounds)
-                #expect(!path.isEmpty)
-                #expect(path.boundingRect.minX >= -0.01)
-                #expect(path.boundingRect.minY >= -0.01)
-                #expect(path.boundingRect.maxX <= sampleBounds.width + 0.01)
-                #expect(path.boundingRect.maxY <= sampleBounds.height + 0.01)
+        for cornerRadius in [CGFloat(13), CGFloat(24)] {
+            for openLeading in [false, true] {
+                for openTrailing in [false, true] {
+                    let shape = SwitcherGridGroupBorderShape(
+                        closedCornerRadius: cornerRadius,
+                        openEdgeInset: cornerRadius == 24 ? 4 : 2,
+                        lineWidth: 1.5,
+                        openLeading: openLeading,
+                        openTrailing: openTrailing
+                    )
+                    let path = shape.path(in: sampleBounds)
+                    #expect(!path.isEmpty)
+                    #expect(path.boundingRect.minX >= -0.01)
+                    #expect(path.boundingRect.minY >= -0.01)
+                    #expect(path.boundingRect.maxX <= sampleBounds.width + 0.01)
+                    #expect(path.boundingRect.maxY <= sampleBounds.height + 0.01)
+                }
             }
         }
     }

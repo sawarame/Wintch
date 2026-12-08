@@ -95,13 +95,23 @@ public final class SwitcherViewModel {
     }
 
     /// 現在の表示モード・表示形式・グルーピング設定に応じたパネルの配置スタイル
-    /// 通常スイッチャーのキャプチャ表示型は画面中央、ステージマネージャ型は通常スイッチャーが左端中央・検索ランチャーが左端上寄せ、それ以外は上寄せ中央配置とする
+    /// 通常スイッチャーのアイコン型・キャプチャ表示型は画面中央、ステージマネージャ型は通常スイッチャーが左端中央・検索ランチャーが左端上寄せ、それ以外は上寄せ中央配置とする
     public var panelVerticalPlacement: SwitcherPanelVerticalPlacement {
         SwitcherPanelLayout.verticalPlacement(
             mode: mode,
             normalDisplayStyle: normalDisplayStyle,
             launcherDisplayStyle: launcherDisplayStyle,
             isNormalSwitcherGroupedByApp: isNormalSwitcherGroupedByApp
+        )
+    }
+
+    /// 現在の表示モード・表示形式に応じたパネル外枠の連続角丸半径（ポイント）
+    /// アイコン型は 30pt、リスト型・キャプチャ表示型・検索ランチャーは 14pt、ステージマネージャ型は 0pt を返す
+    public var panelCornerRadius: CGFloat {
+        SwitcherPanelLayout.panelCornerRadius(
+            mode: mode,
+            normalDisplayStyle: normalDisplayStyle,
+            launcherDisplayStyle: launcherDisplayStyle
         )
     }
 

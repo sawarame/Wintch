@@ -1,16 +1,18 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Testing
 @testable import WintchCore
 
-/// SwitcherPanelLayout の垂直配置判定・座標計算・一覧最大高さ算出を検証するテストスイート
+/// SwitcherPanelLayout の垂直配置判定・座標計算・角丸同期・一覧最大高さ算出を検証するテストスイート
 @Suite("SwitcherPanelLayout テスト")
 struct SwitcherPanelLayoutTests {
     /// モード・表示形式・グルーピング設定の全組み合わせに対して、
-    /// 通常スイッチャーのキャプチャ表示型のみグルーピング ON/OFF ともに中央配置となり、それ以外は上寄せ配置になることを検証する
-    @Test("通常スイッチャーのキャプチャ表示型はグルーピング ON/OFF ともに中央配置となり他はすべて上寄せ配置となる")
+    /// 通常スイッチャーのアイコン型・キャプチャ表示型はグルーピング ON/OFF ともに中央配置、
+    /// ステージマネージャ型は左端配置、それ以外は上寄せ配置になることを検証する
+    @Test("通常スイッチャーのアイコン型・キャプチャ表示型はグルーピング ON/OFF ともに中央配置となりリスト型とランチャー標準形式は上寄せ配置となる")
     func verticalPlacementMatrix() {
-        // 通常スイッチャー（グルーピング OFF/ON 共通でキャプチャ表示型のみ中央配置）
+        // 通常スイッチャー（グルーピング OFF/ON 共通でアイコン型・キャプチャ表示型は中央配置、ステージマネージャ型は左端中央、リスト型は上寄せ）
         for isGrouped in [false, true] {
             #expect(
                 SwitcherPanelLayout.verticalPlacement(
@@ -24,7 +26,7 @@ struct SwitcherPanelLayoutTests {
                     mode: .normal,
                     normalDisplayStyle: .icon,
                     isNormalSwitcherGroupedByApp: isGrouped
-                ) == .upperAnchored
+                ) == .centered
             )
             #expect(
                 SwitcherPanelLayout.verticalPlacement(
@@ -33,17 +35,41 @@ struct SwitcherPanelLayoutTests {
                     isNormalSwitcherGroupedByApp: isGrouped
                 ) == .centered
             )
+            #expect(
+                SwitcherPanelLayout.verticalPlacement(
+                    mode: .normal,
+                    normalDisplayStyle: .stageManager,
+                    isNormalSwitcherGroupedByApp: isGrouped
+                ) == .leftCentered
+            )
         }
 
-        // 検索ランチャーは通常スイッチャーの設定にかかわらず常に上寄せ配置
+        // 検索ランチャーは通常スイッチャーの設定にかかわらず、リスト型・キャプチャ表示型は上寄せ、ステージマネージャ型は左端上寄せ
         for style in SwitcherDisplayStyle.allCases {
             for isGrouped in [false, true] {
                 #expect(
                     SwitcherPanelLayout.verticalPlacement(
                         mode: .launcher,
                         normalDisplayStyle: style,
+                        launcherDisplayStyle: .list,
                         isNormalSwitcherGroupedByApp: isGrouped
                     ) == .upperAnchored
+                )
+                #expect(
+                    SwitcherPanelLayout.verticalPlacement(
+                        mode: .launcher,
+                        normalDisplayStyle: style,
+                        launcherDisplayStyle: .capture,
+                        isNormalSwitcherGroupedByApp: isGrouped
+                    ) == .upperAnchored
+                )
+                #expect(
+                    SwitcherPanelLayout.verticalPlacement(
+                        mode: .launcher,
+                        normalDisplayStyle: style,
+                        launcherDisplayStyle: .stageManager,
+                        isNormalSwitcherGroupedByApp: isGrouped
+                    ) == .leftUpperAnchored
                 )
             }
         }
@@ -78,29 +104,165 @@ struct SwitcherPanelLayoutTests {
             isLauncherGroupedByApp: false
         )
 
-        // 通常スイッチャー・キャプチャ表示型・グルーピング OFF → 中央配置
+        // 通常スイッチャー・キャプチャ表示型・グルーピング OFF → 中央配置・角丸 14pt
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.mode == .normal)
         #expect(viewModel.panelVerticalPlacement == .centered)
+        #expect(viewModel.panelCornerRadius == SwitcherPanelLayout.standardPanelCornerRadius)
 
         // グルーピング ON へ切り替えてもキャプチャ表示型はグリッド維持のため中央配置のまま
         viewModel.updateNormalSwitcherGrouping(true)
         #expect(viewModel.panelVerticalPlacement == .centered)
+        #expect(viewModel.panelCornerRadius == SwitcherPanelLayout.standardPanelCornerRadius)
 
-        // アイコン型やリスト型はグルーピング ON/OFF いずれでも上寄せ配置
+        // アイコン型はグルーピング ON/OFF いずれでも中央配置・大角丸 30pt
         viewModel.updateNormalDisplayStyle(.icon)
-        #expect(viewModel.panelVerticalPlacement == .upperAnchored)
+        #expect(viewModel.panelVerticalPlacement == .centered)
+        #expect(viewModel.panelCornerRadius == SwitcherPanelLayout.iconPanelCornerRadius)
         viewModel.updateNormalSwitcherGrouping(false)
-        #expect(viewModel.panelVerticalPlacement == .upperAnchored)
+        #expect(viewModel.panelVerticalPlacement == .centered)
+        #expect(viewModel.panelCornerRadius == SwitcherPanelLayout.iconPanelCornerRadius)
+
+        // リスト型は上寄せ配置・角丸 14pt、ステージマネージャ型は左端中央・角丸 0pt
         viewModel.updateNormalDisplayStyle(.list)
         #expect(viewModel.panelVerticalPlacement == .upperAnchored)
+        #expect(viewModel.panelCornerRadius == SwitcherPanelLayout.standardPanelCornerRadius)
+        viewModel.updateNormalDisplayStyle(.stageManager)
+        #expect(viewModel.panelVerticalPlacement == .leftCentered)
+        #expect(viewModel.panelCornerRadius == 0)
 
-        // 検索ランチャーはキャプチャ表示型・グルーピング OFF でも上寄せ配置
+        // 検索ランチャーはキャプチャ表示型・グルーピング OFF でも上寄せ配置・角丸 14pt
         viewModel.cancel()
-        viewModel.updateNormalDisplayStyle(.capture)
+        viewModel.updateNormalDisplayStyle(.icon)
         viewModel.handleHotKeyEvent(.launcherTriggerPressed)
         #expect(viewModel.mode == .launcher)
         #expect(viewModel.panelVerticalPlacement == .upperAnchored)
+        #expect(viewModel.panelCornerRadius == SwitcherPanelLayout.standardPanelCornerRadius)
+    }
+
+    /// 中央配置時のリサイズ縦中央維持フラグ、表示スタイル別パネル角丸算出、および実パネルでの縦中央維持・レイヤー角丸同期を検証する
+    @Test("中央配置はリサイズ時も縦中央を維持し、表示形式に応じたレイヤー角丸が SwitcherPanel へ同期される")
+    @MainActor
+    func centeredPlacementKeepsVerticalCenterOnResizeAndSyncsPanelCornerRadius() {
+        // 1. リサイズ時の縦中央維持フラグ
+        #expect(SwitcherPanelVerticalPlacement.centered.isVerticallyCenteredOnResize == true)
+        #expect(SwitcherPanelVerticalPlacement.leftCentered.isVerticallyCenteredOnResize == true)
+        #expect(SwitcherPanelVerticalPlacement.upperAnchored.isVerticallyCenteredOnResize == false)
+        #expect(SwitcherPanelVerticalPlacement.leftUpperAnchored.isVerticallyCenteredOnResize == false)
+
+        // 2. パネル角丸算出マトリクス
+        #expect(
+            SwitcherPanelLayout.panelCornerRadius(mode: .normal, normalDisplayStyle: .icon)
+                == SwitcherPanelLayout.iconPanelCornerRadius
+        )
+        #expect(
+            SwitcherPanelLayout.panelCornerRadius(mode: .normal, normalDisplayStyle: .list)
+                == SwitcherPanelLayout.standardPanelCornerRadius
+        )
+        #expect(
+            SwitcherPanelLayout.panelCornerRadius(mode: .normal, normalDisplayStyle: .capture)
+                == SwitcherPanelLayout.standardPanelCornerRadius
+        )
+        #expect(
+            SwitcherPanelLayout.panelCornerRadius(mode: .normal, normalDisplayStyle: .stageManager) == 0
+        )
+        #expect(
+            SwitcherPanelLayout.panelCornerRadius(
+                mode: .launcher,
+                normalDisplayStyle: .icon,
+                launcherDisplayStyle: .list
+            ) == SwitcherPanelLayout.standardPanelCornerRadius
+        )
+        #expect(
+            SwitcherPanelLayout.panelCornerRadius(
+                mode: .launcher,
+                normalDisplayStyle: .icon,
+                launcherDisplayStyle: .capture
+            ) == SwitcherPanelLayout.standardPanelCornerRadius
+        )
+        #expect(
+            SwitcherPanelLayout.panelCornerRadius(
+                mode: .launcher,
+                normalDisplayStyle: .icon,
+                launcherDisplayStyle: .stageManager
+            ) == 0
+        )
+
+        // 3. 実 SwitcherPanel でのアイコン型中央表示・大角丸同期・リサイズ縦中央維持・他形式切替時の角丸同期
+        let windowService = MockWindowService()
+        let now = Date()
+        windowService.stubbedCandidates = (0..<6).map { index -> RawWindowCandidate in
+            let offset = TimeInterval(-index * 5)
+            return RawWindowCandidate(
+                id: "icon-\(index)",
+                cgWindowID: UInt32(500 + index),
+                pid: Int32(50 + index),
+                applicationName: "App\(index)",
+                title: "Window \(index)",
+                lastActivatedAt: now.addingTimeInterval(offset)
+            )
+        }
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .icon,
+            isNormalSwitcherGroupedByApp: false
+        )
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+
+        let panel = SwitcherPanel(contentView: SwitcherContentView(viewModel: viewModel))
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        panel.show(
+            mode: .normal,
+            activateApp: false,
+            makeKeyWindow: false,
+            verticalPlacement: viewModel.panelVerticalPlacement,
+            cornerRadius: viewModel.panelCornerRadius
+        )
+        defer { panel.hidePanel(restorePreviousApp: false) }
+
+        #expect(panel.hostingCornerRadiusForTesting == SwitcherPanelLayout.iconPanelCornerRadius)
+        #expect(panel.hasShadow == true)
+
+        let initialCenterX = panel.frame.midX.rounded()
+        let initialCenterY = panel.frame.midY.rounded()
+
+        // ウィンドウ終了等でパネルサイズが変わった際も画面縦中央・水平中央を維持する
+        panel.beginContentResizeCycle()
+        panel.updateAnchoredSize(to: CGSize(width: 480, height: 212))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        #expect(panel.frame.width.rounded() == 480)
+        #expect(panel.frame.height.rounded() == 212)
+        #expect(abs(panel.frame.midX.rounded() - initialCenterX) <= 1.0)
+        #expect(abs(panel.frame.midY.rounded() - initialCenterY) <= 1.0)
+
+        // 別形式（リスト型 14pt / ステージマネージャ型 0pt）で再表示した際にレイヤー角丸が正しく切り替わる
+        panel.show(
+            mode: .normal,
+            activateApp: false,
+            makeKeyWindow: false,
+            verticalPlacement: .upperAnchored,
+            cornerRadius: SwitcherPanelLayout.standardPanelCornerRadius
+        )
+        #expect(panel.hostingCornerRadiusForTesting == SwitcherPanelLayout.standardPanelCornerRadius)
+        #expect(panel.hasShadow == true)
+
+        panel.show(
+            mode: .normal,
+            activateApp: false,
+            makeKeyWindow: false,
+            verticalPlacement: .leftCentered,
+            cornerRadius: 0
+        )
+        #expect(panel.hostingCornerRadiusForTesting == 0)
+        #expect(panel.hasShadow == false)
     }
 
     /// 上寄せ配置の原点計算が中央配置より上方に配置され、パネル高さが変わっても上端位置が一定に保たれることを検証する
@@ -217,9 +379,17 @@ struct SwitcherPanelLayoutTests {
         )
         #expect(normalList1380 > normalList900)
 
-        // アイコン型グリッドも従来の 560pt 上限を超えて拡大すること
+        // 中央配置のアイコン型グリッドは有効高さの 72% を基準に最小 220pt・上下安全余白 24pt 以内へクランプされること
         let iconGrid1080 = SwitcherPanelLayout.maxIconGridScrollHeight(availableScreenHeight: 1080)
+        #expect(abs(iconGrid1080 - 777.6) < 0.001)
         #expect(iconGrid1080 > 560)
+        #expect(iconGrid1080 <= 1080 - SwitcherPanelLayout.centeredIconGridVerticalMargin * 2)
+        #expect(abs(SwitcherPanelLayout.maxIconGridScrollHeight(availableScreenHeight: 900) - 648) < 0.001)
+        #expect(abs(SwitcherPanelLayout.maxIconGridScrollHeight(availableScreenHeight: 500) - 360) < 0.001)
+        #expect(SwitcherPanelLayout.maxIconGridScrollHeight(availableScreenHeight: 300) == SwitcherPanelLayout.minScrollHeight)
+        // 極小画面でも上下安全余白（各 10%）内に収まり、0 以下の異常値でも安全な正の高さを返すこと
+        #expect(SwitcherPanelLayout.maxIconGridScrollHeight(availableScreenHeight: 200) == 160)
+        #expect(SwitcherPanelLayout.maxIconGridScrollHeight(availableScreenHeight: 0) >= 48)
 
         // 中央配置のキャプチャ表示型グリッドは従来の 220pt〜560pt（72%）制約を維持すること
         #expect(SwitcherPanelLayout.maxCenteredCaptureGridScrollHeight(availableScreenHeight: 1080) == 560)
