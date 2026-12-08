@@ -248,6 +248,32 @@ public struct SwitcherStageManagerView: View {
             .shadow(color: .black.opacity(0.22), radius: 8, x: 0, y: 3)
     }
 
+    /// 通常スイッチャーのドラムロールビューポートに表示するスポットライト横帯ジオメトリ（候補 0 件・非ドラムロール時は nil）
+    internal var drumRollSpotlightGeometry: SwitcherStageManagerSpotlightGeometry? {
+        guard usesDrumRollLayout else { return nil }
+        return SwitcherStageManagerLayout.drumRollSpotlightGeometry(for: drumRollLayout)
+    }
+
+    /// 検索ランチャーのスクロールコンテンツ座標系におけるスポットライト横帯ジオメトリを返す（空状態・アプリ起動候補選択時は nil）
+    /// - Parameters:
+    ///   - sections: 表示対象のウィンドウセクション配列
+    ///   - layoutMetrics: 事前計算済みのコンテンツレイアウト座標（省略時は内部で算出）
+    /// - Returns: ウィンドウ候補選択時は横帯ジオメトリ、非表示条件時は nil
+    internal func launcherSpotlightGeometry(
+        for sections: [SwitcherStageManagerSection],
+        layoutMetrics: SwitcherStageManagerContentLayoutMetrics? = nil
+    ) -> SwitcherStageManagerSpotlightGeometry? {
+        guard viewModel.mode == .launcher, viewModel.emptyState == nil else {
+            return nil
+        }
+        return SwitcherStageManagerLayout.launcherSpotlightGeometry(
+            sections: sections,
+            selectedIndex: viewModel.selectedIndex,
+            contentOriginY: SwitcherStageManagerLayout.scrollVerticalPadding,
+            layoutMetrics: layoutMetrics
+        )
+    }
+
     /// ドラムロール描画へ適用する現在の退場・登場フェード遷移モデル（OS の「視差効果を減らす」設定にかかわらず適用する）
     internal var activeDrumRollTransition: SwitcherStageManagerDrumRollTransition? {
         viewModel.drumRollTransition
@@ -276,6 +302,14 @@ public struct SwitcherStageManagerView: View {
             .frame(width: panelWidth, height: layout.viewportHeight)
             .overlay(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
+                    // 最背面スポットライト層: 選択カード中心（ビューポート縦中央）へ固定配置し、キー移動時はカード列が中へ滑り込む
+                    if let spotlight = SwitcherStageManagerLayout.drumRollSpotlightGeometry(for: layout) {
+                        StageManagerSpotlightHighlightView(height: spotlight.height)
+                            .frame(width: panelWidth, height: spotlight.height, alignment: .leading)
+                            .offset(y: spotlight.topY)
+                            .allowsHitTesting(false)
+                    }
+
                     // 背面レイヤー: すべてのグループ背面枠および 3D パース付きウィンドウキャプチャ
                     VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
                         ForEach(layout.sections) { section in
@@ -587,58 +621,46 @@ public struct SwitcherStageManagerView: View {
             layoutMetrics: layoutMetrics
         )
 
+        let launcherSpotlight = launcherSpotlightGeometry(
+            for: currentSections,
+            layoutMetrics: layoutMetrics
+        )
+
         return ScrollViewReader { proxy in
             Group {
                 if usesFixedHeight {
                     // 最大高さへ達する件数時は固定高さ＋LazyVStack として再計測循環を遮断する
                     ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 0) {
-                            topScrollAnchorView
-                            VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
-                                stageContentBlocks(
-                                    sections: currentSections,
-                                    perspectiveContext: perspectiveContext,
-                                    usesLazyStack: true,
-                                    windowSectionsExtraBottomPadding: windowSectionsExtraBottomPadding
-                                )
-                            }
-                            .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
-                            .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
-                            .padding(.bottom, SwitcherStageManagerLayout.scrollVerticalPadding)
-                        }
-                        .background(
-                            StageManagerScrollOffsetObserverView { originY in
-                                viewModel.updateStageManagerLauncherScrollOriginY(originY)
-                            }
+                        stageScrollContent(
+                            sections: currentSections,
+                            perspectiveContext: perspectiveContext,
+                            usesLazyStack: true,
+                            windowSectionsExtraBottomPadding: windowSectionsExtraBottomPadding,
+                            spotlightGeometry: launcherSpotlight
                         )
                     }
                     .frame(height: maxScrollHeight)
                 } else {
                     // 少数件数時は非遅延 VStack で 1 パス確定計測し、高さ振動を防ぐ
                     ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 0) {
-                            topScrollAnchorView
-                            VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
-                                stageContentBlocks(
-                                    sections: currentSections,
-                                    perspectiveContext: perspectiveContext,
-                                    usesLazyStack: false,
-                                    windowSectionsExtraBottomPadding: windowSectionsExtraBottomPadding
-                                )
-                            }
-                            .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
-                            .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
-                            .padding(.bottom, SwitcherStageManagerLayout.scrollVerticalPadding)
-                        }
-                        .background(
-                            StageManagerScrollOffsetObserverView { originY in
-                                viewModel.updateStageManagerLauncherScrollOriginY(originY)
-                            }
+                        stageScrollContent(
+                            sections: currentSections,
+                            perspectiveContext: perspectiveContext,
+                            usesLazyStack: false,
+                            windowSectionsExtraBottomPadding: windowSectionsExtraBottomPadding,
+                            spotlightGeometry: launcherSpotlight
                         )
                     }
                     .frame(maxHeight: maxScrollHeight)
                     .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+            .clipped()
+            .mask {
+                launcherViewportMask(
+                    viewportHeight: resolvedViewportHeight,
+                    isScrollable: usesFixedHeight
+                )
             }
             .background(
                 GeometryReader { proxy in
@@ -682,6 +704,93 @@ public struct SwitcherStageManagerView: View {
         Color.clear
             .frame(height: SwitcherStageManagerLayout.scrollVerticalPadding)
             .id(Self.topScrollAnchorID)
+    }
+
+    /// 検索ランチャーのスクロール領域内コンテンツ（スポットライト横帯背面レイヤーおよびスクロール監視アンカー付き）を構築する
+    /// 横帯をドキュメント座標系へ配置することで手動・自動スクロール時の位置ズレをゼロにし、選択変更時のみ滑らかに追従させる
+    /// - Parameters:
+    ///   - sections: 構築済みのウィンドウセクション配列
+    ///   - perspectiveContext: 共通消失点 3D パース計算用コンテキスト
+    ///   - usesLazyStack: 多数件数時に遅延スタックを使用する場合は true
+    ///   - windowSectionsExtraBottomPadding: 3D 射影の下方向突き出し回避用に確保する追加下余白（ポイント）
+    ///   - spotlightGeometry: 選択中ウィンドウカードへ追従させるスポットライト横帯ジオメトリ（非表示時は nil）
+    /// - Returns: スクロール領域内の全幅コンテンツビュー
+    private func stageScrollContent(
+        sections: [SwitcherStageManagerSection],
+        perspectiveContext: StageManagerPerspectiveContext,
+        usesLazyStack: Bool,
+        windowSectionsExtraBottomPadding: CGFloat,
+        spotlightGeometry: SwitcherStageManagerSpotlightGeometry?
+    ) -> some View {
+        VStack(spacing: 0) {
+            topScrollAnchorView
+            VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
+                stageContentBlocks(
+                    sections: sections,
+                    perspectiveContext: perspectiveContext,
+                    usesLazyStack: usesLazyStack,
+                    windowSectionsExtraBottomPadding: windowSectionsExtraBottomPadding
+                )
+            }
+            .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
+            .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding)
+            .padding(.bottom, SwitcherStageManagerLayout.scrollVerticalPadding)
+        }
+        .frame(width: panelWidth, alignment: .topLeading)
+        .background(alignment: .topLeading) {
+            // スクロールコンテンツ最背面（stageBackdropGradient の上・キャプチャ層の下）に選択中カード 1 枚分のスポットライト横帯を配置
+            ZStack(alignment: .topLeading) {
+                if let spotlightGeometry {
+                    StageManagerSpotlightHighlightView(height: spotlightGeometry.height)
+                        .frame(width: panelWidth, height: spotlightGeometry.height, alignment: .leading)
+                        .offset(y: spotlightGeometry.topY)
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .allowsHitTesting(false)
+            .animation(
+                reduceMotion ? nil : .easeOut(duration: SwitcherStageManagerLayout.spotlightTransitionDuration),
+                value: spotlightGeometry
+            )
+        }
+        .background(
+            StageManagerScrollOffsetObserverView { originY in
+                viewModel.updateStageManagerLauncherScrollOriginY(originY)
+            }
+        )
+    }
+
+    /// 検索ランチャーのスクロール領域上下端へソフトフェードを適用し、検索欄・権限バナーへのはみ出しを防ぐマスク
+    /// - Parameters:
+    ///   - viewportHeight: スクロール領域の高さ（ポイント）
+    ///   - isScrollable: 縦スクロールが発生しているかどうか
+    /// - Returns: クリップ用マスクビュー
+    @ViewBuilder
+    private func launcherViewportMask(
+        viewportHeight: CGFloat,
+        isScrollable: Bool
+    ) -> some View {
+        let fadeFraction = SwitcherStageManagerLayout.launcherScrollEdgeFadeFraction(
+            viewportHeight: viewportHeight,
+            isScrollable: isScrollable
+        )
+        if fadeFraction > 0 {
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .black.opacity(0.45), location: fadeFraction * 0.45),
+                    .init(color: .black, location: fadeFraction),
+                    .init(color: .black, location: 1.0 - fadeFraction),
+                    .init(color: .black.opacity(0.45), location: 1.0 - fadeFraction * 0.45),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        } else {
+            Rectangle()
+        }
     }
 
     /// ウィンドウセクション一覧とランチャーのアプリ起動候補セクションを描画する
@@ -820,17 +929,18 @@ public struct SwitcherStageManagerView: View {
                 .background {
                     if renderLayer != .overlayOnly {
                         // 複数ウィンドウグループの透過背面枠は内部サムネイルと同一 3D 平面・共通消失点で傾けて描画する
+                        // 選択中グループの塗りつぶしは背後のスポットライト横帯が埋もれないよう透過寄りに抑える
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .fill(
                                 isGroupHighlighted
-                                    ? Color.accentColor.opacity(0.16)
+                                    ? Color.accentColor.opacity(0.10)
                                     : Color.black.opacity(0.18)
                             )
                             .overlay {
                                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                                     .strokeBorder(
                                         isGroupHighlighted
-                                            ? Color.accentColor.opacity(0.65)
+                                            ? Color.accentColor.opacity(0.55)
                                             : Color.white.opacity(0.20),
                                         lineWidth: isGroupHighlighted ? 1.5 : 1.0
                                     )
@@ -1765,6 +1875,140 @@ internal struct StageManagerWindowCardView: View {
                 .strokeBorder(.white.opacity(isSelected ? 0.45 : 0.18), lineWidth: 0.75)
         }
         .shadow(color: .black.opacity(0.24), radius: 3.5, x: 0, y: 1.5)
+    }
+}
+
+/// ステージマネージャ型で選択中ウィンドウカードの背後に敷く、左端アクセントバーおよび右方向フェード付きのスポットライト横帯ハイライトビュー
+/// 左端（x = 0）から右端（panelWidth）へ滑らかに透明へ溶ける明るめの半透明ガラス／白系横帯として描画し、
+/// ライト・ダーク両外観モードおよび明るい壁紙上でも選択中 1 枚の視認性を高める
+internal struct StageManagerSpotlightHighlightView: View {
+    /// 現在の外観モード（ライト／ダークに応じてガラス濃度・白系ハイライトおよび上下境界線のコントラストを調整）
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// 横帯の縦幅（ポイント）
+    let height: CGFloat
+
+    /// スポットライト横帯ハイライトビューを初期化する
+    /// - Parameter height: 横帯の縦幅（既定は `SwitcherStageManagerLayout.spotlightHeight`）
+    init(height: CGFloat = SwitcherStageManagerLayout.spotlightHeight) {
+        self.height = height
+    }
+
+    /// ビューの本体構築
+    var body: some View {
+        ZStack(alignment: .leading) {
+            // ベース 1: 半透明ガラス層（右方向へ滑らかに透明フェードさせ右端に四角い境界線を出さない）
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .opacity(colorScheme == .dark ? 0.52 : 0.68)
+                .mask(horizontalFadeMask)
+
+            // ベース 2: ライトモードの白系壁紙上でも背景に溶けにくい繊細な陰影コントラスト層
+            if colorScheme == .light {
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.black.opacity(0.06), location: 0.0),
+                        .init(color: Color.black.opacity(0.03), location: 0.54),
+                        .init(color: Color.black.opacity(0.0), location: 0.88),
+                        .init(color: Color.black.opacity(0.0), location: 1.0)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            }
+
+            // ベース 3: サムネイルの色味と干渉しにくいニュートラルな白系明色グラデーション横帯
+            LinearGradient(
+                stops: [
+                    .init(color: Color.white.opacity(colorScheme == .dark ? 0.24 : 0.62), location: 0.0),
+                    .init(color: Color.white.opacity(colorScheme == .dark ? 0.17 : 0.44), location: 0.52),
+                    .init(color: Color.white.opacity(colorScheme == .dark ? 0.06 : 0.16), location: 0.82),
+                    .init(color: Color.white.opacity(0.0), location: 1.0)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+
+            // 上辺・下辺の繊細なフェード境界線（選択スロットの輪郭を明確化）
+            VStack(spacing: 0) {
+                edgeHighlightBorderLine(isTop: true)
+                Spacer(minLength: 0)
+                edgeHighlightBorderLine(isTop: false)
+            }
+
+            // 左端の縦向きアクセントカラーインジケーターバー（明るい壁紙上でも一目で選択位置を判別可能）
+            Capsule(style: .continuous)
+                .fill(Color.accentColor)
+                .frame(width: SwitcherStageManagerLayout.spotlightAccentBarWidth)
+                .padding(.vertical, SwitcherStageManagerLayout.spotlightAccentBarVerticalInset)
+                .padding(.leading, SwitcherStageManagerLayout.spotlightAccentBarLeadingInset)
+                .shadow(
+                    color: Color.accentColor.opacity(colorScheme == .dark ? 0.45 : 0.30),
+                    radius: 3,
+                    x: 0,
+                    y: 0
+                )
+        }
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
+        .allowsHitTesting(false)
+    }
+
+    /// ガラス層をパネル右端へ向かって滑らかに透明（不透明度 0.0）へフェードさせる水平マスク
+    private var horizontalFadeMask: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .black, location: 0.0),
+                .init(color: .black.opacity(0.78), location: 0.56),
+                .init(color: .black.opacity(0.28), location: 0.84),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
+
+    /// 横帯の上辺・下辺に配置する右方向フェード付きの境界線ビュー
+    /// - Parameter isTop: 上辺境界線の場合は true、下辺境界線の場合は false
+    /// - Returns: ライト／ダーク両外観モードに対応した 1pt 境界線ビュー
+    private func edgeHighlightBorderLine(isTop: Bool) -> some View {
+        let lightStroke = LinearGradient(
+            stops: [
+                .init(color: Color.white.opacity(colorScheme == .dark ? 0.36 : 0.78), location: 0.0),
+                .init(color: Color.white.opacity(colorScheme == .dark ? 0.20 : 0.44), location: 0.55),
+                .init(color: Color.white.opacity(colorScheme == .dark ? 0.06 : 0.14), location: 0.84),
+                .init(color: Color.white.opacity(0.0), location: 1.0)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(height: 1)
+
+        // ライトモードの白系壁紙上でも輪郭が溶けないよう外側に添える微細な暗色ライン
+        let lightModeContrastStroke = LinearGradient(
+            stops: [
+                .init(color: Color.black.opacity(0.14), location: 0.0),
+                .init(color: Color.black.opacity(0.08), location: 0.55),
+                .init(color: Color.black.opacity(0.0), location: 0.86),
+                .init(color: Color.black.opacity(0.0), location: 1.0)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(height: 0.75)
+
+        return VStack(spacing: 0) {
+            if colorScheme == .light {
+                if isTop {
+                    lightModeContrastStroke
+                    lightStroke
+                } else {
+                    lightStroke
+                    lightModeContrastStroke
+                }
+            } else {
+                lightStroke
+            }
+        }
     }
 }
 

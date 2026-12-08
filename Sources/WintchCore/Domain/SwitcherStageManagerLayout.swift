@@ -370,6 +370,34 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
     )
 }
 
+/// ステージマネージャ型の選択候補背後に敷くスポットライト横帯ハイライトの配置ジオメトリを表す値型
+public struct SwitcherStageManagerSpotlightGeometry: Equatable, Sendable {
+    /// 基準座標系（通常スイッチャーはビューポート上端基準、検索ランチャーはスクロールコンテンツ上端基準）における横帯の縦中央 Y 座標（ポイント）
+    public let centerY: CGFloat
+
+    /// 横帯の縦幅（ポイント・1 カードスロット高さ＋上下余白）
+    public let height: CGFloat
+
+    /// 基準座標系における横帯の上端 Y 座標（ポイント）
+    public var topY: CGFloat {
+        centerY - height / 2.0
+    }
+
+    /// 基準座標系における横帯の下端 Y 座標（ポイント）
+    public var bottomY: CGFloat {
+        centerY + height / 2.0
+    }
+
+    /// スポットライト横帯ジオメトリを初期化する
+    /// - Parameters:
+    ///   - centerY: 基準座標系での縦中央 Y 座標（ポイント）
+    ///   - height: 横帯の高さ（ポイント）
+    public init(centerY: CGFloat, height: CGFloat) {
+        self.centerY = centerY
+        self.height = height
+    }
+}
+
 /// ステージマネージャ型一覧内の各セクション（グループ背面枠）および各カードのコンテンツ上端基準レイアウト座標
 public struct SwitcherStageManagerContentLayoutMetrics: Equatable, Sendable {
     /// 1 セクション（グループ背面枠）のコンテンツ上端基準フレーム情報
@@ -401,6 +429,9 @@ public struct SwitcherStageManagerContentLayoutMetrics: Equatable, Sendable {
     /// カード識別子（`SwitcherStageManagerCardItem.id`）ごとのコンテンツ上端基準サムネイル下端 Y 座標辞書
     public let thumbnailBottomYByCardID: [String: CGFloat]
 
+    /// 統一インデックス（`SwitcherStageManagerCardItem.index`）ごとのコンテンツ上端基準カード中心 Y 座標辞書
+    public let cardCenterYByIndex: [Int: CGFloat]
+
     /// 全セクションの合計コンテンツ高さ（ポイント）
     public let totalHeight: CGFloat
 
@@ -408,14 +439,17 @@ public struct SwitcherStageManagerContentLayoutMetrics: Equatable, Sendable {
     /// - Parameters:
     ///   - sectionFramesByID: セクション ID ごとのフレーム辞書
     ///   - thumbnailBottomYByCardID: カード ID ごとのサムネイル下端 Y 座標辞書
+    ///   - cardCenterYByIndex: 統一インデックスごとのカード中心 Y 座標辞書
     ///   - totalHeight: 全セクションの合計高さ（ポイント）
     public init(
         sectionFramesByID: [String: SectionFrame],
         thumbnailBottomYByCardID: [String: CGFloat],
+        cardCenterYByIndex: [Int: CGFloat] = [:],
         totalHeight: CGFloat
     ) {
         self.sectionFramesByID = sectionFramesByID
         self.thumbnailBottomYByCardID = thumbnailBottomYByCardID
+        self.cardCenterYByIndex = cardCenterYByIndex
         self.totalHeight = totalHeight
     }
 
@@ -423,6 +457,7 @@ public struct SwitcherStageManagerContentLayoutMetrics: Equatable, Sendable {
     public static let empty = SwitcherStageManagerContentLayoutMetrics(
         sectionFramesByID: [:],
         thumbnailBottomYByCardID: [:],
+        cardCenterYByIndex: [:],
         totalHeight: 0
     )
 }
@@ -457,6 +492,29 @@ public enum SwitcherStageManagerLayout {
     public static var cardBodyHeight: CGFloat {
         previewHeight + cardBottomOverhang
     }
+
+    /// スポットライト横帯ハイライトが 1 ウィンドウカードスロットの上下に加える余白（各 5pt）
+    public static let spotlightVerticalPadding: CGFloat = 5
+
+    /// スポットライト横帯ハイライトの縦幅（1 カードスロット 114pt + 上下余白 10pt = 124pt）
+    public static var spotlightHeight: CGFloat {
+        cardBodyHeight + spotlightVerticalPadding * 2
+    }
+
+    /// スポットライト横帯左端に配置するアクセントインジケーターバーの横幅（ポイント）
+    public static let spotlightAccentBarWidth: CGFloat = 3.5
+
+    /// スポットライト横帯左端アクセントバーの左端インセット（ポイント）
+    public static let spotlightAccentBarLeadingInset: CGFloat = 2
+
+    /// スポットライト横帯左端アクセントバーの上下インセット（ポイント）
+    public static let spotlightAccentBarVerticalInset: CGFloat = 8
+
+    /// 検索ランチャーでスポットライト横帯の位置・表示切替を追従させる際のアニメーション時間（秒）
+    public static let spotlightTransitionDuration: TimeInterval = 0.14
+
+    /// 検索ランチャーのスクロール領域上下端に適用するソフトフェード帯の高さ（ポイント・先頭横帯の上辺 9pt を損なわない 8pt 幅）
+    public static let launcherScrollEdgeFadeHeight: CGFloat = 8
 
     /// 単体カード同士が隣接する際の 1 ステップあたりの基準垂直移動距離（ポイント）
     public static var defaultCardStepDistance: CGFloat {
@@ -779,9 +837,9 @@ public enum SwitcherStageManagerLayout {
         return overhang + bottomPerspectiveSafetyMargin
     }
 
-    /// セクション配列から、各セクション（グループ背面枠）および各カードサムネイルのコンテンツ上端基準 Y 座標を算出する
+    /// セクション配列から、各セクション（グループ背面枠）および各カードのコンテンツ上端基準 Y 座標を算出する
     /// - Parameter sections: 上から下へ並ぶ表示セクション配列
-    /// - Returns: 各セクションのフレームおよび各カードサムネイル下端 Y 座標の辞書
+    /// - Returns: 各セクションのフレーム、各カードサムネイル下端 Y 座標、および統一インデックス別カード中心 Y 座標の辞書
     public static func contentLayoutMetrics(
         for sections: [SwitcherStageManagerSection]
     ) -> SwitcherStageManagerContentLayoutMetrics {
@@ -790,6 +848,7 @@ public enum SwitcherStageManagerLayout {
         var sectionFramesByID: [String: SwitcherStageManagerContentLayoutMetrics.SectionFrame] = [:]
         sectionFramesByID.reserveCapacity(sections.count)
         var thumbnailBottomYByCardID: [String: CGFloat] = [:]
+        var cardCenterYByIndex: [Int: CGFloat] = [:]
         var currentY: CGFloat = 0
 
         for (sectionIndex, section) in sections.enumerated() {
@@ -806,6 +865,7 @@ public enum SwitcherStageManagerLayout {
                 }
                 // カード本体は下端揃えで下部オーバーハング分を空けてサムネイルを配置するため、サムネイル下端は cardMinY + previewHeight
                 thumbnailBottomYByCardID[item.id] = currentY + previewHeight
+                cardCenterYByIndex[item.index] = currentY + cardBodyHeight / 2.0
                 currentY += cardBodyHeight
             }
             if section.isMultiWindowGroup {
@@ -820,8 +880,71 @@ public enum SwitcherStageManagerLayout {
         return SwitcherStageManagerContentLayoutMetrics(
             sectionFramesByID: sectionFramesByID,
             thumbnailBottomYByCardID: thumbnailBottomYByCardID,
+            cardCenterYByIndex: cardCenterYByIndex,
             totalHeight: currentY
         )
+    }
+
+    /// 通常スイッチャー（ドラムロール式）でビューポート縦中央へ固定表示するスポットライト横帯ジオメトリを算出する
+    /// - Parameter layout: 計算済みのドラムロールレイアウト
+    /// - Returns: 候補が 1 件以上ある場合は縦中央固定の横帯ジオメトリ、候補 0 件または異常高さ時は nil
+    public static func drumRollSpotlightGeometry(
+        for layout: SwitcherStageManagerDrumRollLayout
+    ) -> SwitcherStageManagerSpotlightGeometry? {
+        guard layout.viewportHeight.isFinite,
+              layout.viewportHeight > 0,
+              layout.sections.contains(where: { !$0.items.isEmpty }) else {
+            return nil
+        }
+        return SwitcherStageManagerSpotlightGeometry(
+            centerY: layout.viewportHeight / 2.0,
+            height: spotlightHeight
+        )
+    }
+
+    /// 検索ランチャー（スクロール式）で選択中ウィンドウカードの Y 位置へ追従するスポットライト横帯ジオメトリを算出する
+    /// ウィンドウ候補が 0 件の場合や、下部「アプリを起動」候補行の統一インデックスを選択中の場合は nil（非表示）を返す
+    /// - Parameters:
+    ///   - sections: 表示対象のウィンドウセクション配列
+    ///   - selectedIndex: 現在の統一選択インデックス
+    ///   - contentOriginY: 基準座標系におけるセクション一覧上端の Y 座標（既定は `scrollVerticalPadding`）
+    ///   - layoutMetrics: 事前計算済みのコンテンツレイアウト座標（省略時は内部で算出）
+    /// - Returns: ウィンドウ候補選択時は 1 カード分の横帯ジオメトリ、非表示条件に該当する場合は nil
+    public static func launcherSpotlightGeometry(
+        sections: [SwitcherStageManagerSection],
+        selectedIndex: Int,
+        contentOriginY: CGFloat = scrollVerticalPadding,
+        layoutMetrics: SwitcherStageManagerContentLayoutMetrics? = nil
+    ) -> SwitcherStageManagerSpotlightGeometry? {
+        guard !sections.isEmpty,
+              selectedIndex >= 0,
+              contentOriginY.isFinite else {
+            return nil
+        }
+        let metrics = layoutMetrics ?? contentLayoutMetrics(for: sections)
+        guard let cardCenterY = metrics.cardCenterYByIndex[selectedIndex],
+              cardCenterY.isFinite else {
+            return nil
+        }
+        return SwitcherStageManagerSpotlightGeometry(
+            centerY: contentOriginY + cardCenterY,
+            height: spotlightHeight
+        )
+    }
+
+    /// 検索ランチャーのスクロール領域上下端に適用するソフトフェード帯の割合（0.0〜0.08）を算出する
+    /// - Parameters:
+    ///   - viewportHeight: スクロール領域の現在の高さ（ポイント）
+    ///   - isScrollable: コンテンツが最大高さに達し縦スクロールが発生しているかどうか
+    /// - Returns: 上端および下端に適用するソフトフェード帯の割合（非スクロール時は 0.0）
+    public static func launcherScrollEdgeFadeFraction(
+        viewportHeight: CGFloat,
+        isScrollable: Bool
+    ) -> Double {
+        guard isScrollable, viewportHeight.isFinite, viewportHeight > 0 else {
+            return 0
+        }
+        return Double(min(launcherScrollEdgeFadeHeight / viewportHeight, 0.08))
     }
 
     /// ドラムロール 1 ステップ移動時のスライドおよびフェードアニメーション時間（秒）
