@@ -385,7 +385,10 @@ struct AppCoordinatorTests {
         #expect(firstSettingsWindow.styleMask.contains(.resizable))
         #expect(firstSettingsWindow.styleMask.contains(.fullSizeContentView))
         #expect(firstSettingsWindow.toolbarStyle == .unified)
+        #expect(firstSettingsWindow.titlebarAppearsTransparent == true)
+        #expect(firstSettingsWindow.titlebarSeparatorStyle == .none)
         #expect(firstSettingsWindow.toolbar != nil)
+        #expect(SettingsSplitViewController.sidebarTrackingSeparatorIdentifier == .sidebarTrackingSeparator)
         let toolbarItemIdentifiers = firstSettingsWindow.toolbar?.items.map(\.itemIdentifier) ?? []
         #expect(toolbarItemIdentifiers.contains(SettingsSplitViewController.sidebarTrackingSeparatorIdentifier))
         #expect(!toolbarItemIdentifiers.contains(.toggleSidebar))
@@ -399,6 +402,9 @@ struct AppCoordinatorTests {
         #expect(splitViewController?.sidebarSplitViewItem.allowsFullHeightLayout == true)
         #expect(splitViewController?.detailSplitViewItem.canCollapse == false)
         #expect(splitViewController?.detailSplitViewItem.allowsFullHeightLayout == true)
+        #expect(splitViewController?.detailHeaderBackgroundView.material == .titlebar)
+        #expect(splitViewController?.detailHeaderBackgroundView.blendingMode == .withinWindow)
+        #expect(splitViewController?.detailHeaderBackgroundView.state == .followsWindowActiveState)
 
         // 初期サイズ（680 × 500pt）および最小サイズ（640 × 460pt）が設定されていること
         let contentSize = firstSettingsWindow.contentView?.frame.size ?? .zero
@@ -438,6 +444,127 @@ struct AppCoordinatorTests {
         firstSettingsWindow.layoutIfNeeded()
         #expect(firstSettingsWindow.contentView?.frame.size.width == 820)
         #expect(firstSettingsWindow.contentView?.frame.size.height == 600)
+    }
+
+    /// 初期サイズ・最小サイズ・リサイズ・4 メニュー切替・5 言語切替・ライト／ダークモード切替のすべての状態で、
+    /// 右ペイン上部ヘッダ（背景帯・1pt 水平セパレータ）の左端がサイドバー縦区切り線と段差なく一致することを検証する
+    @Test("設定画面の右ペイン上部ヘッダ背景帯と水平セパレータが全サイズ・タブ・言語・外観で縦区切り線と完全に揃う")
+    @MainActor
+    func settingsDetailHeaderAlignsWithSidebarDividerAcrossAllStates() throws {
+        let presenter = MockWindowFrontPresenter()
+        let coordinator = AppCoordinator(
+            windowService: MockWindowService(),
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            preferencesStore: MockPreferencesStore(),
+            launchAtLoginService: MockLaunchAtLoginService(),
+            iconProvider: MockIconProvider(),
+            installedAppService: MockInstalledAppService(),
+            windowFrontPresenter: presenter
+        )
+
+        coordinator.openSettings()
+        let settingsWindow = try #require(presenter.presentedWindows.first)
+        let splitViewController = try #require(
+            settingsWindow.contentViewController as? SettingsSplitViewController
+        )
+
+        /// 指定状態でウィンドウを再レイアウトし、右ペインヘッダ背景帯および水平セパレータの左端が
+        /// サイドバー縦区切り線（右ペイン左端）と厳密に一致することを検証する
+        /// - Parameter context: 検証中の状態説明
+        func assertHeaderAligned(context: String) {
+            settingsWindow.layoutIfNeeded()
+            splitViewController.view.layoutSubtreeIfNeeded()
+
+            let arrangedSubviews = splitViewController.splitView.arrangedSubviews
+            #expect(arrangedSubviews.count == 2, Comment(rawValue: context))
+
+            let sidebarFrame = arrangedSubviews[0].convert(arrangedSubviews[0].bounds, to: nil)
+            let detailFrame = arrangedSubviews[1].convert(arrangedSubviews[1].bounds, to: nil)
+            let headerFrame = splitViewController.detailHeaderBackgroundView.convert(
+                splitViewController.detailHeaderBackgroundView.bounds,
+                to: nil
+            )
+            let separatorFrame = splitViewController.detailHeaderSeparatorView.convert(
+                splitViewController.detailHeaderSeparatorView.bounds,
+                to: nil
+            )
+
+            // サイドバー幅 170pt および右ペイン左端の縦区切り線との連続性を確認する
+            #expect(sidebarFrame.minX == 0, Comment(rawValue: context))
+            #expect(sidebarFrame.maxX == SettingsView.sidebarWidth, Comment(rawValue: context))
+            let expectedDetailMinXWithDivider = sidebarFrame.maxX + splitViewController.splitView.dividerThickness
+            #expect(
+                detailFrame.minX == expectedDetailMinXWithDivider || detailFrame.minX == sidebarFrame.maxX,
+                Comment(rawValue: context)
+            )
+
+            // 右ペイン上部ヘッダ背景帯・水平セパレータの左端および右端が右ペイン境界と 0pt 誤差で一致すること
+            #expect(headerFrame.minX == detailFrame.minX, Comment(rawValue: context))
+            #expect(headerFrame.maxX == detailFrame.maxX, Comment(rawValue: context))
+            #expect(headerFrame.height > 0, Comment(rawValue: context))
+            #expect(headerFrame.maxY == detailFrame.maxY, Comment(rawValue: context))
+
+            #expect(separatorFrame.minX == detailFrame.minX, Comment(rawValue: context))
+            #expect(separatorFrame.maxX == detailFrame.maxX, Comment(rawValue: context))
+            #expect(separatorFrame.height == 1, Comment(rawValue: context))
+            #expect(separatorFrame.minY == headerFrame.minY, Comment(rawValue: context))
+        }
+
+        // ヒットテスト透過によりタイトルバー領域のウィンドウドラッグ操作を妨げないこと
+        let headerCenter = NSPoint(
+            x: splitViewController.detailHeaderBackgroundView.bounds.midX,
+            y: splitViewController.detailHeaderBackgroundView.bounds.midY
+        )
+        #expect(splitViewController.detailHeaderBackgroundView.hitTest(headerCenter) == nil)
+        let separatorCenter = NSPoint(
+            x: splitViewController.detailHeaderSeparatorView.bounds.midX,
+            y: splitViewController.detailHeaderSeparatorView.bounds.midY
+        )
+        #expect(splitViewController.detailHeaderSeparatorView.hitTest(separatorCenter) == nil)
+
+        // 1. 初期サイズ（680 × 500pt）
+        assertHeaderAligned(context: "初期サイズ 680x500")
+
+        // 2. 最小サイズ（640 × 460pt）および任意リサイズ（820 × 600pt）
+        for size in [
+            NSSize(width: SettingsView.minimumWidth, height: SettingsView.minimumHeight),
+            NSSize(width: 820, height: 600),
+            NSSize(width: SettingsView.preferredWidth, height: SettingsView.preferredHeight)
+        ] {
+            settingsWindow.setContentSize(size)
+            assertHeaderAligned(context: "リサイズ \(Int(size.width))x\(Int(size.height))")
+        }
+
+        // 3. 4 メニュー切替時
+        for tab in SettingsTab.allCases {
+            coordinator.settingsViewModel.selectTab(tab)
+            #expect(settingsWindow.title == tab.title(in: coordinator.resolvedLanguage))
+            assertHeaderAligned(context: "タブ切替 \(tab.rawValue)")
+        }
+
+        // 4. 5 言語切替時
+        for language in [
+            AppLanguage.japanese,
+            .english,
+            .simplifiedChinese,
+            .traditionalChinese,
+            .korean
+        ] {
+            coordinator.updateAppLanguage(language)
+            #expect(
+                settingsWindow.title == coordinator.settingsViewModel.selectedTab.title(in: coordinator.resolvedLanguage)
+            )
+            assertHeaderAligned(context: "言語切替 \(language.rawValue)")
+        }
+
+        // 5. ライトモード／ダークモード切替時
+        for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+            settingsWindow.appearance = NSAppearance(named: appearanceName)
+            splitViewController.detailHeaderSeparatorView.updateLayer()
+            #expect(splitViewController.detailHeaderSeparatorView.layer?.backgroundColor != nil)
+            assertHeaderAligned(context: "外観切替 \(appearanceName.rawValue)")
+        }
     }
 
     /// 権限誘導画面が未許可時のみ最前面表示プレゼンターへ委譲され、権限許可済み時は表示されないことを検証する
