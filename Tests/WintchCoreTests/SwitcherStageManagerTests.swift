@@ -1793,12 +1793,18 @@ struct SwitcherStageManagerTests {
 
         #expect(viewModel.stageManagerLauncherScrollOriginY == 0)
         #expect(viewModel.stageManagerLauncherViewportHeight == 0)
+        #expect(viewModel.stageManagerLauncherScrollViewportMinY == 0)
+        #expect(viewModel.stageManagerLauncherPanelHeight == 0)
 
         viewModel.handleHotKeyEvent(.launcherTriggerPressed)
         viewModel.updateStageManagerLauncherScrollOriginY(-120)
         viewModel.updateStageManagerLauncherViewportHeight(640)
+        viewModel.updateStageManagerLauncherScrollViewportMinY(58)
+        viewModel.updateStageManagerLauncherPanelHeight(712)
         #expect(viewModel.stageManagerLauncherScrollOriginY == -120)
         #expect(viewModel.stageManagerLauncherViewportHeight == 640)
+        #expect(viewModel.stageManagerLauncherScrollViewportMinY == 58)
+        #expect(viewModel.stageManagerLauncherPanelHeight == 712)
 
         // 微小変化・不正値は無視されること
         viewModel.updateStageManagerLauncherScrollOriginY(-120.1)
@@ -1806,19 +1812,31 @@ struct SwitcherStageManagerTests {
         viewModel.updateStageManagerLauncherViewportHeight(640.2)
         viewModel.updateStageManagerLauncherViewportHeight(-10)
         viewModel.updateStageManagerLauncherViewportHeight(.infinity)
+        viewModel.updateStageManagerLauncherScrollViewportMinY(58.2)
+        viewModel.updateStageManagerLauncherScrollViewportMinY(-5)
+        viewModel.updateStageManagerLauncherScrollViewportMinY(.nan)
+        viewModel.updateStageManagerLauncherPanelHeight(712.2)
+        viewModel.updateStageManagerLauncherPanelHeight(0)
+        viewModel.updateStageManagerLauncherPanelHeight(.infinity)
         #expect(viewModel.stageManagerLauncherScrollOriginY == -120)
         #expect(viewModel.stageManagerLauncherViewportHeight == 640)
+        #expect(viewModel.stageManagerLauncherScrollViewportMinY == 58)
+        #expect(viewModel.stageManagerLauncherPanelHeight == 712)
 
         // クエリ変更等で先頭オフセットのみリセット可能であること
         viewModel.resetStageManagerLauncherScrollOriginY()
         #expect(viewModel.stageManagerLauncherScrollOriginY == 0)
         #expect(viewModel.stageManagerLauncherViewportHeight == 640)
+        #expect(viewModel.stageManagerLauncherScrollViewportMinY == 58)
+        #expect(viewModel.stageManagerLauncherPanelHeight == 712)
 
-        // パネルキャンセル時に両メトリクスが初期状態へリセットされること
+        // パネルキャンセル時に全メトリクスが初期状態へリセットされること
         viewModel.updateStageManagerLauncherScrollOriginY(-48)
         viewModel.cancel()
         #expect(viewModel.stageManagerLauncherScrollOriginY == 0)
         #expect(viewModel.stageManagerLauncherViewportHeight == 0)
+        #expect(viewModel.stageManagerLauncherScrollViewportMinY == 0)
+        #expect(viewModel.stageManagerLauncherPanelHeight == 0)
     }
 
     /// 2 レイヤー分離（captureOnly / overlayOnly）で両レイヤーのカード高さが一致し、要素が正しく分離描画されることを検証する
@@ -2016,5 +2034,631 @@ struct SwitcherStageManagerTests {
         )
         #expect(reducedVisual.rotationDegrees == 14)
         #expect(reducedVisual.scale == 1.0)
+    }
+
+    /// 検索ランチャー向けの画面中央基準消失点 Y 座標算出が通常サイズ・縮小パネル・権限バナー・極小画面クランプ・異常入力を正しく処理することを検証する
+    @Test("screenCenteredVanishingPointY がディスプレイ有効領域の縦中央をスクロール領域基準へ正確に換算する")
+    func stageManagerScreenCenteredVanishingPointCalculation() {
+        // 1. 通常サイズ（有効高さ 900pt、上端余白 24pt、検索バー等 60pt → 画面中央 450pt はスクロール上端から 366pt）
+        let normalVP = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: 900,
+            panelHeight: 700,
+            scrollViewportMinYInPanel: 60
+        )
+        #expect(normalVP == 366)
+
+        // 2. 検索絞り込みで候補が少なくパネル高さが画面上半分に縮んでも、消失点は画面中央（366pt）のまま不変
+        let compactVP = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: 900,
+            panelHeight: 280,
+            scrollViewportMinYInPanel: 60
+        )
+        #expect(compactVP == 366)
+
+        // 3. 権限未許可バナー表示時はスクロール領域上端が下がった分だけ消失点 Y が上側へ補正される
+        let withBannerVP = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: 900,
+            panelHeight: 700,
+            scrollViewportMinYInPanel: 116
+        )
+        #expect(withBannerVP == 310)
+
+        // 4. パネル高さが大きく下端クランプされるケース（有効高さ 800pt、パネル高さ 790pt → 上端オフセット 10pt）
+        let nearFullHeightVP = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: 800,
+            panelHeight: 790,
+            scrollViewportMinYInPanel: 60
+        )
+        #expect(nearFullHeightVP == 330)
+
+        // 5. 極小画面等でパネル高さがディスプレイ高さ以上の場合は上端オフセット 0pt として換算される
+        let overflowingPanelVP = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: 800,
+            panelHeight: 840,
+            scrollViewportMinYInPanel: 60
+        )
+        #expect(overflowingPanelVP == 340)
+
+        // 6. パネル高さ未計測（0）時は標準上端余白を前提にフォールバックし、異常な画面高さでは nil を返す
+        let unmeasuredPanelVP = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: 900,
+            panelHeight: 0,
+            scrollViewportMinYInPanel: 60
+        )
+        #expect(unmeasuredPanelVP == 366)
+        #expect(
+            SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+                availableScreenHeight: 0,
+                panelHeight: 400,
+                scrollViewportMinYInPanel: 60
+            ) == nil
+        )
+        #expect(
+            SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+                availableScreenHeight: .nan,
+                panelHeight: 400,
+                scrollViewportMinYInPanel: 60
+            ) == nil
+        )
+    }
+
+    /// 画面中央を消失点とした 3D 射影変換がスクロール移動に伴って見上げ→水平対称→見下ろしへ連続追従し、グループ背面枠とも整合することを検証する
+    @Test("画面中央消失点の 3D 射影変換がスクロール移動に合わせて角度反転・水平対称・背面枠整合を満たす")
+    func stageManagerScreenCenteredPerspectiveTracksScrollMovement() {
+        /// 2 点を通る直線が指定 X 座標で交わる Y 座標を算出するテストヘルパー
+        /// - Parameters:
+        ///   - x: 評価対象の X 座標
+        ///   - p1: 直線上の始点
+        ///   - p2: 直線上の終点
+        /// - Returns: 指定 X 座標における Y 座標
+        func lineY(atX x: CGFloat, from p1: CGPoint, to p2: CGPoint) -> CGFloat {
+            let slope = (p2.y - p1.y) / (p2.x - p1.x)
+            return p1.y + slope * (x - p1.x)
+        }
+
+        let screenHeight: CGFloat = 900
+        let panelHeight: CGFloat = 760
+        let scrollViewportMinY: CGFloat = 58
+        let cardHeight = SwitcherStageManagerLayout.previewHeight
+        let cardWidth: CGFloat = 198
+        let normalAngle = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: false
+        ).rotationDegrees
+        let reducedAngle = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: true
+        ).rotationDegrees
+
+        guard let vanishingPointY = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: screenHeight,
+            panelHeight: panelHeight,
+            scrollViewportMinYInPanel: scrollViewportMinY
+        ) else {
+            Issue.record("画面中央消失点の算出に失敗")
+            return
+        }
+        // 画面中央 450 - 上端余白 24 - 検索バー等 58 = 368pt
+        #expect(vanishingPointY == 368)
+
+        let expectedVanishingX = SwitcherStageManagerLayout.sharedPerspectiveCameraDistance
+            / tan(CGFloat(normalAngle * .pi / 180.0))
+
+        // 初期状態（スクロール量 0）では画面中央より下に配置されたカード（中心 Y = 568pt）
+        let baseCardCenterY: CGFloat = 568
+
+        // 1. スクロール前（dynamicOffsetY = 0）: 画面中央より下なので右上がり（見上げ）
+        let beforeScrollTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: baseCardCenterY,
+            viewportHeight: screenHeight,
+            rotationDegrees: normalAngle,
+            vanishingPointY: vanishingPointY
+        )
+        let beforeTR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: cardWidth, y: 0), using: beforeScrollTransform)
+        let beforeBR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: cardWidth, y: cardHeight), using: beforeScrollTransform)
+        #expect(beforeTR.y < 0)
+        #expect(beforeBR.y < cardHeight)
+
+        // 2. 下へ 200pt スクロール（dynamicOffsetY = -200）: 画面中央（368pt）へ到達し水平対称になる
+        let atCenterTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: baseCardCenterY - 200,
+            viewportHeight: screenHeight,
+            rotationDegrees: normalAngle,
+            vanishingPointY: vanishingPointY
+        )
+        let centerTR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: cardWidth, y: 0), using: atCenterTransform)
+        let centerBR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: cardWidth, y: cardHeight), using: atCenterTransform)
+        #expect(abs(centerTR.y - (cardHeight - centerBR.y)) < 0.001)
+        #expect(centerTR.y > 0)
+        #expect(centerBR.y < cardHeight)
+
+        // 3. さらに下へ 400pt スクロール（dynamicOffsetY = -400）: 画面中央より上（168pt）へ移動し右下がり（見下ろし）へ反転する
+        let afterScrollCenterY = baseCardCenterY - 400
+        let afterScrollTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: afterScrollCenterY,
+            viewportHeight: screenHeight,
+            rotationDegrees: normalAngle,
+            vanishingPointY: vanishingPointY
+        )
+        let afterTR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: cardWidth, y: 0), using: afterScrollTransform)
+        let afterBR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: cardWidth, y: cardHeight), using: afterScrollTransform)
+        #expect(afterTR.y > 0)
+        #expect(afterBR.y > cardHeight)
+
+        // 4. スクロール前後の水平辺延長線がともに画面中央消失点 (expectedVanishingX, vanishingPointY) へ収束する
+        let beforeMinY = baseCardCenterY - cardHeight / 2.0
+        let afterMinY = afterScrollCenterY - cardHeight / 2.0
+        let beforeConvergenceY = lineY(
+            atX: expectedVanishingX,
+            from: CGPoint(x: 0, y: beforeMinY),
+            to: CGPoint(x: beforeTR.x, y: beforeMinY + beforeTR.y)
+        )
+        let afterConvergenceY = lineY(
+            atX: expectedVanishingX,
+            from: CGPoint(x: 0, y: afterMinY),
+            to: CGPoint(x: afterTR.x, y: afterMinY + afterTR.y)
+        )
+        #expect(abs(beforeConvergenceY - vanishingPointY) < 0.01)
+        #expect(abs(afterConvergenceY - vanishingPointY) < 0.01)
+
+        // 5. スクロール後もグループ透過背面枠が内部サムネイルと厳密に同一 3D 平面へ写像される
+        let groupPad = SwitcherStageManagerLayout.groupInnerPadding
+        let scrolledGroupMinY: CGFloat = 140
+        let groupHeight = groupPad * 2 + SwitcherStageManagerLayout.cardBodyHeight * 2 + SwitcherStageManagerLayout.groupCardSpacing
+        let groupTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: groupHeight,
+            elementCenterY: scrolledGroupMinY + groupHeight / 2.0,
+            viewportHeight: screenHeight,
+            rotationDegrees: normalAngle,
+            rotationAxisOffsetX: groupPad,
+            vanishingPointY: vanishingPointY
+        )
+        let thumbMinY = scrolledGroupMinY + groupPad
+        let thumbTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: thumbMinY + cardHeight / 2.0,
+            viewportHeight: screenHeight,
+            rotationDegrees: normalAngle,
+            rotationAxisOffsetX: 0,
+            vanishingPointY: vanishingPointY
+        )
+        let thumbPoint = SwitcherStageManagerLayout.projectPoint(CGPoint(x: cardWidth, y: 0), using: thumbTransform)
+        let groupPoint = SwitcherStageManagerLayout.projectPoint(CGPoint(x: groupPad + cardWidth, y: groupPad), using: groupTransform)
+        #expect(abs((groupPad + thumbPoint.x) - groupPoint.x) < 0.01)
+        #expect(abs((thumbMinY + thumbPoint.y) - (scrolledGroupMinY + groupPoint.y)) < 0.01)
+
+        // 6. Reduce Motion 有効時（14°）でもスクロール通過時に水平対称→見下ろしへ正しく追従する
+        let reducedAtCenter = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: cardHeight,
+            elementCenterY: vanishingPointY,
+            viewportHeight: screenHeight,
+            rotationDegrees: reducedAngle,
+            vanishingPointY: vanishingPointY
+        )
+        let reducedCenterTR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: cardWidth, y: 0), using: reducedAtCenter)
+        let reducedCenterBR = SwitcherStageManagerLayout.projectPoint(CGPoint(x: cardWidth, y: cardHeight), using: reducedAtCenter)
+        #expect(abs(reducedCenterTR.y - (cardHeight - reducedCenterBR.y)) < 0.001)
+
+        // 7. 非有限な消失点 Y が渡された場合はビューポート中央（screenHeight / 2）へ安全にフォールバックする
+        let fallbackOffset = SwitcherStageManagerLayout.clampedVanishingPointOffsetY(
+            elementCenterY: screenHeight / 2.0,
+            viewportHeight: screenHeight,
+            vanishingPointY: .nan
+        )
+        #expect(fallbackOffset == 0)
+    }
+
+    /// `NSScrollView` 座標系（flipped / non-flipped）から一貫したスクロールオフセットが算出されることを検証する
+    @Test("launcherScrollOriginY が flipped / non-flipped 双方の NSScrollView 座標から正確なオフセットを返す")
+    func stageManagerLauncherScrollOriginYConversion() {
+        // 1. flipped 座標系（SwiftUI 標準）: 先頭 0、下へ 120pt スクロールで -120、上端バウンスで正値
+        let flippedDoc = CGRect(x: 0, y: 0, width: 248, height: 1400)
+        #expect(
+            SwitcherStageManagerLayout.launcherScrollOriginY(
+                documentBounds: flippedDoc,
+                documentVisibleRect: CGRect(x: 0, y: 0, width: 248, height: 600),
+                isDocumentFlipped: true
+            ) == 0
+        )
+        #expect(
+            SwitcherStageManagerLayout.launcherScrollOriginY(
+                documentBounds: flippedDoc,
+                documentVisibleRect: CGRect(x: 0, y: 120, width: 248, height: 600),
+                isDocumentFlipped: true
+            ) == -120
+        )
+        #expect(
+            SwitcherStageManagerLayout.launcherScrollOriginY(
+                documentBounds: flippedDoc,
+                documentVisibleRect: CGRect(x: 0, y: -18, width: 248, height: 600),
+                isDocumentFlipped: true
+            ) == 18
+        )
+
+        // 2. non-flipped 座標系（AppKit 既定）: 先頭（上端 maxY 一致）で 0、下へ 120pt スクロールで -120
+        let nonFlippedDoc = CGRect(x: 0, y: 0, width: 248, height: 1400)
+        #expect(
+            SwitcherStageManagerLayout.launcherScrollOriginY(
+                documentBounds: nonFlippedDoc,
+                documentVisibleRect: CGRect(x: 0, y: 800, width: 248, height: 600),
+                isDocumentFlipped: false
+            ) == 0
+        )
+        #expect(
+            SwitcherStageManagerLayout.launcherScrollOriginY(
+                documentBounds: nonFlippedDoc,
+                documentVisibleRect: CGRect(x: 0, y: 680, width: 248, height: 600),
+                isDocumentFlipped: false
+            ) == -120
+        )
+        // コンテンツ高さが可視領域より小さい場合も 0 になること
+        #expect(
+            SwitcherStageManagerLayout.launcherScrollOriginY(
+                documentBounds: CGRect(x: 0, y: 0, width: 248, height: 240),
+                documentVisibleRect: CGRect(x: 0, y: 0, width: 248, height: 600),
+                isDocumentFlipped: false
+            ) == 0
+        )
+
+        // 3. 非有限値を含む異常入力では安全に 0 へフォールバックすること
+        #expect(
+            SwitcherStageManagerLayout.launcherScrollOriginY(
+                documentBounds: CGRect(x: 0, y: CGFloat.nan, width: 248, height: 1400),
+                documentVisibleRect: CGRect(x: 0, y: 120, width: 248, height: 600),
+                isDocumentFlipped: true
+            ) == 0
+        )
+    }
+
+    /// ステージマネージャ型検索ランチャーの実際の `NSScrollView` スクロール操作が ViewModel のスクロールオフセットへリアルタイム反映されることを検証する
+    @Test("SwitcherStageManagerView の検索ランチャーで NSScrollView のスクロール変化が ViewModel へリアルタイム追従する")
+    @MainActor
+    func stageManagerLauncherScrollObserverTracksLiveNSScrollView() {
+        /// ビュー階層内から最初の `NSScrollView` を再帰探索するテストヘルパー
+        /// - Parameter root: 探索起点の `NSView`
+        /// - Returns: 見つかった `NSScrollView`（未検出時は nil）
+        func findScrollView(in root: NSView) -> NSScrollView? {
+            if let scrollView = root as? NSScrollView {
+                return scrollView
+            }
+            for subview in root.subviews {
+                if let found = findScrollView(in: subview) {
+                    return found
+                }
+            }
+            return nil
+        }
+
+        let now = Date()
+        let windowService = MockWindowService()
+        // 最大高さを確実に超過してスクロール可能になるよう 12 枚のウィンドウを配置する
+        var candidates: [RawWindowCandidate] = []
+        for index in 1...12 {
+            let candidate = RawWindowCandidate(
+                id: "scroll-w\(index)",
+                cgWindowID: CGWindowID(3000 + index),
+                pid: pid_t(100 + index),
+                bundleIdentifier: "com.example.App\(index)",
+                applicationName: "App \(index)",
+                title: "Window \(index)",
+                lastActivatedAt: now.addingTimeInterval(TimeInterval(-index))
+            )
+            candidates.append(candidate)
+        }
+        windowService.stubbedCandidates = candidates
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1280, height: 700))
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+
+        let stageView = SwitcherStageManagerView(viewModel: viewModel)
+        let hostingView = NSHostingView(rootView: stageView)
+        hostingView.frame = NSRect(x: 0, y: 0, width: 248, height: 650)
+
+        let testWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 248, height: 650),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        testWindow.contentView = hostingView
+        hostingView.layoutSubtreeIfNeeded()
+        // RunLoop を 1 ターン進めて `NSViewRepresentable` の階層接続と初回同期を完了させる
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        hostingView.layoutSubtreeIfNeeded()
+
+        guard let scrollView = findScrollView(in: hostingView),
+              let documentView = scrollView.documentView else {
+            Issue.record("SwitcherStageManagerView 内に NSScrollView / documentView が見つかりませんでした")
+            return
+        }
+
+        // 先頭状態は 0 であること
+        #expect(abs(viewModel.stageManagerLauncherScrollOriginY) < 1.0)
+
+        // 下方向へ 160pt スクロールして通知を発火する
+        let targetOffset: CGFloat = 160
+        let targetOriginY: CGFloat
+        if documentView.isFlipped {
+            targetOriginY = documentView.bounds.minY + targetOffset
+        } else {
+            let topVisibleMinY = max(documentView.bounds.maxY - scrollView.documentVisibleRect.height, documentView.bounds.minY)
+            targetOriginY = max(topVisibleMinY - targetOffset, documentView.bounds.minY)
+        }
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: targetOriginY))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        let expectedOriginY = SwitcherStageManagerLayout.launcherScrollOriginY(
+            documentBounds: documentView.bounds,
+            documentVisibleRect: scrollView.documentVisibleRect,
+            isDocumentFlipped: documentView.isFlipped
+        )
+        #expect(expectedOriginY < -100)
+        #expect(abs(viewModel.stageManagerLauncherScrollOriginY - expectedOriginY) < 1.0)
+
+        // さらに下へスクロールした際も追従すること
+        let secondOffset: CGFloat = 320
+        let secondOriginY: CGFloat
+        if documentView.isFlipped {
+            secondOriginY = documentView.bounds.minY + secondOffset
+        } else {
+            let topVisibleMinY = max(documentView.bounds.maxY - scrollView.documentVisibleRect.height, documentView.bounds.minY)
+            secondOriginY = max(topVisibleMinY - secondOffset, documentView.bounds.minY)
+        }
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: secondOriginY))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        let expectedSecondOriginY = SwitcherStageManagerLayout.launcherScrollOriginY(
+            documentBounds: documentView.bounds,
+            documentVisibleRect: scrollView.documentVisibleRect,
+            isDocumentFlipped: documentView.isFlipped
+        )
+        #expect(expectedSecondOriginY < expectedOriginY - 100)
+        #expect(abs(viewModel.stageManagerLauncherScrollOriginY - expectedSecondOriginY) < 1.0)
+
+        // パネル高さおよびスクロール領域上端 Y 座標（検索バー分のオフセット）が実測更新されていること
+        #expect(viewModel.stageManagerLauncherPanelHeight > 0)
+        #expect(viewModel.stageManagerLauncherScrollViewportMinY > 0)
+        #expect(viewModel.stageManagerLauncherViewportHeight > 0)
+
+        // 検索キーワード変更で先頭へ戻った際、スクロールオフセットも 0 付近へ再同期されること
+        viewModel.updateSearchQuery("App 1")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        hostingView.layoutSubtreeIfNeeded()
+        #expect(abs(viewModel.stageManagerLauncherScrollOriginY) < 1.0)
+
+        // クエリをクリアして 12 件へ戻し、キーボード選択移動（scrollTo）による自動スクロールでもオフセットが追従すること
+        viewModel.updateSearchQuery("")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        hostingView.layoutSubtreeIfNeeded()
+        for _ in 0..<9 {
+            viewModel.moveSelection(.down)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        hostingView.layoutSubtreeIfNeeded()
+        #expect(viewModel.selectedIndex == 9)
+        #expect(viewModel.stageManagerLauncherScrollOriginY < -100)
+    }
+
+    /// 検索絞り込みで複数ウィンドウグループや単体カードが画面上側のみに残った際、
+    /// 3D 射影の下方向突き出し量が正確に算出され十分な下余白が確保されることを検証する
+    @Test("projectedBottomOverhang と launcherWindowSectionsExtraBottomPadding がグループ枠・単体カードの下端切れを防ぐ")
+    @MainActor
+    func stageManagerLauncherBottomPerspectivePaddingPreventsClipping() {
+        let now = Date()
+        let safari1 = WindowSearchResult(
+            entry: Self.makeEntry(
+                id: "saf-1",
+                cgWindowID: 4001,
+                pid: 40,
+                bundleIdentifier: "com.apple.Safari",
+                appName: "Safari",
+                title: "機能拡張"
+            )
+        )
+        let safari2 = WindowSearchResult(
+            entry: Self.makeEntry(
+                id: "saf-2",
+                cgWindowID: 4002,
+                pid: 40,
+                bundleIdentifier: "com.apple.Safari",
+                appName: "Safari",
+                title: "スタートページ"
+            )
+        )
+        let groupedResults = [safari1, safari2]
+        let groupedSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: groupedResults,
+            windowGroups: WindowAppGrouping.group(groupedResults)
+        )
+        #expect(groupedSections.count == 1)
+        #expect(groupedSections[0].isMultiWindowGroup == true)
+
+        let panelWidth = SwitcherPanelLayout.stageManagerPanelWidth
+        let screenHeight: CGFloat = 1080
+        let contentOriginY = SwitcherStageManagerLayout.scrollVerticalPadding
+        guard let vanishingPointY = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: screenHeight,
+            panelHeight: 360,
+            scrollViewportMinYInPanel: 58
+        ) else {
+            Issue.record("画面中央消失点の算出に失敗")
+            return
+        }
+        let normalAngle = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: false
+        ).rotationDegrees
+        let reducedAngle = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: false,
+            reduceMotion: true
+        ).rotationDegrees
+
+        // 1. 画面上側に残った 2 枚グループでは青い背面枠右下角が下へ突き出すため、正の突き出し量＋安全余裕が確保されること
+        let groupOverhang = SwitcherStageManagerLayout.projectedBottomOverhang(
+            sections: groupedSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle
+        )
+        let groupExtraBottom = SwitcherStageManagerLayout.launcherWindowSectionsExtraBottomPadding(
+            sections: groupedSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle
+        )
+        #expect(groupOverhang > 15)
+        #expect(groupExtraBottom == groupOverhang + SwitcherStageManagerLayout.bottomPerspectiveSafetyMargin)
+
+        // 実際に背面枠右下角を射影した Y 座標が、確保された下余白（scrollVerticalPadding + groupExtraBottom）の内側へ収まること
+        let metrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: groupedSections)
+        guard let groupFrame = metrics.sectionFramesByID[groupedSections[0].id] else {
+            Issue.record("グループセクションフレームの取得に失敗")
+            return
+        }
+        let contentWidth = panelWidth - SwitcherStageManagerLayout.scrollLeadingPadding - SwitcherStageManagerLayout.scrollTrailingPadding
+        let groupTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: groupFrame.height,
+            elementCenterY: contentOriginY + groupFrame.midY,
+            viewportHeight: screenHeight,
+            rotationDegrees: normalAngle,
+            rotationAxisOffsetX: SwitcherStageManagerLayout.groupInnerPadding,
+            vanishingPointY: vanishingPointY
+        )
+        let projectedBR = SwitcherStageManagerLayout.projectPoint(
+            CGPoint(x: contentWidth, y: groupFrame.height),
+            using: groupTransform
+        )
+        let projectedGroupBottomInViewport = contentOriginY + groupFrame.minY + projectedBR.y
+        let viewportBottomWithPadding = contentOriginY + metrics.totalHeight + groupExtraBottom + SwitcherStageManagerLayout.scrollVerticalPadding
+        #expect(projectedGroupBottomInViewport + SwitcherStageManagerLayout.bottomPerspectiveSafetyMargin <= viewportBottomWithPadding)
+
+        // 2. Reduce Motion（14°）時は通常時（22°）より控えめだが依然として正の突き出し量分が確保されること
+        let reducedGroupOverhang = SwitcherStageManagerLayout.projectedBottomOverhang(
+            sections: groupedSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: reducedAngle
+        )
+        #expect(reducedGroupOverhang > 0)
+        #expect(reducedGroupOverhang < groupOverhang)
+
+        // 3. 単体カード 1 枚のみ残った場合も下方向突き出し量が正になり切れないこと
+        let singleSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: [safari1],
+            windowGroups: nil
+        )
+        let singleOverhang = SwitcherStageManagerLayout.projectedBottomOverhang(
+            sections: singleSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle
+        )
+        #expect(singleOverhang > 0)
+
+        // 4. 候補が多く末尾セクションが画面中央より下にある場合は見上げパースになるため不要な追加余白は 0 であること
+        var manyResults: [WindowSearchResult] = []
+        for index in 1...8 {
+            let entry = Self.makeEntry(
+                id: "many-\(index)",
+                cgWindowID: CGWindowID(4100 + index),
+                pid: pid_t(50 + index),
+                bundleIdentifier: "com.example.App\(index)",
+                appName: "App \(index)",
+                title: "Window \(index)"
+            )
+            manyResults.append(WindowSearchResult(entry: entry))
+        }
+        let manySections = SwitcherStageManagerLayout.buildSections(
+            windowResults: manyResults,
+            windowGroups: nil
+        )
+        let manyExtraBottom = SwitcherStageManagerLayout.launcherWindowSectionsExtraBottomPadding(
+            sections: manySections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle
+        )
+        #expect(manyExtraBottom == 0)
+
+        // 5. minimumContentHeight に extraBottomPadding がそのまま加算されること
+        let baseMinHeight = SwitcherStageManagerLayout.minimumContentHeight(
+            sections: groupedSections,
+            appLaunchCount: 0,
+            hasLaunchSectionHeader: false
+        )
+        let paddedMinHeight = SwitcherStageManagerLayout.minimumContentHeight(
+            sections: groupedSections,
+            appLaunchCount: 0,
+            hasLaunchSectionHeader: false,
+            extraBottomPadding: groupExtraBottom
+        )
+        #expect(paddedMinHeight == baseMinHeight + groupExtraBottom)
+
+        // 6. 実際の SwitcherStageManagerView（検索絞り込み後の 2 枚グループ）でも追加下余白込みの高さが確保されること
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(
+                id: "saf-1",
+                cgWindowID: 4001,
+                pid: 40,
+                bundleIdentifier: "com.apple.Safari",
+                applicationName: "Safari",
+                title: "機能拡張",
+                lastActivatedAt: now
+            ),
+            RawWindowCandidate(
+                id: "saf-2",
+                cgWindowID: 4002,
+                pid: 40,
+                bundleIdentifier: "com.apple.Safari",
+                applicationName: "Safari",
+                title: "スタートページ",
+                lastActivatedAt: now.addingTimeInterval(-1)
+            )
+        ]
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1728, height: screenHeight))
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        viewModel.updateSearchQuery("saf")
+
+        let hostingView = NSHostingView(rootView: SwitcherStageManagerView(viewModel: viewModel))
+        hostingView.layoutSubtreeIfNeeded()
+        let fittedHeight = hostingView.fittingSize.height
+        // 検索バー＋2枚グループ基本高さに対して、3D 突き出し分の追加下余白込みの高さが確保されていること
+        #expect(fittedHeight >= baseMinHeight + groupExtraBottom)
     }
 }

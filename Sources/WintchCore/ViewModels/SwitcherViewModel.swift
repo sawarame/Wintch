@@ -149,6 +149,12 @@ public final class SwitcherViewModel {
     /// ステージマネージャ型検索ランチャーのスクロール領域実測ビューポート高さ（ポイント）
     public private(set) var stageManagerLauncherViewportHeight: CGFloat = 0
 
+    /// ステージマネージャ型検索ランチャーのパネル上端からスクロール領域上端までの実測 Y 座標（ポイント）
+    public private(set) var stageManagerLauncherScrollViewportMinY: CGFloat = 0
+
+    /// ステージマネージャ型検索ランチャーのパネル全体実測高さ（ポイント）
+    public private(set) var stageManagerLauncherPanelHeight: CGFloat = 0
+
     /// 直前のドラムロールスライド開始時に適用したオフセット値（連続キー移動時の残り移動量引き継ぎに使用）
     @ObservationIgnored private var drumRollSlideStartOffsetY: CGFloat = 0
 
@@ -562,15 +568,35 @@ public final class SwitcherViewModel {
         stageManagerLauncherViewportHeight = height
     }
 
+    /// ステージマネージャ型検索ランチャーのパネル上端からスクロール領域上端までの実測 Y 座標を更新する
+    /// - Parameter minY: パネル上端基準で実測されたスクロール領域の上端 Y 座標（ポイント）
+    public func updateStageManagerLauncherScrollViewportMinY(_ minY: CGFloat) {
+        guard minY.isFinite, minY >= 0, abs(stageManagerLauncherScrollViewportMinY - minY) >= 0.5 else {
+            return
+        }
+        stageManagerLauncherScrollViewportMinY = minY
+    }
+
+    /// ステージマネージャ型検索ランチャーのパネル全体実測高さを更新する
+    /// - Parameter height: 実測されたパネル全体の高さ（ポイント）
+    public func updateStageManagerLauncherPanelHeight(_ height: CGFloat) {
+        guard height.isFinite, height > 0, abs(stageManagerLauncherPanelHeight - height) >= 0.5 else {
+            return
+        }
+        stageManagerLauncherPanelHeight = height
+    }
+
     /// ステージマネージャ型検索ランチャーのスクロール位置オフセットを先頭（0）へリセットする
     public func resetStageManagerLauncherScrollOriginY() {
         stageManagerLauncherScrollOriginY = 0
     }
 
-    /// ステージマネージャ型検索ランチャーのスクロール位置および実測ビューポート高さを初期状態へリセットする
+    /// ステージマネージャ型検索ランチャーのスクロール位置および各種実測レイアウトメトリクスを初期状態へリセットする
     public func resetStageManagerLauncherScrollMetrics() {
         stageManagerLauncherScrollOriginY = 0
         stageManagerLauncherViewportHeight = 0
+        stageManagerLauncherScrollViewportMinY = 0
+        stageManagerLauncherPanelHeight = 0
     }
 
     /// ドラムロールのスライドオフセットおよび退場・登場フェード状態を即座にリセットし、進行中の復帰アニメーションを無効化する
