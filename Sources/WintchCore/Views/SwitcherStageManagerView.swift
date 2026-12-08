@@ -5,7 +5,7 @@ public struct SwitcherStageManagerView: View {
     /// 現在の外観モード（ライト／ダークに応じて背面グレーグラデーションの濃度を調整）
     @Environment(\.colorScheme) private var colorScheme
 
-    /// OS の「視差効果を減らす」アクセシビリティ設定（有効時はドラムロールのスライドアニメーションを抑止）
+    /// OS の「視差効果を減らす」アクセシビリティ設定（有効時は複数ウィンドウグループ背面枠の 3D パース角度を控えめにする）
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// スイッチャーの状態管理を行う ViewModel
@@ -253,12 +253,22 @@ public struct SwitcherStageManagerView: View {
             .shadow(color: .black.opacity(0.22), radius: 8, x: 0, y: 3)
     }
 
+    /// ドラムロール描画へ適用する現在の退場・登場フェード遷移モデル（OS の「視差効果を減らす」設定にかかわらず適用する）
+    internal var activeDrumRollTransition: SwitcherStageManagerDrumRollTransition? {
+        viewModel.drumRollTransition
+    }
+
+    /// ドラムロール描画へ適用する現在の垂直スライドオフセット（OS の「視差効果を減らす」設定にかかわらず適用する）
+    internal var activeDrumRollSlideOffsetY: CGFloat {
+        viewModel.drumRollSlideOffsetY
+    }
+
     /// 通常スイッチャー用の選択カード中央固定・無限ループ（ドラムロール）ビュー
     /// マウスホイールによる手動スクロールを無効化し、キー移動時にキャプチャ列全体の上下スライドと端カードのフェード退場・登場を行う
     private var drumRollStageView: some View {
         let layout = drumRollLayout
-        let activeTransition = reduceMotion ? nil : viewModel.drumRollTransition
-        let currentSlideOffset: CGFloat = reduceMotion ? 0 : viewModel.drumRollSlideOffsetY
+        let activeTransition = activeDrumRollTransition
+        let currentSlideOffset = activeDrumRollSlideOffsetY
         let layoutMetrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: layout.sections)
         let perspectiveContext = StageManagerPerspectiveContext(
             viewportHeight: layout.viewportHeight,
@@ -360,12 +370,7 @@ public struct SwitcherStageManagerView: View {
                 )
             }
             .onAppear {
-                if viewModel.selectionStepSequence == 0 || reduceMotion {
-                    resetDrumRollSlideImmediately()
-                }
-            }
-            .onChange(of: reduceMotion) { _, newValue in
-                if newValue {
+                if viewModel.selectionStepSequence == 0 {
                     resetDrumRollSlideImmediately()
                 }
             }
@@ -464,22 +469,27 @@ public struct SwitcherStageManagerView: View {
         }
     }
 
-    /// キー操作による選択移動方向に応じてキャプチャ列全体を連続方向へ上下スライドさせ、退場・登場カードのフェードを同期実行する
+    /// 指定された選択ステップシーケンスでドラムロールのスライドおよびフェードアニメーションを実行すべきか判定する
+    /// OS の「視差効果を減らす」設定が ON の環境でも候補切替の移動方向を直感的に追えるよう、常時スムーズに実行する
     /// - Parameter newSequence: `SwitcherViewModel.selectionStepSequence` の最新値
-    private func triggerDrumRollSlide(forSequence newSequence: Int) {
-        guard usesDrumRollLayout,
-              newSequence > 0,
-              !reduceMotion,
-              viewModel.displayedResults.count >= 2 else {
+    /// - Returns: スライドアニメーションを実行する場合は true、即時配置・リセットすべき場合は false
+    internal func shouldTriggerDrumRollSlide(forSequence newSequence: Int) -> Bool {
+        usesDrumRollLayout
+            && newSequence > 0
+            && viewModel.displayedResults.count >= 2
+            && viewModel.lastSelectionStepDirection != 0
+    }
+
+    /// キー操作による選択移動方向に応じてキャプチャ列全体を連続方向へ上下スライドさせ、退場・登場カードのフェードを同期実行する
+    /// OS の「視差効果を減らす」設定が ON の場合でも通常時と同様に滑らかなスライドとフェードを実行する
+    /// - Parameter newSequence: `SwitcherViewModel.selectionStepSequence` の最新値
+    internal func triggerDrumRollSlide(forSequence newSequence: Int) {
+        guard shouldTriggerDrumRollSlide(forSequence: newSequence) else {
             resetDrumRollSlideImmediately()
             return
         }
 
         let direction = viewModel.lastSelectionStepDirection
-        guard direction != 0 else {
-            resetDrumRollSlideImmediately()
-            return
-        }
 
         let expectedToken: Int
         if viewModel.drumRollSlideOffsetY != 0 || viewModel.drumRollTransition != nil {
