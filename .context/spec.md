@@ -148,6 +148,7 @@ macOS 標準の `Command + Tab` がアプリケーション単位の切り替え
   - `com.apple.Notes`（メモ）: `requireAXOrMenuTitle` + 内部補助パネル `475×600pt` シグネチャ除外（AX またはメニュー確定タイトルを持つ実ウィンドウのみ表示し、非表示の「(タイトルなし)」ゴーストを防ぐ）。
   - `com.apple.iCal`（カレンダー）: `requireAXOrMenuTitle` + 内部補助ウィンドウ `346×240pt`（`x=0`）シグネチャ除外（ウインドウメニューに `makeKeyAndOrderFront:` 一覧を持たない構造下で、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残し、未表示の「(タイトルなし)」ゴーストを防ぐ）。
   - `com.apple.mail`（メール）: `requireAXOrMenuTitle` + 内部補助ウィンドウ `420×632pt` シグネチャ除外（全ウィンドウ閉鎖後も画面外に未表示の `420×632pt` 内部補助ウィンドウ（`iCloudメールクリーンアップ` 等）や無名画面外 `CGWindow` が残留するため、AX またはウィンドウメニュー等でタイトルが確定した実ウィンドウのみを残し、「(タイトルなし)」ゴーストの残留を防ぐ）。
+  - `com.apple.Music`（ミュージック）: `requireAXOrMenuTitle` + 内部補助ウィンドウ `586×523pt` シグネチャ除外（ウインドウメニューに `makeKeyAndOrderFront:` 一覧を持たない構造下で、画面中央付近に未表示で常駐する `586×523pt` 内部補助 `CGWindow` や別サイズの無名画面外 `CGWindow` を除外し、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す）。
   - `com.apple.dt.Xcode`（Xcode）: `requireAXOrMenuTitle` + 内部補助ウィンドウ `800×800pt` シグネチャ除外（Window メニューに `makeKeyAndOrderFront:` 一覧を持たない構造下で、未表示の `800×800pt` 補助ウィンドウ（`App Shortcuts Preview` 等）や無名画面外 `CGWindow` を除外し、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す）。
   - `com.google.Chrome`（Google Chrome）: `requireAXOrMenuTitle`（全タブ・全ウィンドウ閉鎖後も画面外に残る無名空き殻ウィンドウや予測変換ポップアップ等を除外しつつ、「新しいタブ」等の実ウィンドウタイトルは補完して維持する）。
   - `com.figma.Desktop`（Figma）: `requireAXOrMenuTitle` + 内部補助パネル `400×600pt` シグネチャ除外 + オフスクリーンキャッシュ生存再検証（全ウィンドウ閉鎖後も画面外に残る未表示の `400×600pt` 補助ウィンドウや非表示化済み CGWindow を除外しつつ、AX またはメニュー確定タイトルを持つ実ウィンドウを保持する）。
