@@ -18,8 +18,8 @@ struct AppWindowProfileTests {
         #expect(unknownProfile.hiddenBackingSignatures.isEmpty)
     }
 
-    /// 登録済みアプリ（システム設定・メモ・カレンダー・メール・Xcode・Google Chrome・Figma・Gemini）の個別プロファイルが正しく解決されることを検証する
-    @Test("システム設定・メモ・カレンダー・メール・Xcode・Google Chrome・Figma・Geminiの個別プロファイルを正しく解決する")
+    /// 登録済みアプリ（システム設定・メモ・カレンダー・メール・ミュージック・Xcode・Google Chrome・Figma・Gemini）の個別プロファイルが正しく解決されることを検証する
+    @Test("システム設定・メモ・カレンダー・メール・ミュージック・Xcode・Google Chrome・Figma・Geminiの個別プロファイルを正しく解決する")
     func registeredProfilesResolveExpectedPolicies() {
         let settingsProfile = AppWindowProfileRegistry.profile(for: "com.apple.systempreferences")
         #expect(settingsProfile.bundleIdentifier == "com.apple.systempreferences")
@@ -53,6 +53,16 @@ struct AppWindowProfileTests {
         #expect(
             mailProfile.hiddenBackingSignatures.contains(
                 HiddenBackingWindowSignature(width: 420, height: 632, requiresZeroOriginX: false)
+            )
+        )
+
+        let musicProfile = AppWindowProfileRegistry.profile(for: "com.apple.Music")
+        #expect(musicProfile.bundleIdentifier == "com.apple.Music")
+        #expect(musicProfile.offscreenCGPolicy == .requireAXOrMenuTitle)
+        #expect(musicProfile.requiresLiveVerificationWhenOffscreen == false)
+        #expect(
+            musicProfile.hiddenBackingSignatures.contains(
+                HiddenBackingWindowSignature(width: 586, height: 523, requiresZeroOriginX: false)
             )
         )
 
@@ -291,6 +301,50 @@ struct AppWindowProfileTests {
             isOnScreen: false
         )
         #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(otherApp420))
+
+        // ミュージック固有：画面中央付近の 586x523 未表示内部補助ウィンドウ（タイトル nil または空白のみ）に一致し、他アプリには誤一致しない
+        let musicAux586 = RawWindowCandidate(
+            id: "cg-music-586",
+            cgWindowID: 494,
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: nil,
+            cgWindowName: " ",
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(AppWindowProfileRegistry.isHiddenBackingWindow(musicAux586))
+
+        let musicAux586WhitespaceTitle = RawWindowCandidate(
+            id: "cg-music-586-space",
+            cgWindowID: 495,
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: " ",
+            cgWindowName: nil,
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: nil
+        )
+        #expect(AppWindowProfileRegistry.isHiddenBackingWindow(musicAux586WhitespaceTitle))
+
+        let otherApp586 = RawWindowCandidate(
+            id: "cg-other-586",
+            pid: 893,
+            bundleIdentifier: "com.example.other",
+            applicationName: "Other",
+            title: nil,
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(otherApp586))
     }
 
     /// ユーザーが実際に開いているウィンドウ（AX 捕捉済み・画面表示中・タイトル保持）は
@@ -472,6 +526,47 @@ struct AppWindowProfileTests {
             isOnScreen: false
         )
         #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(mailTitled420))
+
+        // ミュージックの 586x523 でも AX 捕捉済み・画面表示中・タイトル保持のいずれかなら誤除外しない
+        let musicAX586 = RawWindowCandidate(
+            id: "ax-music-586",
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: nil,
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(musicAX586))
+
+        let musicOnScreen586 = RawWindowCandidate(
+            id: "cg-music-onscreen-586",
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: nil,
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(musicOnScreen586))
+
+        let musicTitled586 = RawWindowCandidate(
+            id: "cg-music-titled-586",
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: "ミュージック",
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(musicTitled586))
     }
 
     /// Electron 製アプリケーション（Notion・Notion Calendar・Notion Mail・未知 Electron アプリ等）に対して

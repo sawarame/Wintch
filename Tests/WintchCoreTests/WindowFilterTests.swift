@@ -2445,4 +2445,250 @@ struct WindowFilterTests {
             #expect(!WindowFilter.isValid(candidate))
         }
     }
+
+    /// macOS 標準「ミュージック」アプリ（com.apple.Music）で実ウィンドウが 1 枚のみ開いている状態および全閉状態において、
+    /// 未表示の 586x523 内部補助ウィンドウ（空白のみタイトル含む）や別サイズの無名画面外 CGWindow を除外し、
+    /// 実ウィンドウ（AX 捕捉済み・画面表示中・非空タイトル付き・586x523 実ウィンドウ）および他アプリを保持することを検証する
+    @Test("ミュージックアプリの未表示586x523内部補助ウィンドウと無名画面外候補を除外し実ウィンドウと他アプリを保持する")
+    func musicAppExcludesHiddenBackingAndUntitledOffscreenWindowsAndKeepsRealWindows() {
+        let musicHiddenBacking586WithSpaceCGName = RawWindowCandidate(
+            id: "cg-494",
+            cgWindowID: 494,
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: nil,
+            cgWindowName: " ",
+            layer: 0,
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 10
+        )
+        let musicHiddenBacking586WhitespaceTitle = RawWindowCandidate(
+            id: "cg-495",
+            cgWindowID: 495,
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: " ",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: nil,
+            zOrderIndex: 11
+        )
+        let musicOtherUntitledOffscreen = RawWindowCandidate(
+            id: "cg-496",
+            cgWindowID: 496,
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 320, y: 180, width: 640, height: 480),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 12
+        )
+        let musicTopStrip = RawWindowCandidate(
+            id: "cg-492",
+            cgWindowID: 492,
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: nil,
+            cgWindowName: "",
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 0, width: 1920, height: 30),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 13
+        )
+
+        // 1. 586x523 の未表示内部補助ウィンドウは isValid 段階で早期除外され、全ウィンドウ閉鎖時は 0 件になる
+        #expect(!WindowFilter.isValid(musicHiddenBacking586WithSpaceCGName))
+        #expect(!WindowFilter.isValid(musicHiddenBacking586WhitespaceTitle))
+        #expect(
+            WindowFilter.filterAndMap([
+                musicHiddenBacking586WithSpaceCGName,
+                musicHiddenBacking586WhitespaceTitle,
+                musicOtherUntitledOffscreen,
+                musicTopStrip
+            ]).isEmpty
+        )
+
+        // 2. 実ウィンドウが 1 枚のみ開いている場合は裏方 586x523 や別サイズ無名画面外候補を除外し実ウィンドウのみ残す
+        let musicMainAX = RawWindowCandidate(
+            id: "ax-4988-main",
+            cgWindowID: 493,
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: "ミュージック",
+            cgWindowName: "ミュージック",
+            layer: 0,
+            bounds: WindowBounds(x: 417, y: 154, width: 980, height: 600),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: true,
+            zOrderIndex: 1
+        )
+        let singleWindowResult = WindowFilter.filterAndMap([
+            musicMainAX,
+            musicHiddenBacking586WithSpaceCGName,
+            musicHiddenBacking586WhitespaceTitle,
+            musicOtherUntitledOffscreen,
+            musicTopStrip
+        ])
+        #expect(singleWindowResult.map(\.id) == ["ax-4988-main"])
+
+        // 3. 別スペースの AX 捕捉済み実ウィンドウおよび非空タイトル付きの画面外候補、さらに 586x523 サイズの実ウィンドウも保持する
+        let musicOtherSpaceAX = RawWindowCandidate(
+            id: "ax-4988-other-space",
+            cgWindowID: 501,
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: "ミュージック",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false,
+            zOrderIndex: 2
+        )
+        let musicTitledOffscreenCG = RawWindowCandidate(
+            id: "cg-502",
+            cgWindowID: 502,
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: "ミニプレーヤー",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 3
+        )
+        let titled586OnlyResult = WindowFilter.filterAndMap([
+            musicTitledOffscreenCG,
+            musicHiddenBacking586WithSpaceCGName,
+            musicOtherUntitledOffscreen
+        ])
+        #expect(titled586OnlyResult.map(\.id) == ["cg-502"])
+
+        let multiWindowResult = WindowFilter.filterAndMap([
+            musicOtherSpaceAX,
+            musicTitledOffscreenCG,
+            musicHiddenBacking586WithSpaceCGName,
+            musicOtherUntitledOffscreen
+        ])
+        #expect(multiWindowResult.map(\.id) == ["ax-4988-other-space"])
+
+        // 異なる矩形の別ウィンドウ（ミニプレーヤー等）であれば複数件とも保持される
+        let musicTitledMiniPlayerSeparateBounds = RawWindowCandidate(
+            id: "cg-503",
+            cgWindowID: 503,
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: "ミニプレーヤー",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 120, y: 120, width: 320, height: 320),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 4
+        )
+        let distinctMultiResult = WindowFilter.filterAndMap([
+            musicOtherSpaceAX,
+            musicTitledMiniPlayerSeparateBounds,
+            musicHiddenBacking586WithSpaceCGName,
+            musicOtherUntitledOffscreen
+        ])
+        #expect(distinctMultiResult.map(\.id) == ["ax-4988-other-space", "cg-503"])
+
+        // 4. AX 未照合でも現在画面表示中（isOnScreen == true）の 586x523 実ウィンドウは救済される
+        let musicOnScreen586 = RawWindowCandidate(
+            id: "cg-504",
+            cgWindowID: 504,
+            pid: 4988,
+            bundleIdentifier: "com.apple.Music",
+            applicationName: "ミュージック",
+            title: nil,
+            cgWindowName: "ミュージック",
+            layer: 0,
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true,
+            zOrderIndex: 5
+        )
+        let onScreenResult = WindowFilter.filterAndMap([
+            musicHiddenBacking586WithSpaceCGName,
+            musicOnScreen586
+        ])
+        #expect(onScreenResult.map(\.id) == ["cg-504"])
+
+        // 5. 他アプリの 586x523 オフスクリーン CGWindow 候補はミュージック固有シグネチャに巻き込まれない
+        let otherApp586Offscreen = RawWindowCandidate(
+            id: "cg-9586",
+            cgWindowID: 9586,
+            pid: 55557,
+            bundleIdentifier: "com.example.other",
+            applicationName: "Other",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 667, y: 200, width: 586, height: 523),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 20
+        )
+        #expect(WindowFilter.filterAndMap([otherApp586Offscreen]).map(\.id) == ["cg-9586"])
+    }
 }

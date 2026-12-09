@@ -174,6 +174,19 @@ public enum AppWindowProfileRegistry {
             ],
             rationale: "メールアプリは全ウィンドウ閉鎖後も画面外に未表示の 420x632 内部補助 CGWindow（iCloud メールクリーンアップ等）を保持するため、AX またはウィンドウメニュー等でタイトルが確定した実ウィンドウのみを許可する"
         ),
+        "com.apple.Music": AppWindowProfile(
+            bundleIdentifier: "com.apple.Music",
+            offscreenCGPolicy: .requireAXOrMenuTitle,
+            hiddenBackingSignatures: [
+                // ミュージックアプリが画面中央付近に未表示で保持する 586x523 の内部補助ウィンドウ
+                HiddenBackingWindowSignature(
+                    width: 586.0,
+                    height: 523.0,
+                    requiresZeroOriginX: false
+                )
+            ],
+            rationale: "ミュージックアプリはウインドウメニューに makeKeyAndOrderFront: 一覧を持たず、未表示の 586x523 内部補助 CGWindow 等を保持するため、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す"
+        ),
         "com.apple.dt.Xcode": AppWindowProfile(
             bundleIdentifier: "com.apple.dt.Xcode",
             offscreenCGPolicy: .requireAXOrMenuTitle,
