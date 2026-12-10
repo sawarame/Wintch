@@ -398,6 +398,54 @@ public struct SwitcherStageManagerSpotlightGeometry: Equatable, Sendable {
     }
 }
 
+/// ステージマネージャ型（通常スイッチャー・ドラムロール式）の薄い灰色背景グラデーション描画範囲を表す値型
+public struct SwitcherStageManagerBackdropGeometry: Equatable, Sendable {
+    /// パネル上端から背景グラデーション開始位置までの上側インセット（ポイント・0 以上）
+    public let topInset: CGFloat
+
+    /// パネル下端から背景グラデーション終了位置までの下側インセット（ポイント・0 以上）
+    public let bottomInset: CGFloat
+
+    /// 基準となるドラムロールビューポート高さ（ポイント）
+    public let viewportHeight: CGFloat
+
+    /// ビューポート上端基準での背景グラデーション下端 Y 座標（ポイント）
+    public var bottomY: CGFloat {
+        max(viewportHeight - bottomInset, topInset)
+    }
+
+    /// ビューポート基準での背景グラデーション描画高さ（ポイント）
+    public var height: CGFloat {
+        max(bottomY - topInset, 0)
+    }
+
+    /// インセットなし（パネル全面）を表す背景ジオメトリを生成する
+    /// - Parameter viewportHeight: 基準ビューポート高さ（ポイント・既定値 0）
+    /// - Returns: 上下インセット 0 の背景ジオメトリ
+    public static func full(viewportHeight: CGFloat = 0) -> SwitcherStageManagerBackdropGeometry {
+        let safeHeight = (viewportHeight.isFinite && viewportHeight > 0) ? viewportHeight : 0
+        return SwitcherStageManagerBackdropGeometry(
+            topInset: 0,
+            bottomInset: 0,
+            viewportHeight: safeHeight
+        )
+    }
+
+    /// 背景ジオメトリを初期化する
+    /// - Parameters:
+    ///   - topInset: パネル上端からの上側インセット（ポイント）
+    ///   - bottomInset: パネル下端からの下側インセット（ポイント）
+    ///   - viewportHeight: 基準となるビューポート高さ（ポイント）
+    public init(topInset: CGFloat, bottomInset: CGFloat, viewportHeight: CGFloat) {
+        let safeViewportHeight = (viewportHeight.isFinite && viewportHeight > 0) ? viewportHeight : 0
+        let safeTop = topInset.isFinite ? max(topInset, 0) : 0
+        let safeBottom = bottomInset.isFinite ? max(bottomInset, 0) : 0
+        self.topInset = safeTop
+        self.bottomInset = safeBottom
+        self.viewportHeight = safeViewportHeight
+    }
+}
+
 /// ステージマネージャ型一覧内の各セクション（グループ背面枠）および各カードのコンテンツ上端基準レイアウト座標
 public struct SwitcherStageManagerContentLayoutMetrics: Equatable, Sendable {
     /// 1 セクション（グループ背面枠）のコンテンツ上端基準フレーム情報
@@ -899,6 +947,52 @@ public enum SwitcherStageManagerLayout {
         return SwitcherStageManagerSpotlightGeometry(
             centerY: layout.viewportHeight / 2.0,
             height: spotlightHeight
+        )
+    }
+
+    /// 通常スイッチャー（ドラムロール式）の薄い灰色背景グラデーション描画範囲（上下インセット）を算出する
+    /// 偶数枚時やグルーピング ON 時の上下高さ差がある場合でも、選択中カードの縦中央固定と 3D 共通消失点を維持したまま、
+    /// 先頭セクション上端および末尾セクション下端の背景余白を均等（`scrollVerticalPadding`）へ揃える
+    /// - Parameters:
+    ///   - layout: 計算済みのドラムロールレイアウト
+    ///   - hasPermissionBanner: パネル上部に画面収録権限未許可バナーを表示しているかどうか
+    /// - Returns: パネル背景へ適用する上下インセットおよびビューポート基準ジオメトリ
+    public static func drumRollBackdropGeometry(
+        for layout: SwitcherStageManagerDrumRollLayout,
+        hasPermissionBanner: Bool = false
+    ) -> SwitcherStageManagerBackdropGeometry {
+        guard layout.viewportHeight.isFinite,
+              layout.viewportHeight > 0,
+              layout.contentTopOffsetY.isFinite,
+              layout.totalContentHeight.isFinite,
+              layout.totalContentHeight > 0,
+              layout.sections.contains(where: { !$0.items.isEmpty }) else {
+            return .full(viewportHeight: layout.viewportHeight)
+        }
+
+        // ビューポート最大高さを超過している場合は上下端ともコンテンツが埋まっているため全面表示を維持する
+        if layout.isOverflowingViewport {
+            return .full(viewportHeight: layout.viewportHeight)
+        }
+
+        let rawTopY = layout.contentTopOffsetY - scrollVerticalPadding
+        let rawBottomY = layout.contentTopOffsetY + layout.totalContentHeight + scrollVerticalPadding
+        let clampedTopY = min(max(rawTopY, 0), layout.viewportHeight)
+        let clampedBottomY = min(max(rawBottomY, clampedTopY), layout.viewportHeight)
+
+        // 異常入力等で有効な描画高さが得られない場合は全面表示へ安全フォールバックする
+        guard clampedBottomY > clampedTopY else {
+            return .full(viewportHeight: layout.viewportHeight)
+        }
+
+        // 権限未許可バナー表示時はバナー背面から末尾セクション下端＋余白まで背景が途切れないよう上側インセットを 0 とする
+        let topInset: CGFloat = hasPermissionBanner ? 0 : clampedTopY
+        let bottomInset = max(layout.viewportHeight - clampedBottomY, 0)
+
+        return SwitcherStageManagerBackdropGeometry(
+            topInset: topInset,
+            bottomInset: bottomInset,
+            viewportHeight: layout.viewportHeight
         )
     }
 
