@@ -1490,7 +1490,7 @@ struct SwitcherStageManagerPreviewTests {
         #expect(viewModel.selectedIndex == 1)
         windowService.stubbedHasPendingSpaceChange = true
         windowService.simulateActiveSpaceDidChange()
-        try? await Task.sleep(for: .milliseconds(90))
+        await Self.waitUntil { viewModel.stageManagerSidePreviewResult?.entry.id == "w-2" }
         #expect(windowService.previewedWindows.map(\.id) == ["w-3"])
         #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-2")
 
