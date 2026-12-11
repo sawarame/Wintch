@@ -3460,6 +3460,241 @@ struct SwitcherStageManagerTests {
         #expect(topTR.y < 0)
         #expect(scrolledTR.y > 0)
     }
+
+    /// 通常スイッチャー（ドラムロール式）の背景グラデーション範囲（上下インセット）算出ロジックを検証する
+    @Test("ステージマネージャ型ドラムロールの背景グラデーション範囲算出（偶数枚・奇数枚・グルーピング差・超過時・権限バナー・異常値）が仕様通り動作する")
+    func stageManagerDrumRollBackdropGeometryPureLogic() {
+        let now = Date()
+        let padding = SwitcherStageManagerLayout.scrollVerticalPadding
+
+        func makeResults(count: Int) -> [WindowSearchResult] {
+            (0..<count).map { idx in
+                WindowSearchResult(
+                    entry: Self.makeEntry(
+                        id: "bg-flat-\(idx)",
+                        cgWindowID: UInt32(7000 + idx),
+                        pid: pid_t(700 + idx),
+                        bundleIdentifier: "dev.example.bg\(idx)",
+                        appName: "App \(idx)",
+                        title: "Window \(idx)",
+                        date: now.addingTimeInterval(TimeInterval(-idx))
+                    )
+                )
+            }
+        }
+
+        // 1. 偶数枚（2・4・6 枚、グルーピング OFF、上限未到達）: 上側の余分な空きを切り詰め上下余白を均等（14pt）にする
+        for count in [2, 4, 6] {
+            let layout = SwitcherStageManagerLayout.buildDrumRollLayout(
+                windowResults: makeResults(count: count),
+                selectedIndex: 1,
+                isGrouped: false,
+                maxViewportHeight: 1200
+            )
+            #expect(layout.isOverflowingViewport == false)
+
+            // 選択中カードの縦中央固定は維持されること
+            #expect(abs((layout.contentTopOffsetY + layout.selectedCardCenterY) - (layout.viewportHeight / 2.0)) <= 0.5)
+
+            let geometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(for: layout)
+            let topMargin = layout.contentTopOffsetY - geometry.topInset
+            let bottomMargin = geometry.bottomY - (layout.contentTopOffsetY + layout.totalContentHeight)
+
+            #expect(geometry.topInset > 0)
+            #expect(geometry.bottomInset == 0)
+            #expect(topMargin == padding)
+            #expect(bottomMargin == padding)
+            #expect(geometry.height == layout.totalContentHeight + padding * 2)
+        }
+
+        // 2. 奇数枚（1・3・5 枚、グルーピング OFF、上限未到達）: 上下インセット 0 で従来と同一の全面表示かつ上下余白 14pt
+        for count in [1, 3, 5] {
+            let layout = SwitcherStageManagerLayout.buildDrumRollLayout(
+                windowResults: makeResults(count: count),
+                selectedIndex: 0,
+                isGrouped: false,
+                maxViewportHeight: 1200
+            )
+            #expect(layout.isOverflowingViewport == false)
+
+            let geometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(for: layout)
+            let topMargin = layout.contentTopOffsetY - geometry.topInset
+            let bottomMargin = geometry.bottomY - (layout.contentTopOffsetY + layout.totalContentHeight)
+
+            #expect(geometry.topInset == 0)
+            #expect(geometry.bottomInset == 0)
+            #expect(geometry.height == layout.viewportHeight)
+            #expect(topMargin == padding)
+            #expect(bottomMargin == padding)
+        }
+
+        // 3. グルーピング ON（偶数 4 枚: 上 Chrome 1 / 中央 Finder 1 / 下 VS Code 2 枚グループ）: 上下余白が均等 14pt に揃うこと
+        let chrome = WindowSearchResult(entry: Self.makeEntry(id: "bg-g-chrome", cgWindowID: 7101, pid: 710, bundleIdentifier: "com.google.Chrome", appName: "Chrome", title: "Home", date: now))
+        let finder = WindowSearchResult(entry: Self.makeEntry(id: "bg-g-finder", cgWindowID: 7102, pid: 711, bundleIdentifier: "com.apple.finder", appName: "Finder", title: "Home", date: now.addingTimeInterval(-1)))
+        let code1 = WindowSearchResult(entry: Self.makeEntry(id: "bg-g-code1", cgWindowID: 7103, pid: 712, bundleIdentifier: "com.microsoft.VSCode", appName: "Code", title: "README", date: now.addingTimeInterval(-2)))
+        let code2 = WindowSearchResult(entry: Self.makeEntry(id: "bg-g-code2", cgWindowID: 7104, pid: 712, bundleIdentifier: "com.microsoft.VSCode", appName: "Code", title: "CHANGELOG", date: now.addingTimeInterval(-3)))
+
+        let groupedEvenLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: [chrome, finder, code1, code2],
+            selectedIndex: 1,
+            isGrouped: true,
+            maxViewportHeight: 1200
+        )
+        #expect(groupedEvenLayout.isOverflowingViewport == false)
+        let groupedEvenGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(for: groupedEvenLayout)
+        #expect(groupedEvenGeometry.topInset > 0)
+        #expect(groupedEvenGeometry.bottomInset == 0)
+        #expect(groupedEvenLayout.contentTopOffsetY - groupedEvenGeometry.topInset == padding)
+        #expect(groupedEvenGeometry.bottomY - (groupedEvenLayout.contentTopOffsetY + groupedEvenLayout.totalContentHeight) == padding)
+
+        // 4. グルーピング ON（奇数 5 枚で上側グループの方が下側単体より高くなる構成）: 下側の余分な空きも切り詰め上下余白 14pt になること
+        // ringIndices(count: 5, selectedIndex: 2) = [0, 1, 2, 3, 4]
+        // 上側: VS Code 2 枚グループ（6+114+9+114+6 = 249pt）、中央: Finder（114pt）、下側: Chrome + Safari 単体 2 枚（114+12+114 = 240pt）
+        let safari = WindowSearchResult(entry: Self.makeEntry(id: "bg-g-safari", cgWindowID: 7105, pid: 713, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Docs", date: now.addingTimeInterval(-4)))
+        let groupedOddTopHeavyLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: [code1, code2, finder, chrome, safari],
+            selectedIndex: 2,
+            isGrouped: true,
+            maxViewportHeight: 1200
+        )
+        #expect(groupedOddTopHeavyLayout.isOverflowingViewport == false)
+        let groupedOddGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(for: groupedOddTopHeavyLayout)
+        #expect(groupedOddGeometry.topInset == 0)
+        #expect(groupedOddGeometry.bottomInset > 0)
+        #expect(groupedOddTopHeavyLayout.contentTopOffsetY - groupedOddGeometry.topInset == padding)
+        #expect(groupedOddGeometry.bottomY - (groupedOddTopHeavyLayout.contentTopOffsetY + groupedOddTopHeavyLayout.totalContentHeight) == padding)
+
+        // 5. ビューポート最大高さ超過時: 従来どおり上下インセット 0 の全面表示となること
+        let overflowingLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: makeResults(count: 12),
+            selectedIndex: 1,
+            isGrouped: false,
+            maxViewportHeight: 600
+        )
+        #expect(overflowingLayout.isOverflowingViewport == true)
+        let overflowingGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(for: overflowingLayout)
+        #expect(overflowingGeometry.topInset == 0)
+        #expect(overflowingGeometry.bottomInset == 0)
+        #expect(overflowingGeometry.height == overflowingLayout.viewportHeight)
+
+        // 6. 画面収録権限未許可バナー表示時: 上側インセットは常に 0（バナー背面から途切れない）かつ下側余白は 14pt を維持すること
+        let bannerEvenGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(
+            for: groupedEvenLayout,
+            hasPermissionBanner: true
+        )
+        #expect(bannerEvenGeometry.topInset == 0)
+        #expect(bannerEvenGeometry.bottomInset == 0)
+        #expect(bannerEvenGeometry.bottomY - (groupedEvenLayout.contentTopOffsetY + groupedEvenLayout.totalContentHeight) == padding)
+
+        let bannerTopHeavyGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(
+            for: groupedOddTopHeavyLayout,
+            hasPermissionBanner: true
+        )
+        #expect(bannerTopHeavyGeometry.topInset == 0)
+        #expect(bannerTopHeavyGeometry.bottomInset == groupedOddGeometry.bottomInset)
+        #expect(bannerTopHeavyGeometry.bottomY - (groupedOddTopHeavyLayout.contentTopOffsetY + groupedOddTopHeavyLayout.totalContentHeight) == padding)
+
+        // 7. 候補 0 件時および異常寸法時は安全に全面フォールバックすること
+        let emptyGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(for: .empty)
+        #expect(emptyGeometry.topInset == 0)
+        #expect(emptyGeometry.bottomInset == 0)
+
+        let invalidLayout = SwitcherStageManagerDrumRollLayout(
+            sections: groupedEvenLayout.sections,
+            totalContentHeight: .nan,
+            selectedCardCenterY: 57,
+            viewportHeight: -10,
+            contentTopOffsetY: .infinity,
+            isOverflowingViewport: false,
+            forwardStepDistance: 126,
+            backwardStepDistance: 126
+        )
+        let invalidGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(for: invalidLayout)
+        #expect(invalidGeometry.topInset == 0)
+        #expect(invalidGeometry.bottomInset == 0)
+        #expect(invalidGeometry.height == 0)
+    }
+
+    /// `SwitcherStageManagerView` の背景グラデーション範囲（通常スイッチャー・ドラッグ起動・権限バナー・検索ランチャー非干渉）とレイアウト維持を検証する
+    @MainActor
+    @Test("SwitcherStageManagerView が通常スイッチャー偶数枚時のみ背景を均等余白へフィットし、パネル高さ・ランチャー・権限バナーと正しく協調する")
+    func stageManagerDrumRollBackdropGeometryViewIntegration() {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "bgv-1", cgWindowID: 7201, pid: 721, bundleIdentifier: "com.google.Chrome", applicationName: "Chrome", title: "Home", lastActivatedAt: now),
+            RawWindowCandidate(id: "bgv-2", cgWindowID: 7202, pid: 722, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "Documents", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "bgv-3", cgWindowID: 7203, pid: 723, bundleIdentifier: "com.microsoft.VSCode", applicationName: "Code", title: "README", lastActivatedAt: now.addingTimeInterval(-2)),
+            RawWindowCandidate(id: "bgv-4", cgWindowID: 7204, pid: 723, bundleIdentifier: "com.microsoft.VSCode", applicationName: "Code", title: "CHANGELOG", lastActivatedAt: now.addingTimeInterval(-3))
+        ]
+        let screenRecording = MockScreenRecordingPermissionService()
+        screenRecording.stubbedStatus = .granted
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            installedAppService: MockInstalledAppService(),
+            screenRecordingPermissionService: screenRecording,
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: true,
+            isLauncherGroupedByApp: true
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 1000))
+
+        // 1. 通常スイッチャー（4 枚・グルーピング ON・権限許可済み）: 上側インセットで均等余白となり、パネル自体の対称高さは維持される
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        let normalView = SwitcherStageManagerView(viewModel: viewModel)
+        let normalLayout = normalView.drumRollLayout
+        let normalBackdrop = normalView.backdropGeometry
+        #expect(normalView.usesDrumRollLayout == true)
+        #expect(normalBackdrop.topInset > 0)
+        #expect(normalBackdrop.bottomInset == 0)
+        #expect(normalLayout.contentTopOffsetY - normalBackdrop.topInset == SwitcherStageManagerLayout.scrollVerticalPadding)
+        #expect(normalBackdrop.bottomY - (normalLayout.contentTopOffsetY + normalLayout.totalContentHeight) == SwitcherStageManagerLayout.scrollVerticalPadding)
+        // 初回表示直後は不要な背景伸縮アニメーションを抑止する
+        #expect(normalView.shouldAnimateBackdropTransition == false)
+
+        // NSHostingView での実測パネル高さは選択カード中央固定用の対称 viewportHeight を維持する
+        let hosting = NSHostingView(rootView: normalView)
+        hosting.layoutSubtreeIfNeeded()
+        #expect(hosting.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
+        #expect(hosting.fittingSize.height.rounded() == normalLayout.viewportHeight.rounded())
+
+        // 候補移動後はドラムロール同期の背景アニメーションが有効になること
+        viewModel.moveSelection(.down)
+        let movedView = SwitcherStageManagerView(viewModel: viewModel)
+        #expect(movedView.shouldAnimateBackdropTransition == true)
+
+        // 2. ファイルドラッグ中の Tab 起動セッションでも同様に均等余白フィットが適用されること
+        viewModel.cancel()
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        let dragView = SwitcherStageManagerView(viewModel: viewModel)
+        #expect(dragView.usesDrumRollLayout == true)
+        #expect(dragView.backdropGeometry.topInset > 0)
+
+        // 3. 画面収録権限未許可バナー表示時は上側インセットが 0 となり、バナー背面から背景が途切れないこと
+        viewModel.cancel()
+        screenRecording.stubbedStatus = .denied
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        let deniedView = SwitcherStageManagerView(viewModel: viewModel)
+        #expect(deniedView.backdropGeometry.topInset == 0)
+        let deniedHosting = NSHostingView(rootView: deniedView)
+        deniedHosting.layoutSubtreeIfNeeded()
+        #expect(deniedHosting.fittingSize.height > deniedView.drumRollLayout.viewportHeight)
+
+        // 4. 検索ランチャー（ステージマネージャ型）は対象外のため常に全面インセット 0・背景アニメーション無効であること
+        viewModel.cancel()
+        screenRecording.stubbedStatus = .granted
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        let launcherView = SwitcherStageManagerView(viewModel: viewModel)
+        #expect(launcherView.usesDrumRollLayout == false)
+        #expect(launcherView.backdropGeometry == .full())
+        #expect(launcherView.shouldAnimateBackdropTransition == false)
+    }
 }
 
 private extension ProjectionTransform {

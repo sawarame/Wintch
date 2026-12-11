@@ -124,7 +124,18 @@ public struct SwitcherStageManagerView: View {
         }
         .frame(width: panelWidth)
         .coordinateSpace(name: Self.panelCoordinateSpaceName)
-        .background(stageBackdropGradient)
+        .background {
+            let geometry = backdropGeometry
+            stageBackdropGradient
+                .padding(.top, geometry.topInset)
+                .padding(.bottom, geometry.bottomInset)
+                .animation(
+                    shouldAnimateBackdropTransition
+                        ? .easeOut(duration: SwitcherStageManagerLayout.drumRollSlideDuration)
+                        : nil,
+                    value: geometry
+                )
+        }
         .background(
             GeometryReader { proxy in
                 let roundedSize = CGSize(
@@ -252,6 +263,26 @@ public struct SwitcherStageManagerView: View {
     internal var drumRollSpotlightGeometry: SwitcherStageManagerSpotlightGeometry? {
         guard usesDrumRollLayout else { return nil }
         return SwitcherStageManagerLayout.drumRollSpotlightGeometry(for: drumRollLayout)
+    }
+
+    /// 現在の表示モード・候補構成に応じた背面薄い灰色グラデーションの描画範囲（上下インセット）
+    /// 通常スイッチャーのドラムロール表示時はカード列の上下端＋均等余白へフィットさせ、ランチャー・空状態時はパネル全面とする
+    internal var backdropGeometry: SwitcherStageManagerBackdropGeometry {
+        guard usesDrumRollLayout, viewModel.emptyState == nil else {
+            return .full()
+        }
+        return SwitcherStageManagerLayout.drumRollBackdropGeometry(
+            for: drumRollLayout,
+            hasPermissionBanner: showsScreenRecordingPermissionBanner
+        )
+    }
+
+    /// 背面グラデーションの上下インセット変化へドラムロール同期アニメーションを適用すべきかどうか
+    /// 初回表示・モード切替時は即時反映とし、候補移動に伴うグループ高さ変化時のみ滑らかに追従させる
+    internal var shouldAnimateBackdropTransition: Bool {
+        usesDrumRollLayout
+            && viewModel.emptyState == nil
+            && viewModel.selectionStepSequence > 0
     }
 
     /// 検索ランチャーのスクロールコンテンツ座標系におけるスポットライト横帯ジオメトリを返す（空状態・アプリ起動候補選択時は nil）
