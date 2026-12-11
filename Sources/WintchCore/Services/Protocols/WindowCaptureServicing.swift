@@ -53,14 +53,14 @@ public protocol WindowCaptureServicing: AnyObject {
         onAttemptFinished: (@MainActor (UInt32) -> Void)?
     ) async
 
-    /// 指定ウィンドウ群の最新サムネイルを非同期取得し、現在画面表示中ウィンドウ限定モードおよび部分見切れ検知通知を指定可能とする
+    /// 指定ウィンドウ群の最新サムネイルを非同期取得し、現在画面表示中ウィンドウ限定モードおよび異常フレーム検知通知を指定可能とする
     /// - Parameters:
     ///   - cgWindowIDs: 取得対象の CoreGraphics ウィンドウ ID 配列
     ///   - maxPixelSize: 出力サムネイルの上限ピクセルサイズ
     ///   - onScreenOnly: `SCShareableContent` 取得時点で `isOnScreen == true` のウィンドウのみに限定する場合は true
     ///   - onCaptured: 1 件取得成功するたびに呼ばれるメインアクター上の通知クロージャ
     ///   - onAttemptFinished: 各ウィンドウの取得試行が完了（成功・失敗・スキップ・不在）した際に呼ばれるメインアクター上の通知クロージャ
-    ///   - onPartialClipDetected: 画面表示中ウィンドウで部分見切れフレームを検知し破棄した際に呼ばれるメインアクター上の通知クロージャ
+    ///   - onPartialClipDetected: 画面表示中ウィンドウで部分見切れ・フェード途中半透明・全面透明・ステージマネージャ傾き等の異常フレームを検知し破棄した際に呼ばれるメインアクター上の通知クロージャ
     func captureThumbnails(
         for cgWindowIDs: [UInt32],
         maxPixelSize: CGSize,
@@ -147,7 +147,7 @@ public extension WindowCaptureServicing {
     ///   - onScreenOnly: 現在画面表示中ウィンドウのみに限定するか
     ///   - onCaptured: 1 件取得成功するたびに呼ばれるメインアクター上の通知クロージャ
     ///   - onAttemptFinished: 各ウィンドウの取得試行が完了した際に呼ばれるメインアクター上の通知クロージャ
-    ///   - onPartialClipDetected: 画面表示中ウィンドウで部分見切れを検知した際に呼ばれる通知クロージャ
+    ///   - onPartialClipDetected: 画面表示中ウィンドウで部分見切れ・フェード途中半透明・全面透明・ステージマネージャ傾き等の異常フレームを検知した際に呼ばれる通知クロージャ
     func captureThumbnails(
         for cgWindowIDs: [UInt32],
         maxPixelSize: CGSize,

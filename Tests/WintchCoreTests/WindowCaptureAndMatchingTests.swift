@@ -1257,9 +1257,10 @@ struct WindowCaptureAndMatchingTests {
         )!
     }
 
-    /// materializeAndValidateCapturedImage が全面透明（alpha == 0 および微細ノイズのみ）の CGImage を拒否し、
-    /// 暗い単色ウィンドウを含む不透明・半透明の正常な CGImage を独立ビットマップへ複製して受理することを検証する
-    @Test("materializeAndValidateCapturedImage は全面透明画像を拒否し正常画像を独立ビットマップ複製する")
+    /// materializeAndValidateCapturedImage が全面透明（alpha == 0 および微細ノイズのみ）および
+    /// 全体がうっすら半透明（フェード途中）の CGImage を拒否し、
+    /// 暗い単色ウィンドウを含む十分な不透明度を持つ CGImage を独立ビットマップへ複製して受理することを検証する
+    @Test("materializeAndValidateCapturedImage は全面透明・フェード途中半透明画像を拒否し正常画像を独立ビットマップ複製する")
     func materializeAndValidateCapturedImageRejectsTransparentAndMaterializesValidImages() {
         // 1. 全ピクセル完全透明（alpha == 0）は transparentImage として拒否する
         let fullyTransparent = makeSolidTestCGImage(width: 32, height: 24, r: 0, g: 0, b: 0, a: 0)
@@ -1277,17 +1278,32 @@ struct WindowCaptureAndMatchingTests {
             Issue.record("微細ノイズのみの透明画像が有効と誤判定されました")
         }
 
-        // 3. しきい値ちょうど（alpha == 8）の半透明画像は有効として受理し独立ビットマップを返す
-        let translucentValid = makeSolidTestCGImage(width: 16, height: 12, r: 8, g: 8, b: 8, a: 8)
-        if case let .valid(detached) = WindowCaptureService.materializeAndValidateCapturedImage(translucentValid) {
-            #expect(detached.width == 16)
-            #expect(detached.height == 12)
-            #expect(detached !== translucentValid)
+        // 3. 全面うっすら半透明（alpha == 8）のフェード途中相当画像は translucentFade として拒否する
+        let faintFadeFrame = makeSolidTestCGImage(width: 16, height: 12, r: 8, g: 8, b: 8, a: 8)
+        if case let .invalid(reason) = WindowCaptureService.materializeAndValidateCapturedImage(faintFadeFrame) {
+            #expect(reason == WindowCaptureService.translucentFadeFailureReason)
         } else {
-            Issue.record("しきい値以上の半透明画像が拒否されました")
+            Issue.record("全面がうっすら半透明なフェード途中画像が有効と誤判定されました")
         }
 
-        // 4. 真っ黒な不透明ウィンドウ（RGB = (0, 0, 0), alpha = 255）はダークテーマ誤判定を起こさず有効受理する
+        // 4. 不透明度閾値ちょうど（alpha == 220）の画像は有効として受理し独立ビットマップを返す
+        let opaqueThresholdValid = makeSolidTestCGImage(
+            width: 16,
+            height: 12,
+            r: 220,
+            g: 220,
+            b: 220,
+            a: WindowCaptureValidationPolicy.minimumOpaqueFrameMaxAlphaThreshold
+        )
+        if case let .valid(detached) = WindowCaptureService.materializeAndValidateCapturedImage(opaqueThresholdValid) {
+            #expect(detached.width == 16)
+            #expect(detached.height == 12)
+            #expect(detached !== opaqueThresholdValid)
+        } else {
+            Issue.record("不透明度閾値以上の正常画像が拒否されました")
+        }
+
+        // 5. 真っ黒な不透明ウィンドウ（RGB = (0, 0, 0), alpha = 255）はダークテーマ誤判定を起こさず有効受理する
         let darkOpaqueWindow = makeSolidTestCGImage(width: 40, height: 30, r: 0, g: 0, b: 0, a: 255)
         if case let .valid(detached) = WindowCaptureService.materializeAndValidateCapturedImage(darkOpaqueWindow) {
             #expect(detached.width == 40)

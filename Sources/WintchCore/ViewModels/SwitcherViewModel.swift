@@ -328,9 +328,9 @@ public final class SwitcherViewModel {
     private let sourceCaptureWaitTimeout: Duration
     /// フォーカス遷移契機のピンポイントキャプチャ実行前のデバウンス待機時間（既定値は 300ms）
     private let focusCaptureDebounceDuration: Duration
-    /// 視覚効果あり環境で操作スペース切替後にフォーカス遷移キャプチャを待機するクールダウン時間（既定値は 600ms）
+    /// 操作スペース切替後（視覚効果あり／「視差効果を減らす」ON のクロスフェード共通）にフォーカス遷移キャプチャを待機するクールダウン時間（既定値は 600ms）
     private let spaceChangeCaptureCooldownDuration: Duration
-    /// パネル表示中に部分見切れを検知した表示中ウィンドウを 1 回限定で再撮影するまでの待機時間（既定値は 380ms）
+    /// パネル表示中・フォーカス遷移時に異常フレームを検知した表示中ウィンドウを 1 回限定で再撮影するまでの待機時間（既定値は 380ms）
     private let partialClipRetryDelay: Duration
     /// ステージマネージャ型のライブ前面表示・右側プレビュー発動前のデバウンス待機時間（既定値は 100ms）
     private let stageManagerPreviewDebounceDuration: Duration
@@ -409,8 +409,8 @@ public final class SwitcherViewModel {
     ///   - postTimeoutPollInterval: スピナー上限到達後の低頻度フォールバック確認間隔（既定値は 500ms）
     ///   - sourceCaptureWaitTimeout: 別スペース切り替え直前に切り替え元ウィンドウの最新キャプチャ完了を待機する上限時間（既定値は 250ms）
     ///   - focusCaptureDebounceDuration: フォーカス遷移契機キャプチャ実行前のデバウンス待機時間（既定値は 300ms）
-    ///   - spaceChangeCaptureCooldownDuration: 視覚効果あり環境でスペース切替後にフォーカス遷移キャプチャを待機するクールダウン時間（既定値は 600ms）
-    ///   - partialClipRetryDelay: パネル表示中の部分見切れに対する 1 回限定リトライ待機時間（既定値は 380ms）
+    ///   - spaceChangeCaptureCooldownDuration: スペース切替後（視覚効果あり／視差効果を減らす ON 共通）にフォーカス遷移キャプチャを待機するクールダウン時間（既定値は 600ms）
+    ///   - partialClipRetryDelay: パネル表示中・フォーカス遷移時の異常フレーム検知に対する 1 回限定リトライ待機時間（既定値は 380ms）
     ///   - stageManagerPreviewDebounceDuration: ステージマネージャ型のライブ前面表示・右側プレビュー発動前デバウンス時間（既定値は 100ms）
     public init(
         windowService: any WindowServicing,
@@ -1140,7 +1140,8 @@ public final class SwitcherViewModel {
     }
 
     /// 操作スペース切り替え通知を記録し、パネル表示中であれば待機中のライブ前面表示を抑止して再評価するとともに、
-    /// 視覚効果あり環境で進行中のフォーカス遷移キャプチャがあればアニメーション完了後へ再スケジュールまたは安全中断する
+    /// 進行中のフォーカス遷移キャプチャがあれば（視覚効果あり時のスライド／「視差効果を減らす」ON 時のクロスフェード共通で）
+    /// クールダウン完了後へ再スケジュールまたは安全中断する
     private func handleActiveSpaceDidChange() {
         lastSpaceChangeAt = ContinuousClock.now
 
@@ -1151,8 +1152,7 @@ public final class SwitcherViewModel {
             scheduleStageManagerPreviewUpdate()
         }
 
-        guard !windowService.isReduceMotionEnabled(),
-              focusCaptureTask != nil else {
+        guard focusCaptureTask != nil else {
             return
         }
 
@@ -1169,7 +1169,7 @@ public final class SwitcherViewModel {
     }
 
     /// フォーカス遷移通知を受け、キャプチャ表示型かつ権限許可・パネル非表示時に限り
-    /// デバウンス（視覚効果ありでのスペース切替直後はクールダウン延長）後に
+    /// デバウンス（スペース切替直後は視覚効果設定に関わらずクールダウン延長）後に
     /// 新しくアクティブになったウィンドウと同一スペース上で表示中の離脱元ウィンドウをピンポイント取得する
     /// - Parameters:
     ///   - previousCGWindowID: 離脱元ウィンドウの CoreGraphics ウィンドウ ID（初回検知時は nil）
@@ -1261,15 +1261,15 @@ public final class SwitcherViewModel {
                 }
             )
 
-            // 視覚効果あり環境でステージマネージャ移動アニメーション中の傾き・見切れフレームを検知した場合は、
-            // 短い待機後に最大 1 回のみ再撮影を試行して正面画像をキャッシュする
+            // スペース切替（スライド／クロスフェード）やステージマネージャ移動アニメーション中の
+            // 異常フレーム（見切れ・フェード途中半透明・全面透明・傾き）を検知した場合は、
+            // 視覚効果設定に関わらず短い待機後に最大 1 回のみ再撮影を試行して正常画像をキャッシュする
             if !retryCandidateIDs.isEmpty,
                !Task.isCancelled,
                self.focusCaptureGeneration == generation,
                self.mode == .inactive,
                self.pendingActivationTask == nil,
                self.usesCaptureDisplayStyle,
-               !self.windowService.isReduceMotionEnabled(),
                self.permissionService.currentStatus() == .granted,
                self.screenRecordingPermissionService?.currentStatus() == .granted {
                 let retryDelay = self.partialClipRetryDelay
@@ -2016,9 +2016,10 @@ public final class SwitcherViewModel {
         }
     }
 
-    /// パネル表示中に画面表示中ウィンドウで部分見切れを検知した場合、視覚効果ありかつ同一セッション内未試行であれば 1 回限定リトライを予約する
+    /// パネル表示中に画面表示中ウィンドウで異常フレーム（部分見切れ・フェード途中半透明・全面透明・ステージマネージャ傾き等）を
+    /// 検知した場合、同一セッション内未試行であれば視覚効果設定に関わらず 1 回限定リトライを予約する
     /// - Parameters:
-    ///   - windowID: 部分見切れを検知したウィンドウの CoreGraphics ウィンドウ ID
+    ///   - windowID: 異常フレームを検知したウィンドウの CoreGraphics ウィンドウ ID
     ///   - capturedMode: キャプチャ開始時の表示モード
     ///   - capturedGeneration: キャプチャ開始時の表示セッション世代番号
     ///   - maxPixelSize: 再撮影時に適用する上限ピクセルサイズ
@@ -2032,7 +2033,6 @@ public final class SwitcherViewModel {
               presentationGeneration == capturedGeneration,
               isCaptureActiveForCurrentMode,
               isScreenRecordingGranted,
-              !windowService.isReduceMotionEnabled(),
               allEntries.contains(where: { $0.cgWindowID == windowID }) else {
             return
         }

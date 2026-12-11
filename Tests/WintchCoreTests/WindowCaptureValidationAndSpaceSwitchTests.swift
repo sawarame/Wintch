@@ -7,16 +7,22 @@ import Testing
 /// ウィンドウキャプチャの部分見切れ検知・キャッシュ保護・スペース切替連動待機・1 回限定リトライを検証するテストスイート
 @Suite("キャプチャ部分見切れ検知・スペース切替連動テスト")
 struct WindowCaptureValidationAndSpaceSwitchTests {
-    /// 指定サイズの RGBA ビットマップを生成し、指定矩形内のみ不透明（白）で塗りつぶした CGImage を返すテストヘルパー
+    /// 指定サイズの RGBA ビットマップを生成し、指定矩形内を指定 RGBA 色で塗りつぶした CGImage を返すテストヘルパー
     /// - Parameters:
     ///   - canvasWidth: キャンバス幅（ピクセル）
     ///   - canvasHeight: キャンバス高さ（ピクセル）
-    ///   - opaqueRect: 不透明で描画する領域（CoreGraphics 座標系）
+    ///   - opaqueRect: 塗りつぶす領域（CoreGraphics 座標系）
+    ///   - alpha: 塗りつぶすアルファ値（0.0〜1.0、既定値は 1.0）
+    ///   - secondaryRect: 追加で上書き描画する矩形（部分透過背景＋不透明タイトルバー等の検証用、任意）
+    ///   - secondaryAlpha: 追加矩形のアルファ値（0.0〜1.0、既定値は 1.0）
     /// - Returns: 生成された CGImage
     private static func makeTestCGImage(
         canvasWidth: Int,
         canvasHeight: Int,
-        opaqueRect: CGRect
+        opaqueRect: CGRect,
+        alpha: CGFloat = 1.0,
+        secondaryRect: CGRect? = nil,
+        secondaryAlpha: CGFloat = 1.0
     ) throws -> CGImage {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
@@ -32,8 +38,12 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
             )
         )
         context.clear(CGRect(x: 0, y: 0, width: canvasWidth, height: canvasHeight))
-        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: alpha))
         context.fill(opaqueRect)
+        if let secondaryRect {
+            context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: secondaryAlpha))
+            context.fill(secondaryRect)
+        }
         return try #require(context.makeImage())
     }
 
@@ -135,10 +145,10 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
         )
     }
 
-    /// フォーカス遷移キャプチャの待機時間算出が、視覚効果あり時のスペース切替クールダウン延長と
-    /// 視差効果を減らす ON 時の非延長を正しく計算することを検証する
-    @Test("WindowCaptureValidationPolicy.effectiveFocusCaptureDelay は視覚効果有無と経過時間に応じて待機時間を算出する")
-    func effectiveFocusCaptureDelayRespectsSpaceChangeCooldownAndReduceMotion() {
+    /// フォーカス遷移キャプチャの待機時間算出が、視覚効果あり／「視差効果を減らす」ON の双方で
+    /// スペース切替クールダウン延長およびクールダウン経過後の通常デバウンス復帰を正しく計算することを検証する
+    @Test("WindowCaptureValidationPolicy.effectiveFocusCaptureDelay は視差効果設定に関わらずスペース切替クールダウンを適用する")
+    func effectiveFocusCaptureDelayRespectsSpaceChangeCooldownRegardlessOfReduceMotion() {
         let base = Duration.milliseconds(300)
         let cooldown = Duration.milliseconds(600)
         let t0 = ContinuousClock.now
@@ -151,6 +161,15 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
                 lastSpaceChangeAt: nil,
                 spaceChangeCooldown: cooldown,
                 isReduceMotionEnabled: false
+            ) == base
+        )
+        #expect(
+            WindowCaptureValidationPolicy.effectiveFocusCaptureDelay(
+                baseDebounce: base,
+                now: t0,
+                lastSpaceChangeAt: nil,
+                spaceChangeCooldown: cooldown,
+                isReduceMotionEnabled: true
             ) == base
         )
 
@@ -176,7 +195,7 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
             ) == base
         )
 
-        // 視差効果を減らす ON → スペース切替直後でも延長せず通常デバウンス 300ms のまま
+        // 視差効果を減らす ON＋スペース切替直後（50ms 経過）→ クロスフェード完了待機として残りクールダウン 550ms が採用される
         #expect(
             WindowCaptureValidationPolicy.effectiveFocusCaptureDelay(
                 baseDebounce: base,
@@ -184,8 +203,96 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
                 lastSpaceChangeAt: t0,
                 spaceChangeCooldown: cooldown,
                 isReduceMotionEnabled: true
+            ) == .milliseconds(550)
+        )
+
+        // 視差効果を減らす ON＋クールダウン経過済み（700ms 経過）→ 通常デバウンス 300ms へ戻る
+        #expect(
+            WindowCaptureValidationPolicy.effectiveFocusCaptureDelay(
+                baseDebounce: base,
+                now: t0 + .milliseconds(700),
+                lastSpaceChangeAt: t0,
+                spaceChangeCooldown: cooldown,
+                isReduceMotionEnabled: true
             ) == base
         )
+    }
+
+    /// isTranslucentFadeFrame が最大アルファ値 220 未満をフェード途中（半透明）フレームとして検知し、
+    /// 220 以上の通常・不透明フレームを誤検知しないことを検証する
+    @Test("WindowCaptureValidationPolicy.isTranslucentFadeFrame は最大アルファ値閾値でフェード途中半透明を判定する")
+    func translucentFadeFrameDetectsLowMaxAlphaOnly() {
+        #expect(WindowCaptureValidationPolicy.isTranslucentFadeFrame(maxAlpha: 0) == true)
+        #expect(WindowCaptureValidationPolicy.isTranslucentFadeFrame(maxAlpha: 8) == true)
+        #expect(WindowCaptureValidationPolicy.isTranslucentFadeFrame(maxAlpha: 80) == true)
+        #expect(WindowCaptureValidationPolicy.isTranslucentFadeFrame(maxAlpha: 180) == true)
+        #expect(WindowCaptureValidationPolicy.isTranslucentFadeFrame(maxAlpha: 219) == true)
+
+        #expect(WindowCaptureValidationPolicy.isTranslucentFadeFrame(maxAlpha: 220) == false)
+        #expect(WindowCaptureValidationPolicy.isTranslucentFadeFrame(maxAlpha: 240) == false)
+        #expect(WindowCaptureValidationPolicy.isTranslucentFadeFrame(maxAlpha: 255) == false)
+    }
+
+    /// materializeAndValidateCapturedImage がフェードイン途中の全体半透明フレームを translucentFade として拒否し、
+    /// 背景半透明＋不透明タイトルバー／文字を持つウィンドウや通常ウィンドウを誤検知せず受理することを検証する
+    @Test("materializeAndValidateCapturedImage は全体半透明のフェード途中フレームを拒否し部分透過ウィンドウは許容する")
+    func materializeRejectsTranslucentFadeFramesAndAllowsPartialTransparencyWithOpaqueContent() throws {
+        let expectedWindow = CGSize(width: 1200, height: 900)
+        let expectedPixel = CGSize(width: 400, height: 300)
+
+        // 1. クロスフェード途中（ウィンドウ全体が alpha ≈ 20% でうっすら表示）-> translucentFade として拒否
+        let faintFadeIn = try Self.makeTestCGImage(
+            canvasWidth: 400,
+            canvasHeight: 300,
+            opaqueRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+            alpha: 0.20
+        )
+        if case let .invalid(reason) = WindowCaptureService.materializeAndValidateCapturedImage(
+            faintFadeIn,
+            expectedWindowSize: expectedWindow,
+            expectedPixelSize: expectedPixel
+        ) {
+            #expect(reason == WindowCaptureService.translucentFadeFailureReason)
+        } else {
+            Issue.record("フェードイン途中のうっすら半透明フレームが拒否されませんでした")
+        }
+
+        // 2. クロスフェード後半（全体が alpha ≈ 75% < 86%）-> translucentFade として拒否
+        let midFadeIn = try Self.makeTestCGImage(
+            canvasWidth: 400,
+            canvasHeight: 300,
+            opaqueRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+            alpha: 0.75
+        )
+        if case let .invalid(reason) = WindowCaptureService.materializeAndValidateCapturedImage(
+            midFadeIn,
+            expectedWindowSize: expectedWindow,
+            expectedPixelSize: expectedPixel
+        ) {
+            #expect(reason == WindowCaptureService.translucentFadeFailureReason)
+        } else {
+            Issue.record("フェード途中の 75% 半透明フレームが拒否されませんでした")
+        }
+
+        // 3. 背景透過ターミナル相当（背景は alpha 45% だがタイトルバーや文字領域は不透明 100%）-> 正常受理
+        let translucentTerminalWithOpaqueTitlebar = try Self.makeTestCGImage(
+            canvasWidth: 400,
+            canvasHeight: 300,
+            opaqueRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+            alpha: 0.45,
+            secondaryRect: CGRect(x: 0, y: 276, width: 400, height: 24),
+            secondaryAlpha: 1.0
+        )
+        if case let .valid(validImage) = WindowCaptureService.materializeAndValidateCapturedImage(
+            translucentTerminalWithOpaqueTitlebar,
+            expectedWindowSize: expectedWindow,
+            expectedPixelSize: expectedPixel
+        ) {
+            #expect(validImage.width == 400)
+            #expect(validImage.height == 300)
+        } else {
+            Issue.record("不透明タイトルバーを持つ背景透過ウィンドウが誤って拒否されました")
+        }
     }
 
     /// materializeAndValidateCapturedImage が部分見切れ（右半分透明および狭幅画像）を partiallyClipped として拒否し、
@@ -302,6 +409,75 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
         #expect(service.cachedThumbnail(for: 202) == nil)
         #expect(failedOffScreen == 1)
         #expect(partialClipNotifiedIDs == [101])
+
+        // 3. 既キャッシュ済み＋画面表示中ウィンドウ (101) のフェード途中半透明 -> 既存キャッシュ維持＆リトライ通知あり
+        service.applySingleCaptureResult(
+            .failed(
+                windowID: 101,
+                isOnScreen: true,
+                reason: WindowCaptureService.translucentFadeFailureReason
+            ),
+            succeededCount: &succeeded,
+            failedOnScreenCount: &failedOnScreen,
+            failedOffScreenCount: &failedOffScreen,
+            onCaptured: { windowID, _ in capturedIDs.append(windowID) },
+            onPartialClipDetected: { windowID in partialClipNotifiedIDs.append(windowID) }
+        )
+        #expect(service.cachedThumbnail(for: 101) === existingImage)
+        #expect(failedOnScreen == 2)
+        #expect(capturedIDs.isEmpty)
+        #expect(partialClipNotifiedIDs == [101, 101])
+
+        // 4. 未キャッシュ＋画面外ウィンドウ (303) のフェード途中半透明 -> キャッシュ格納なし＆リトライ通知なし
+        service.applySingleCaptureResult(
+            .failed(
+                windowID: 303,
+                isOnScreen: false,
+                reason: WindowCaptureService.translucentFadeFailureReason
+            ),
+            succeededCount: &succeeded,
+            failedOnScreenCount: &failedOnScreen,
+            failedOffScreenCount: &failedOffScreen,
+            onCaptured: { windowID, _ in capturedIDs.append(windowID) },
+            onPartialClipDetected: { windowID in partialClipNotifiedIDs.append(windowID) }
+        )
+        #expect(service.cachedThumbnail(for: 303) == nil)
+        #expect(failedOffScreen == 2)
+        #expect(partialClipNotifiedIDs == [101, 101])
+
+        // 5. 画面表示中ウィンドウ (404) の全面透明（フェード開始直後相当） -> キャッシュ格納なし＆リトライ通知あり
+        service.applySingleCaptureResult(
+            .failed(
+                windowID: 404,
+                isOnScreen: true,
+                reason: WindowCaptureService.transparentImageFailureReason
+            ),
+            succeededCount: &succeeded,
+            failedOnScreenCount: &failedOnScreen,
+            failedOffScreenCount: &failedOffScreen,
+            onCaptured: { windowID, _ in capturedIDs.append(windowID) },
+            onPartialClipDetected: { windowID in partialClipNotifiedIDs.append(windowID) }
+        )
+        #expect(service.cachedThumbnail(for: 404) == nil)
+        #expect(failedOnScreen == 3)
+        #expect(partialClipNotifiedIDs == [101, 101, 404])
+
+        // 6. 画面外ウィンドウ (505) の全面透明 -> キャッシュ格納なし＆リトライ通知なし
+        service.applySingleCaptureResult(
+            .failed(
+                windowID: 505,
+                isOnScreen: false,
+                reason: WindowCaptureService.transparentImageFailureReason
+            ),
+            succeededCount: &succeeded,
+            failedOnScreenCount: &failedOnScreen,
+            failedOffScreenCount: &failedOffScreen,
+            onCaptured: { windowID, _ in capturedIDs.append(windowID) },
+            onPartialClipDetected: { windowID in partialClipNotifiedIDs.append(windowID) }
+        )
+        #expect(service.cachedThumbnail(for: 505) == nil)
+        #expect(failedOffScreen == 3)
+        #expect(partialClipNotifiedIDs == [101, 101, 404])
     }
 
     /// 視覚効果あり環境で activeSpaceDidChange を受信した場合、フォーカス遷移契機キャプチャが
@@ -348,11 +524,11 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
         _ = viewModel
     }
 
-    /// 視差効果を減らすが ON の環境では、activeSpaceDidChange 直後でもフォーカス遷移キャプチャが
-    /// 追加待機なしで通常デバウンスのまま実行されることを検証する
-    @Test("SwitcherViewModel は視差効果を減らすON時にスペース切替による追加待機を入れない")
+    /// 視差効果を減らすが ON の環境でも、activeSpaceDidChange 受信時にクロスフェード完了待機として
+    /// フォーカス遷移キャプチャがスペース切替クールダウン経過後まで延長され、連続切替時にリセットされることを検証する
+    @Test("SwitcherViewModel は視差効果を減らすON時のスペース切替でもフォーカス遷移キャプチャをクールダウン延長し連続切替でリセットする")
     @MainActor
-    func focusCaptureDoesNotExtendDelayWhenReduceMotionIsEnabled() async {
+    func focusCaptureExtendsAndResetsOnConsecutiveSpaceChangesWhenReduceMotionIsEnabled() async {
         let windowService = MockWindowService()
         windowService.stubbedReduceMotionEnabled = true
         let hotKeyMonitor = MockHotKeyMonitor()
@@ -368,27 +544,35 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
             screenRecordingPermissionService: screenRecordingPermission,
             windowCaptureService: captureService,
             normalDisplayStyle: .stageManager,
-            focusCaptureDebounceDuration: .milliseconds(30),
-            // 並列テスト実行時の MainActor 混雑と明確に区別できるよう、クールダウンを十分長く設定する
-            spaceChangeCaptureCooldownDuration: .seconds(60)
+            focusCaptureDebounceDuration: .milliseconds(40),
+            spaceChangeCaptureCooldownDuration: .milliseconds(160)
         )
 
-        let startedAt = ContinuousClock.now
+        // スペース切替直後にフォーカス遷移が発生する
         windowService.simulateActiveSpaceDidChange()
         windowService.simulateActiveWindowChanged(previousCGWindowID: 10, currentCGWindowID: 20)
 
-        // 長いクールダウン（60 秒）を待たずに通常デバウンス完了で発火することを決定的に検証する
+        // 通常デバウンス（40ms）を超えた 80ms 時点ではクールダウン中のため未発火
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(captureService.capturedRequestWindowIDs.isEmpty)
+
+        // さらに 2 回目のスペース切替が発生すると進行中待機が再スケジュール・延長される
+        windowService.simulateActiveSpaceDidChange()
+        try? await Task.sleep(for: .milliseconds(90))
+        #expect(captureService.capturedRequestWindowIDs.isEmpty)
+
+        // 2 回目のスペース切替からクールダウン（160ms）経過後に 1 回だけ安全に発火する
         await Self.waitUntil { !captureService.capturedRequestWindowIDs.isEmpty }
         #expect(captureService.capturedRequestWindowIDs == [[20, 10]])
-        #expect(startedAt.duration(to: ContinuousClock.now) < .seconds(45))
+        #expect(captureService.capturedRequestOnScreenOnlyFlags == [true])
         _ = viewModel
     }
 
-    /// パネル表示中に画面表示中ウィンドウが部分見切れとして拒否された場合、視覚効果あり環境では
+    /// パネル表示中に画面表示中ウィンドウが異常フレームとして拒否された場合、視覚効果設定（Reduce Motion ON/OFF）に関わらず
     /// 短い待機後に最大 1 回だけ自動リトライされて正常サムネイルが反映され、パネル閉鎖時はキャンセルされることを検証する
-    @Test("SwitcherViewModel はパネル表示中の部分見切れを視覚効果あり時のみ最大1回リトライし閉鎖時はキャンセルする")
+    @Test("SwitcherViewModel はパネル表示中の異常フレームを視差効果設定に関わらず最大1回リトライし閉鎖時はキャンセルする")
     @MainActor
-    func panelPartialClipRetriesOnceWhenMotionEnabledAndCancelsOnDismiss() async {
+    func panelPartialClipRetriesOnceRegardlessOfReduceMotionAndCancelsOnDismiss() async {
         let windowService = MockWindowService()
         windowService.stubbedReduceMotionEnabled = false
         windowService.stubbedCandidates = [
@@ -473,16 +657,19 @@ struct WindowCaptureValidationAndSpaceSwitchTests {
 
         #expect(captureService.capturedRequestWindowIDs == [[501]])
 
-        // 3. 視差効果を減らす ON の場合は部分見切れ通知があっても自動リトライを行わない
+        // 3. 視差効果を減らす ON でもクロスフェード途中の異常フレーム通知後に最大 1 回だけ自動リトライされて正常画像が反映される
         windowService.stubbedReduceMotionEnabled = true
         captureService.capturedRequestWindowIDs.removeAll()
+        captureService.capturedRequestOnScreenOnlyFlags.removeAll()
         invocationCount = 0
 
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
-        await Self.waitUntil { !captureService.capturedRequestWindowIDs.isEmpty }
-        try? await Task.sleep(for: .milliseconds(120))
+        await Self.waitUntil { captureService.capturedRequestWindowIDs.count >= 2 }
+        try? await Task.sleep(for: .milliseconds(100))
 
-        #expect(captureService.capturedRequestWindowIDs == [[501]])
+        #expect(captureService.capturedRequestWindowIDs == [[501], [501]])
+        #expect(captureService.capturedRequestOnScreenOnlyFlags == [false, true])
+        #expect(viewModel.capturedThumbnails[501] === recoveredImage)
         viewModel.cancel(reason: .cancelled)
     }
 
