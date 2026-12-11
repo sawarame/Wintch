@@ -293,17 +293,16 @@ struct SwitcherStageManagerTests {
                 maxScrollHeight: 800
             ) == false
         )
-        let manyResults = (0..<8).map { index in
-            WindowSearchResult(
-                entry: Self.makeEntry(
-                    id: "w-\(index)",
-                    cgWindowID: UInt32(100 + index),
-                    pid: Int32(50 + index),
-                    bundleIdentifier: "com.example.app\(index)",
-                    appName: "App\(index)",
-                    title: "Window \(index)"
-                )
+        let manyResults: [WindowSearchResult] = (0..<8).map { (index: Int) -> WindowSearchResult in
+            let entry = Self.makeEntry(
+                id: "w-\(index)",
+                cgWindowID: UInt32(100 + index),
+                pid: Int32(50 + index),
+                bundleIdentifier: "com.example.app\(index)",
+                appName: "App\(index)",
+                title: "Window \(index)"
             )
+            return WindowSearchResult(entry: entry)
         }
         let manySections = SwitcherStageManagerLayout.buildSections(
             windowResults: manyResults,
@@ -3468,18 +3467,17 @@ struct SwitcherStageManagerTests {
         let padding = SwitcherStageManagerLayout.scrollVerticalPadding
 
         func makeResults(count: Int) -> [WindowSearchResult] {
-            (0..<count).map { idx in
-                WindowSearchResult(
-                    entry: Self.makeEntry(
-                        id: "bg-flat-\(idx)",
-                        cgWindowID: UInt32(7000 + idx),
-                        pid: pid_t(700 + idx),
-                        bundleIdentifier: "dev.example.bg\(idx)",
-                        appName: "App \(idx)",
-                        title: "Window \(idx)",
-                        date: now.addingTimeInterval(TimeInterval(-idx))
-                    )
+            (0..<count).map { (idx: Int) -> WindowSearchResult in
+                let entry = Self.makeEntry(
+                    id: "bg-flat-\(idx)",
+                    cgWindowID: UInt32(7000 + idx),
+                    pid: pid_t(700 + idx),
+                    bundleIdentifier: "dev.example.bg\(idx)",
+                    appName: "App \(idx)",
+                    title: "Window \(idx)",
+                    date: now.addingTimeInterval(TimeInterval(-idx))
                 )
+                return WindowSearchResult(entry: entry)
             }
         }
 
