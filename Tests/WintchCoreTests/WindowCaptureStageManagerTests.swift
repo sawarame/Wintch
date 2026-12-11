@@ -700,31 +700,41 @@ struct WindowCaptureStageManagerTests {
         #expect(setup.captureService.capturedRequestWindowIDs == [[20], [20]])
     }
 
-    /// OS「視差効果を減らす」が ON の場合はフォーカス遷移時の異常フレームリトライを行わないことを検証する
-    @Test("視差効果を減らす ON の場合はフォーカス遷移時の異常フレームリトライを行わない")
+    /// OS「視差効果を減らす」が ON の場合でもフォーカス遷移時の異常フレーム検知後に 1 回だけリトライし、無限リトライしないことを検証する
+    @Test("視差効果を減らす ON でもフォーカス遷移時の異常フレームは最大 1 回リトライする")
     @MainActor
-    func focusCaptureDoesNotRetryWhenReduceMotionOn() async {
+    func focusCaptureRetriesOnceWhenReduceMotionOn() async {
         let setup = Self.makeViewModelSetup(
             systemStageManagerEnabled: true,
             reduceMotionEnabled: true,
             focusDebounce: .milliseconds(15),
             retryDelay: .milliseconds(25)
         )
+        let recoveredImage = Self.makeDummyImage(size: NSSize(width: 400, height: 260))
         var callCount = 0
-        setup.captureService.captureWithPartialClipHandler = { ids, _, _, onAttemptFinished, onPartialClipDetected in
+        setup.captureService.captureWithPartialClipHandler = { ids, onScreenOnly, onCaptured, onAttemptFinished, onPartialClipDetected in
             callCount += 1
-            for id in ids {
-                onPartialClipDetected?(id)
-                onAttemptFinished?(id)
+            #expect(onScreenOnly == true)
+            if callCount == 1 {
+                for id in ids {
+                    onPartialClipDetected?(id)
+                    onAttemptFinished?(id)
+                }
+            } else {
+                for id in ids {
+                    onCaptured(id, recoveredImage)
+                    onAttemptFinished?(id)
+                }
             }
         }
 
         setup.windowService.simulateActiveWindowChanged(previousCGWindowID: 10, currentCGWindowID: 20)
-        await Self.waitUntil { callCount >= 1 }
-        try? await Task.sleep(for: .milliseconds(80))
+        await Self.waitUntil { callCount >= 2 }
+        // さらに待機しても 3 回目以降の無限リトライが発生しないことを確認する
+        try? await Task.sleep(for: .milliseconds(60))
 
-        #expect(callCount == 1)
-        #expect(setup.captureService.capturedRequestWindowIDs == [[20]])
+        #expect(callCount == 2)
+        #expect(setup.captureService.capturedRequestWindowIDs == [[20], [20]])
     }
 
     /// フォーカス遷移時のリトライ待機中にパネルを開いた場合、古いフォーカス遷移リトライがキャンセルされることを検証する

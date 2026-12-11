@@ -23,9 +23,16 @@ public struct VerticalOpaqueSpan: Equatable, Sendable {
     }
 }
 
-/// ウィンドウキャプチャの部分見切れ（画面外クリップ）判定、ステージマネージャ 3D 傾きサムネイル検知、
-/// およびスペース切替アニメーション連動の待機時間算出を行う純粋ドメインポリシー
+/// ウィンドウキャプチャの部分見切れ（画面外クリップ）判定、フェード途中（半透明）フレーム検知、
+/// ステージマネージャ 3D 傾きサムネイル検知、およびスペース切替アニメーション連動の待機時間算出を行う純粋ドメインポリシー
 public enum WindowCaptureValidationPolicy {
+    /// クロスフェード（フェードイン／フェードアウト）完了後の通常フレームとみなす画像全体の最小最大アルファ値（不透明度約 86% 相当）
+    ///
+    /// macOS の操作スペース切替クロスフェード途中ではウィンドウ全体に均一な低アルファが乗算されるため、
+    /// 画像内の全ピクセルの最大アルファ値がこの閾値未満の場合はフェード途中（半透明）フレームとして拒否する。
+    /// 背景透過ウィンドウであってもタイトルバー・枠・文字等には高不透明度ピクセルが存在するため誤検知しない。
+    public static let minimumOpaqueFrameMaxAlphaThreshold: UInt8 = 220
+
     /// 撮影前チェックで許容する `SCContentFilter.contentRect` の最小幅・高さ残存率（`SCWindow.frame` 比）
     public static let minimumContentRectRetentionRatio: Double = 0.85
 
@@ -71,11 +78,20 @@ public enum WindowCaptureValidationPolicy {
     /// 既知の正常ウィンドウサイズから左側サムネイルへ極端縮小されたとみなす幅・高さ比率上限
     public static let stageManagerExtremeShrinkRatio: Double = 0.50
 
-    /// 視覚効果あり環境で操作スペース切り替え後にフォーカス遷移契機キャプチャを待機する既定クールダウン時間
+    /// 操作スペース切り替え後（視覚効果あり時のスライド／「視差効果を減らす」ON 時のクロスフェード共通）に
+    /// フォーカス遷移契機キャプチャを待機する既定クールダウン時間
     public static let defaultSpaceChangeCooldownDuration: Duration = .milliseconds(600)
 
     /// パネル表示中・フォーカス遷移時に異常フレームを検知した画面表示中ウィンドウを 1 回だけ再撮影するまでの既定待機時間
     public static let defaultPartialClipRetryDelay: Duration = .milliseconds(380)
+
+    /// 画像全体の最大アルファ値から、操作スペース切替のクロスフェード（フェードイン／フェードアウト）途中のように
+    /// ウィンドウ全体がうっすら半透明なフレームかどうかを判定する
+    /// - Parameter maxAlpha: 画像全ピクセルの中で最も高いアルファ値（0〜255）
+    /// - Returns: 最大アルファ値が `minimumOpaqueFrameMaxAlphaThreshold` 未満（フェード途中）の場合は true
+    public static func isTranslucentFadeFrame(maxAlpha: UInt8) -> Bool {
+        maxAlpha < minimumOpaqueFrameMaxAlphaThreshold
+    }
 
     /// 2 つのサイズのアスペクト比乖離（常に 1.0 以上）を算出する
     /// - Parameters:
@@ -165,23 +181,26 @@ public enum WindowCaptureValidationPolicy {
     }
 
     /// フォーカス遷移契機キャプチャの実効待機時間（通常デバウンスとスペース切替クールダウンの長い方）を算出する
+    ///
+    /// macOS では「視差効果を減らす」が ON の場合でもスペース切替時にクロスフェードアニメーションが実行されるため、
+    /// `isReduceMotionEnabled` の値に関わらず共通のスペース切替クールダウンを適用する。
     /// - Parameters:
     ///   - baseDebounce: 通常のフォーカス遷移デバウンス時間
     ///   - now: 現在の単調増加時刻
     ///   - lastSpaceChangeAt: 直近の操作スペース切り替え検知時刻（未検知時は nil）
-    ///   - spaceChangeCooldown: 視覚効果あり時にスペース切り替え後から待機するクールダウン時間
-    ///   - isReduceMotionEnabled: OS の「視差効果を減らす」が有効かどうか
+    ///   - spaceChangeCooldown: スペース切り替え後から待機するクールダウン時間
+    ///   - isReduceMotionEnabled: OS の「視差効果を減らす」が有効かどうか（呼び出し互換維持用、クールダウンは共通適用）
     /// - Returns: 実際に待機すべき時間（0 以上）
     public static func effectiveFocusCaptureDelay(
         baseDebounce: Duration,
         now: ContinuousClock.Instant,
         lastSpaceChangeAt: ContinuousClock.Instant?,
         spaceChangeCooldown: Duration,
-        isReduceMotionEnabled: Bool
+        isReduceMotionEnabled: Bool = false
     ) -> Duration {
+        _ = isReduceMotionEnabled
         let clampedBase = baseDebounce > .zero ? baseDebounce : .zero
-        guard !isReduceMotionEnabled,
-              let lastSpaceChangeAt,
+        guard let lastSpaceChangeAt,
               spaceChangeCooldown > .zero else {
             return clampedBase
         }

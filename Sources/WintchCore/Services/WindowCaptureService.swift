@@ -82,6 +82,9 @@ public final class WindowCaptureService: WindowCaptureServicing {
     /// 全面透明（空）フレーム検知時に用いる失敗理由識別子
     nonisolated static let transparentImageFailureReason = "transparentImage"
 
+    /// クロスフェード途中などウィンドウ全体が半透明なフレーム検知時に用いる失敗理由識別子
+    nonisolated static let translucentFadeFailureReason = "translucentFade"
+
     /// 画面外クリップ・部分見切れフレーム検知時に用いる失敗理由識別子
     nonisolated static let partiallyClippedFailureReason = "partiallyClipped"
 
@@ -240,14 +243,14 @@ public final class WindowCaptureService: WindowCaptureServicing {
         )
     }
 
-    /// 指定ウィンドウ群の最新サムネイルを非同期取得し、現在画面表示中ウィンドウ限定モードおよび部分見切れ検知通知を指定可能とする
+    /// 指定ウィンドウ群の最新サムネイルを非同期取得し、現在画面表示中ウィンドウ限定モードおよび異常フレーム検知通知を指定可能とする
     /// - Parameters:
     ///   - cgWindowIDs: 取得対象の CoreGraphics ウィンドウ ID 配列
     ///   - maxPixelSize: 出力サムネイルの上限ピクセルサイズ
     ///   - onScreenOnly: `SCShareableContent` 取得時点で `isOnScreen == true` のウィンドウのみに限定する場合は true
     ///   - onCaptured: 1 件取得成功するたびに呼ばれるメインアクター上の通知クロージャ
     ///   - onAttemptFinished: 各ウィンドウの取得試行が完了（成功・失敗・スキップ・不在）した際に呼ばれるメインアクター上の通知クロージャ
-    ///   - onPartialClipDetected: 画面表示中ウィンドウで部分見切れフレームを検知し破棄した際に呼ばれるメインアクター上の通知クロージャ
+    ///   - onPartialClipDetected: 画面表示中ウィンドウで部分見切れ・フェード途中半透明・全面透明・ステージマネージャ傾き等の異常フレームを検知し破棄した際に呼ばれるメインアクター上の通知クロージャ
     public func captureThumbnails(
         for cgWindowIDs: [UInt32],
         maxPixelSize: CGSize,
@@ -612,13 +615,13 @@ public final class WindowCaptureService: WindowCaptureServicing {
     }
 
     /// 取得済み CGImage を OS 管理バッファ（IOSurface 等）から切り離した独立 RGBA ビットマップへ複製し、
-    /// 実質的な可視ピクセルが存在する有効画像かどうか・部分見切れやステージマネージャ 3D 傾きを起こしていないかを検証する
+    /// 実質的な可視ピクセルが存在する有効画像かどうか・フェード途中半透明・部分見切れ・ステージマネージャ 3D 傾きを起こしていないかを検証する
     /// - Parameters:
     ///   - sourceImage: ScreenCaptureKit 等から返却された元の CGImage
     ///   - expectedWindowSize: 本来のウィンドウサイズ（`SCWindow.frame.size` 等。省略時は部分見切れ検証を行わない）
     ///   - expectedPixelSize: 期待出力ピクセルサイズ（任意）
     ///   - detectStageManagerPerspective: macOS ステージマネージャの 3D 傾き（台形）サムネイル検知を有効にする場合は true（既定値は false）
-    /// - Returns: 有効な独立 CGImage（`.valid`）またはサイズ不正・複製失敗・全面透明・部分見切れ・ステージマネージャ傾きによる失敗理由（`.invalid`）
+    /// - Returns: 有効な独立 CGImage（`.valid`）またはサイズ不正・複製失敗・全面透明・フェード途中半透明・部分見切れ・ステージマネージャ傾きによる失敗理由（`.invalid`）
     nonisolated static func materializeAndValidateCapturedImage(
         _ sourceImage: CGImage,
         expectedWindowSize: CGSize? = nil,
@@ -665,8 +668,9 @@ public final class WindowCaptureService: WindowCaptureServicing {
         var opaqueMaxX = -1
         var opaqueMinY = height
         var opaqueMaxY = -1
+        var maxAlpha: UInt8 = 0
 
-        // 全ピクセルのアルファバイト（オフセット +3）を走査し、可視ピクセルの有無と外周の透明帯を除いた最小矩形を算出する
+        // 全ピクセルのアルファバイト（オフセット +3）を走査し、可視ピクセルの有無・最大アルファ値・外周の透明帯を除いた最小矩形を算出する
         // ステージマネージャ傾き検知時は、周囲の半透明ドロップシャドウを除外した実質不透明本体（alpha >= 200）の矩形も同時に算出する
         for y in 0..<height {
             let rowStart = y * bytesPerRow
@@ -677,6 +681,9 @@ public final class WindowCaptureService: WindowCaptureServicing {
             var offset = rowStart + 3
             for x in 0..<width {
                 let alpha = buffer[offset]
+                if alpha > maxAlpha {
+                    maxAlpha = alpha
+                }
                 if alpha >= minimumVisibleAlphaThreshold {
                     if rowMinX == width {
                         rowMinX = x
@@ -719,6 +726,12 @@ public final class WindowCaptureService: WindowCaptureServicing {
 
         guard maxX >= minX, maxY >= minY else {
             return .invalid(reason: transparentImageFailureReason)
+        }
+
+        // 操作スペース切替のクロスフェード（フェードイン／フェードアウト）途中のように、
+        // ウィンドウ全体に低い乗算アルファが掛かった半透明フレームは正常画像として確定させず拒否する
+        if WindowCaptureValidationPolicy.isTranslucentFadeFrame(maxAlpha: maxAlpha) {
+            return .invalid(reason: translucentFadeFailureReason)
         }
 
         let trimmedWidth = maxX - minX + 1
@@ -903,7 +916,7 @@ public final class WindowCaptureService: WindowCaptureServicing {
     ///   - failedOnScreenCount: 画面表示中ウィンドウの失敗件数カウンタ
     ///   - failedOffScreenCount: 画面外ウィンドウの失敗件数カウンタ
     ///   - onCaptured: 有効画像格納後に呼ばれる通知クロージャ
-    ///   - onPartialClipDetected: 画面表示中ウィンドウで部分見切れを検知した際に呼ばれる通知クロージャ
+    ///   - onPartialClipDetected: 画面表示中ウィンドウで部分見切れ・フェード途中半透明・全面透明・ステージマネージャ傾き等の異常フレームを検知した際に呼ばれる通知クロージャ
     func applySingleCaptureResult(
         _ result: SingleCaptureResult,
         succeededCount: inout Int,
@@ -936,6 +949,16 @@ public final class WindowCaptureService: WindowCaptureServicing {
                 Self.logger.info(
                     "全面透明フレームを検知し破棄（既存キャッシュ保護）: windowID=\(windowID) isOnScreen=\(isOnScreen) reason=\(reason, privacy: .public)"
                 )
+                if isOnScreen {
+                    onPartialClipDetected?(windowID)
+                }
+            } else if reason == Self.translucentFadeFailureReason {
+                Self.logger.info(
+                    "フェード途中（半透明）フレームを検知し破棄（既存キャッシュ保護）: windowID=\(windowID) isOnScreen=\(isOnScreen) reason=\(reason, privacy: .public)"
+                )
+                if isOnScreen {
+                    onPartialClipDetected?(windowID)
+                }
             } else if reason == Self.partiallyClippedFailureReason {
                 Self.logger.info(
                     "部分見切れフレームを検知し破棄（既存キャッシュ保護）: windowID=\(windowID) isOnScreen=\(isOnScreen) reason=\(reason, privacy: .public)"
