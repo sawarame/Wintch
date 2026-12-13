@@ -316,11 +316,13 @@ public struct SwitcherStageManagerView: View {
     }
 
     /// 通常スイッチャー用の選択カード中央固定・無限ループ（ドラムロール）ビュー
-    /// マウスホイールによる手動スクロールを無効化し、キー移動時にキャプチャ列全体の上下スライドと端カードのフェード退場・登場を行う
+    /// マウスホイールによる手動スクロールを無効化し、キー移動時にキャプチャ列全体の上下スライドと対称ソフトフェード・奥行き縮小ロールを行う
     private var drumRollStageView: some View {
         let layout = drumRollLayout
+        let fadeGeometry = SwitcherStageManagerLayout.drumRollFadeGeometry(for: layout)
         let activeTransition = activeDrumRollTransition
         let currentSlideOffset = activeDrumRollSlideOffsetY
+        let startSlideOffset = viewModel.drumRollSlideStartOffsetY
         let layoutMetrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: layout.sections)
         let perspectiveContext = StageManagerPerspectiveContext(
             viewportHeight: layout.viewportHeight,
@@ -348,7 +350,9 @@ public struct SwitcherStageManagerView: View {
                                 for: section,
                                 perspectiveContext: perspectiveContext,
                                 renderLayer: .captureOnly,
-                                drumRollTransition: activeTransition
+                                drumRollTransition: activeTransition,
+                                drumRollFadeGeometry: fadeGeometry,
+                                drumRollStartSlideOffset: startSlideOffset
                             )
                         }
                     }
@@ -358,26 +362,55 @@ public struct SwitcherStageManagerView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .offset(y: layout.contentTopOffsetY + currentSlideOffset)
 
+                    // 中間独立合成レイヤー: 退場カードおよび個別半透明フェードイン中の登場カードを
+                    // 単一合成グループ（.compositingGroup()）で描画し、自身のサムネイルとタイトル間の二重透けを解消しつつ
+                    // 他カードの 3D キャプチャより前面・他カードのタイトルより背面に配置する
                     if let activeTransition, let exitingCard = activeTransition.exitingCard {
                         let exitingAnchor = StageManagerCardPerspectiveAnchor(
                             viewportHeight: layout.viewportHeight,
                             baseThumbnailBottomY: activeTransition.exitingCardTargetY + SwitcherStageManagerLayout.previewHeight,
                             dynamicOffsetY: currentSlideOffset
                         )
-                        exitingDrumRollCardView(
+                        let exitingEffect = SwitcherStageManagerDrumRollCardEdgeEffect(
+                            role: .exiting,
+                            usesOpacityFade: activeTransition.usesExitingOpacity,
+                            scaleIntensity: 1.0
+                        )
+                        compositeDrumRollTransitionCardView(
                             item: exitingCard,
                             presentation: activeTransition.exitingCardPresentation,
                             perspectiveAnchor: exitingAnchor,
-                            renderLayer: .captureOnly
+                            edgeEffect: exitingEffect,
+                            isSelected: false
                         )
                         .offset(y: activeTransition.exitingCardTargetY + currentSlideOffset)
-                        .opacity(
-                            SwitcherStageManagerLayout.drumRollExitingOpacity(
-                                progress: viewModel.drumRollTransitionProgress
-                            )
-                        )
                         .allowsHitTesting(false)
-                        .id("stage-drumroll-exiting-capture-\(viewModel.drumRollSlideToken)-\(exitingCard.id)")
+                        .id("stage-drumroll-exiting-\(viewModel.drumRollSlideToken)-\(exitingCard.id)")
+                    }
+
+                    if let activeTransition,
+                       activeTransition.usesCompositeEnteringCard,
+                       let enteringCard = activeTransition.enteringCard {
+                        let enteringAnchor = StageManagerCardPerspectiveAnchor(
+                            viewportHeight: layout.viewportHeight,
+                            baseThumbnailBottomY: activeTransition.enteringCardTargetY + SwitcherStageManagerLayout.previewHeight,
+                            dynamicOffsetY: currentSlideOffset
+                        )
+                        let enteringEffect = SwitcherStageManagerDrumRollCardEdgeEffect(
+                            role: .entering,
+                            usesOpacityFade: activeTransition.usesEnteringOpacity,
+                            scaleIntensity: 1.0
+                        )
+                        compositeDrumRollTransitionCardView(
+                            item: enteringCard,
+                            presentation: activeTransition.enteringCardPresentation,
+                            perspectiveAnchor: enteringAnchor,
+                            edgeEffect: enteringEffect,
+                            isSelected: enteringCard.index == viewModel.selectedIndex
+                        )
+                        .offset(y: activeTransition.enteringCardTargetY + currentSlideOffset)
+                        .allowsHitTesting(false)
+                        .id("stage-drumroll-entering-\(viewModel.drumRollSlideToken)-\(enteringCard.id)")
                     }
 
                     // 前面レイヤー: すべての正面向きアプリアイコンおよびウィンドウタイトル（上下カードの 3D キャプチャより必ず前面に描画）
@@ -387,7 +420,9 @@ public struct SwitcherStageManagerView: View {
                                 for: section,
                                 perspectiveContext: perspectiveContext,
                                 renderLayer: .overlayOnly,
-                                drumRollTransition: activeTransition
+                                drumRollTransition: activeTransition,
+                                drumRollFadeGeometry: fadeGeometry,
+                                drumRollStartSlideOffset: startSlideOffset
                             )
                         }
                     }
@@ -397,37 +432,12 @@ public struct SwitcherStageManagerView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .offset(y: layout.contentTopOffsetY + currentSlideOffset)
                     .allowsHitTesting(false)
-
-                    if let activeTransition, let exitingCard = activeTransition.exitingCard {
-                        let exitingAnchor = StageManagerCardPerspectiveAnchor(
-                            viewportHeight: layout.viewportHeight,
-                            baseThumbnailBottomY: activeTransition.exitingCardTargetY + SwitcherStageManagerLayout.previewHeight,
-                            dynamicOffsetY: currentSlideOffset
-                        )
-                        exitingDrumRollCardView(
-                            item: exitingCard,
-                            presentation: activeTransition.exitingCardPresentation,
-                            perspectiveAnchor: exitingAnchor,
-                            renderLayer: .overlayOnly
-                        )
-                        .offset(y: activeTransition.exitingCardTargetY + currentSlideOffset)
-                        .opacity(
-                            SwitcherStageManagerLayout.drumRollExitingOpacity(
-                                progress: viewModel.drumRollTransitionProgress
-                            )
-                        )
-                        .allowsHitTesting(false)
-                        .id("stage-drumroll-exiting-overlay-\(viewModel.drumRollSlideToken)-\(exitingCard.id)")
-                    }
                 }
             }
             .contentShape(Rectangle())
             .clipped()
             .mask {
-                drumRollViewportMask(
-                    viewportHeight: layout.viewportHeight,
-                    isOverflowing: layout.isOverflowingViewport
-                )
+                drumRollViewportMask(for: fadeGeometry)
             }
             .onAppear {
                 if viewModel.selectionStepSequence == 0 {
@@ -442,18 +452,21 @@ public struct SwitcherStageManagerView: View {
             }
     }
 
-    /// ドラムロール移動時にビューポート端へ押し出される一時退場カードビュー（クリック透過・独立 ID で描画）
+    /// ドラムロール移動中の退場カード・個別登場カードを単一合成グループ（`.compositingGroup()`）として描画するビュー
+    /// 自身の 3D キャプチャと正面向きアイコン・タイトルを不透明のまま先に合成してから対称フェードと左辺アンカー縮小を適用し、半透明時の二重透けを防ぐ
     /// - Parameters:
-    ///   - item: 退場対象のウィンドウカード項目
-    ///   - presentation: 移動前から引き継ぐカード表示ロール（個別アイコン有無・サムネイル左余白）
-    ///   - perspectiveAnchor: 退場カードの移動位置に追従する共通消失点 3D 射影アンカー
-    ///   - renderLayer: 描画対象レイヤー（キャプチャ背面層またはタイトル・アイコン前面層）
-    /// - Returns: 水平位置を移動前と一致させた退場用カードビュー
-    private func exitingDrumRollCardView(
+    ///   - item: 描画対象のウィンドウカード項目
+    ///   - presentation: 適用するカード表示ロール（個別アイコン有無・サムネイル左余白）
+    ///   - perspectiveAnchor: 移動位置に追従する共通消失点 3D 射影アンカー
+    ///   - edgeEffect: 適用する端遷移ロール・不透明度フェード有無・縮小強度
+    ///   - isSelected: 選択状態として強調表示するかどうか
+    /// - Returns: 水平位置を通常カードと完全一致させた独立合成カードビュー
+    private func compositeDrumRollTransitionCardView(
         item: SwitcherStageManagerCardItem,
         presentation: SwitcherStageManagerCardPresentation,
         perspectiveAnchor: StageManagerCardPerspectiveAnchor,
-        renderLayer: StageManagerWindowCardView.RenderLayer
+        edgeEffect: SwitcherStageManagerDrumRollCardEdgeEffect,
+        isSelected: Bool
     ) -> some View {
         let extraGroupInset: CGFloat = presentation.showsOverlayAppIcon
             ? 0
@@ -471,8 +484,8 @@ public struct SwitcherStageManagerView: View {
                 isMultiWindowGroup: !presentation.showsOverlayAppIcon
             ),
             perspectiveAnchor: perspectiveAnchor,
-            renderLayer: renderLayer,
-            isSelected: false,
+            renderLayer: .all,
+            isSelected: isSelected,
             isHovered: false,
             isClosing: viewModel.isClosingWindow(id: item.result.entry.id),
             showsAppNameHighlight: false,
@@ -480,38 +493,33 @@ public struct SwitcherStageManagerView: View {
             language: viewModel.resolvedLanguage,
             onHoverChanged: { _ in }
         )
+        .compositingGroup()
+        .modifier(
+            StageManagerDrumRollEdgeTransitionModifier(
+                progress: viewModel.drumRollTransitionProgress,
+                effect: edgeEffect,
+                reduceMotion: reduceMotion
+            )
+        )
         .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding + extraGroupInset)
         .padding(.trailing, SwitcherStageManagerLayout.scrollTrailingPadding + extraGroupInset)
         .frame(width: panelWidth, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// ドラムロール領域の上下端へ滑らかなソフトフェードを適用するマスク
-    /// - Parameters:
-    ///   - viewportHeight: 現在のビューポート高さ（ポイント）
-    ///   - isOverflowing: コンテンツがビューポート高さを超過しているかどうか
+    /// ドラムロール領域のカード列上下端（またはビューポート上下端）へ滑らかな S 字カーブの対称ソフトフェードを適用するマスク
+    /// - Parameter fadeGeometry: 計算済みのソフトフェード帯ジオメトリ
     /// - Returns: クリップ用マスクビュー
     @ViewBuilder
     private func drumRollViewportMask(
-        viewportHeight: CGFloat,
-        isOverflowing: Bool
+        for fadeGeometry: SwitcherStageManagerDrumRollFadeGeometry
     ) -> some View {
-        let fadeFraction = SwitcherStageManagerLayout.drumRollEdgeFadeFraction(
-            viewportHeight: viewportHeight,
-            isOverflowing: isOverflowing
-        )
-        if fadeFraction > 0 {
+        let stops = SwitcherStageManagerLayout.drumRollMaskStops(for: fadeGeometry)
+        if !stops.isEmpty {
             LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .black.opacity(0.35), location: fadeFraction * 0.35),
-                    .init(color: .black.opacity(0.78), location: fadeFraction * 0.72),
-                    .init(color: .black, location: fadeFraction),
-                    .init(color: .black, location: 1.0 - fadeFraction),
-                    .init(color: .black.opacity(0.78), location: 1.0 - fadeFraction * 0.72),
-                    .init(color: .black.opacity(0.35), location: 1.0 - fadeFraction * 0.35),
-                    .init(color: .clear, location: 1.0)
-                ],
+                stops: stops.map { stop in
+                    Gradient.Stop(color: .black.opacity(stop.opacity), location: stop.location)
+                },
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -925,13 +933,17 @@ public struct SwitcherStageManagerView: View {
     ///   - perspectiveContext: 共通消失点 3D パース計算用コンテキスト
     ///   - renderLayer: 描画対象レイヤー（背面キャプチャ層または前面タイトル・アイコン層）
     ///   - drumRollTransition: ドラムロール移動中の退場・登場フェード遷移モデル（ランチャー時・静止時は nil）
+    ///   - drumRollFadeGeometry: ドラムロールの上下対称ソフトフェード帯ジオメトリ（ランチャー時は nil）
+    ///   - drumRollStartSlideOffset: 現在進行中スライドの開始オフセット（ランチャー時・静止時は 0）
     /// - Returns: グルーピング有無に応じたセクションビュー
     @ViewBuilder
     private func sectionView(
         for section: SwitcherStageManagerSection,
         perspectiveContext: StageManagerPerspectiveContext,
         renderLayer: StageManagerWindowCardView.RenderLayer,
-        drumRollTransition: SwitcherStageManagerDrumRollTransition? = nil
+        drumRollTransition: SwitcherStageManagerDrumRollTransition? = nil,
+        drumRollFadeGeometry: SwitcherStageManagerDrumRollFadeGeometry? = nil,
+        drumRollStartSlideOffset: CGFloat = 0
     ) -> some View {
         if section.isMultiWindowGroup {
             let isGroupHighlighted = section.containsSelectedIndex(viewModel.selectedIndex)
@@ -947,12 +959,24 @@ public struct SwitcherStageManagerView: View {
                             in: section,
                             itemOffset: offset
                         )
+                        let hidesForCompositeEntering = isRenderedInCompositeEnteringLayer(
+                            item: item,
+                            transition: drumRollTransition
+                        )
+                        let edgeEffect = sectionCardEdgeEffect(
+                            for: item,
+                            perspectiveContext: perspectiveContext,
+                            transition: drumRollTransition,
+                            fadeGeometry: drumRollFadeGeometry,
+                            startSlideOffset: drumRollStartSlideOffset
+                        )
                         windowCard(
                             for: item,
                             presentation: presentation,
                             perspectiveAnchor: perspectiveContext.cardAnchor(for: item.id),
                             renderLayer: renderLayer,
-                            opacity: cardOpacity(for: item, transition: drumRollTransition)
+                            edgeEffect: edgeEffect,
+                            isHiddenForCompositeLayer: hidesForCompositeEntering
                         )
                     }
                 }
@@ -1003,32 +1027,86 @@ public struct SwitcherStageManagerView: View {
                 in: section,
                 itemOffset: 0
             )
+            let hidesForCompositeEntering = isRenderedInCompositeEnteringLayer(
+                item: item,
+                transition: drumRollTransition
+            )
+            let edgeEffect = sectionCardEdgeEffect(
+                for: item,
+                perspectiveContext: perspectiveContext,
+                transition: drumRollTransition,
+                fadeGeometry: drumRollFadeGeometry,
+                startSlideOffset: drumRollStartSlideOffset
+            )
             // 単体ウィンドウおよびグルーピング OFF 時は外枠背景を一切持たず、3D キャプチャ＋左下アイコンのみを浮かせる
             windowCard(
                 for: item,
                 presentation: presentation,
                 perspectiveAnchor: perspectiveContext.cardAnchor(for: item.id),
                 renderLayer: renderLayer,
-                opacity: cardOpacity(for: item, transition: drumRollTransition)
+                edgeEffect: edgeEffect,
+                isHiddenForCompositeLayer: hidesForCompositeEntering
             )
         }
     }
 
-    /// ドラムロールのフェードイン対象に一致するカードのみ進行度に応じた不透明度を返す
+    /// 指定カードが二重透け防止のための独立合成登場レイヤーで描画されているかどうかを判定する
+    /// - Parameters:
+    ///   - item: 判定対象のウィンドウカード項目
+    ///   - transition: 現在のドラムロール遷移モデル（静止時は nil）
+    /// - Returns: 独立合成登場レイヤーで描画するため通常レイヤーでは透過プレースホルダーとする場合は true
+    private func isRenderedInCompositeEnteringLayer(
+        item: SwitcherStageManagerCardItem,
+        transition: SwitcherStageManagerDrumRollTransition?
+    ) -> Bool {
+        guard let transition,
+              transition.usesCompositeEnteringCard,
+              let enteringWindowID = transition.enteringWindowID else {
+            return false
+        }
+        return enteringWindowID == item.result.entry.id
+    }
+
+    /// セクション内の通常カードへ適用するドラムロール端遷移エフェクト（超過時の端通過縮小ロール含む）を解決する
     /// - Parameters:
     ///   - item: 描画対象のウィンドウカード項目
-    ///   - transition: 現在のドラムロール遷移モデル（静止時は nil）
-    /// - Returns: カードに適用する不透明度（通常時は 1.0）
-    private func cardOpacity(
+    ///   - perspectiveContext: 共通消失点 3D パース計算用コンテキスト（カード座標参照兼用）
+    ///   - transition: 現在のドラムロール遷移モデル（静止時・ランチャー時は nil）
+    ///   - fadeGeometry: ドラムロールの上下対称ソフトフェード帯ジオメトリ（ランチャー時は nil）
+    ///   - startSlideOffset: 現在進行中スライドの開始オフセット（静止時・ランチャー時は 0）
+    /// - Returns: カードへ適用する端遷移エフェクト
+    private func sectionCardEdgeEffect(
         for item: SwitcherStageManagerCardItem,
-        transition: SwitcherStageManagerDrumRollTransition?
-    ) -> Double {
-        guard let enteringWindowID = transition?.enteringWindowID,
-              enteringWindowID == item.result.entry.id else {
-            return 1.0
+        perspectiveContext: StageManagerPerspectiveContext,
+        transition: SwitcherStageManagerDrumRollTransition?,
+        fadeGeometry: SwitcherStageManagerDrumRollFadeGeometry?,
+        startSlideOffset: CGFloat
+    ) -> SwitcherStageManagerDrumRollCardEdgeEffect {
+        guard let fadeGeometry else {
+            return .none
         }
-        return SwitcherStageManagerLayout.drumRollEnteringOpacity(
-            progress: viewModel.drumRollTransitionProgress
+
+        // 独立合成レイヤーを使わない互換遷移モデルで個別登場フェードが指定された場合のフォールバック
+        if let transition,
+           transition.usesEnteringOpacity,
+           !transition.usesCompositeEnteringCard,
+           transition.enteringWindowID == item.result.entry.id {
+            return SwitcherStageManagerDrumRollCardEdgeEffect(
+                role: .entering,
+                usesOpacityFade: true,
+                scaleIntensity: 1.0
+            )
+        }
+
+        guard let thumbnailBottomY = perspectiveContext.layoutMetrics.thumbnailBottomYByCardID[item.id] else {
+            return .none
+        }
+        let baseCardTopY = perspectiveContext.contentOriginY + thumbnailBottomY - SwitcherStageManagerLayout.previewHeight
+        return SwitcherStageManagerLayout.drumRollSectionCardEdgeEffect(
+            baseCardTopY: baseCardTopY,
+            startSlideOffset: startSlideOffset,
+            fadeGeometry: fadeGeometry,
+            reduceMotion: reduceMotion
         )
     }
 
@@ -1038,7 +1116,8 @@ public struct SwitcherStageManagerView: View {
     ///   - presentation: セクション内位置に応じた個別アイコン表示有無・余白・タイトル回避インセット定義
     ///   - perspectiveAnchor: 共通消失点 3D 射影変換に使用する位置アンカー
     ///   - renderLayer: 描画対象レイヤー（背面キャプチャ層でタップ・ホバー・スクロール ID を一元管理）
-    ///   - opacity: ドラムロール登場フェード時に適用する不透明度（既定 1.0）
+    ///   - edgeEffect: ドラムロール端通過時に適用するフェード・縮小エフェクト（既定 `.none`）
+    ///   - isHiddenForCompositeLayer: 独立合成登場レイヤーで描画するため通常レイヤー側を透明プレースホルダーとする場合は true
     /// - Returns: インタラクション接続済みのステージマネージャカードビュー
     @ViewBuilder
     private func windowCard(
@@ -1046,9 +1125,10 @@ public struct SwitcherStageManagerView: View {
         presentation: SwitcherStageManagerCardPresentation,
         perspectiveAnchor: StageManagerCardPerspectiveAnchor,
         renderLayer: StageManagerWindowCardView.RenderLayer,
-        opacity: Double = 1.0
+        edgeEffect: SwitcherStageManagerDrumRollCardEdgeEffect = .none,
+        isHiddenForCompositeLayer: Bool = false
     ) -> some View {
-        let card = StageManagerWindowCardView(
+        let baseCard = StageManagerWindowCardView(
             result: item.result,
             thumbnail: viewModel.isCaptureActiveForCurrentMode
                 ? viewModel.thumbnail(for: item.result.entry)
@@ -1072,7 +1152,15 @@ public struct SwitcherStageManagerView: View {
                 viewModel.updateHoveredWindow(id: item.result.entry.id, isHovered: hovering)
             }
         )
-        .opacity(opacity)
+        let card = baseCard
+            .modifier(
+                StageManagerDrumRollEdgeTransitionModifier(
+                    progress: viewModel.drumRollTransitionProgress,
+                    effect: isHiddenForCompositeLayer ? .none : edgeEffect,
+                    reduceMotion: reduceMotion
+                )
+            )
+            .opacity(isHiddenForCompositeLayer ? 0.0 : 1.0)
 
         if renderLayer == .overlayOnly {
             card
@@ -1598,6 +1686,44 @@ internal struct StageManagerSharedPerspectiveEffect: GeometryEffect {
             vanishingPointY: vanishingPointY
         )
         return ProjectionTransform(transform3D)
+    }
+}
+
+/// ドラムロール移動中の端カードに対して、スライド進捗と毎フレーム同期する対称 S 字不透明度および左辺アンカー縮小を適用する Animatable Modifier
+internal struct StageManagerDrumRollEdgeTransitionModifier: ViewModifier, Animatable {
+    /// ドラムロールの移動進捗（0.0 = 移動開始、1.0 = 移動完了・静止）
+    nonisolated var progress: Double
+
+    /// カードへ適用する端遷移ロール・不透明度フェード有無・縮小強度
+    let effect: SwitcherStageManagerDrumRollCardEdgeEffect
+
+    /// OS の「視差効果を減らす」が有効かどうか（有効時は縮小を等倍 1.0 に固定）
+    let reduceMotion: Bool
+
+    /// 毎フレーム補間する進捗値
+    nonisolated var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    /// 現在の補間進捗から対称不透明度と左辺アンカー縮小を算出して適用する
+    /// - Parameter content: 対象のカードビュー
+    /// - Returns: 左辺アンカー縮小および不透明度を適用したビュー
+    func body(content: Content) -> some View {
+        let resolvedScale = SwitcherStageManagerLayout.drumRollCardScale(
+            role: effect.role,
+            progress: progress,
+            intensity: effect.scaleIntensity,
+            reduceMotion: reduceMotion
+        )
+        let resolvedOpacity = SwitcherStageManagerLayout.drumRollCardOpacity(
+            role: effect.role,
+            progress: progress,
+            usesOpacityFade: effect.usesOpacityFade
+        )
+        content
+            .scaleEffect(resolvedScale, anchor: .leading)
+            .opacity(resolvedOpacity)
     }
 }
 

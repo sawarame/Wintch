@@ -165,8 +165,8 @@ public final class SwitcherViewModel {
     /// ステージマネージャ型検索ランチャーのパネル全体実測高さ（ポイント）
     public private(set) var stageManagerLauncherPanelHeight: CGFloat = 0
 
-    /// 直前のドラムロールスライド開始時に適用したオフセット値（連続キー移動時の残り移動量引き継ぎに使用）
-    @ObservationIgnored private var drumRollSlideStartOffsetY: CGFloat = 0
+    /// 直前のドラムロールスライド開始時に適用したオフセット値（連続キー移動時の残り移動量引き継ぎおよび超過端通過判定に使用）
+    public private(set) var drumRollSlideStartOffsetY: CGFloat = 0
 
     /// 直前のドラムロール復帰アニメーション開始時刻（`ProcessInfo.systemUptime`・未開始時は nil）
     @ObservationIgnored private var drumRollSlideAnimationStartedAt: TimeInterval?
@@ -714,7 +714,8 @@ public final class SwitcherViewModel {
         drumRollSlideAnimationStartedAt = nil
         drumRollSlideOffsetY = resolvedOffset
         drumRollTransition = transition
-        drumRollTransitionProgress = transition == nil ? 1.0 : 0.0
+        // 超過時で transition == nil の場合も上下端通過カードの縮小ロールを同期補間するため、スライド発生時は進捗 0.0 から開始する
+        drumRollTransitionProgress = (transition == nil && resolvedOffset == 0) ? 1.0 : 0.0
     }
 
     /// 権限剥奪・監視停止・アプリ終了時に進行中のキャプチャタスク・切り替え待機タスクを即座にキャンセルしキャッシュを全破棄する

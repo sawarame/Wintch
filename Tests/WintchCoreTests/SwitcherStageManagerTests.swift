@@ -1129,7 +1129,7 @@ struct SwitcherStageManagerTests {
         )
         #expect(clamped == step * SwitcherStageManagerLayout.drumRollMaxAccumulatedStepMultiplier)
 
-        // 退場・登場カード不透明度は 0.0〜1.0 へクランプされ、退場は 1→0、登場は 0→1 へ変化すること
+        // 退場・登場カード不透明度は 0.0〜1.0 へクランプされ、対称 S 字カーブ（smoothstep）で退場は 1→0、登場は 0→1 へ変化すること
         #expect(SwitcherStageManagerLayout.drumRollExitingOpacity(progress: -0.2) == 1.0)
         #expect(SwitcherStageManagerLayout.drumRollExitingOpacity(progress: 0.0) == 1.0)
         #expect(SwitcherStageManagerLayout.drumRollExitingOpacity(progress: 0.5) == 0.5)
@@ -1142,9 +1142,20 @@ struct SwitcherStageManagerTests {
         #expect(SwitcherStageManagerLayout.drumRollEnteringOpacity(progress: 1.0) == 1.0)
         #expect(SwitcherStageManagerLayout.drumRollEnteringOpacity(progress: 1.4) == 1.0)
 
-        // 上下端ソフトフェード比率: 非超過時は上下余白（scrollVerticalPadding）内に収まり、超過時は広めのフェード帯になること
+        // 中間進捗でも退場・登場が完全鏡像対称かつ S 字の滑らかな立ち上がり・溶け切りになること
+        for sample in [0.1, 0.25, 0.4, 0.6, 0.75, 0.9] {
+            let exiting = SwitcherStageManagerLayout.drumRollExitingOpacity(progress: sample)
+            let mirroredEntering = SwitcherStageManagerLayout.drumRollEnteringOpacity(progress: 1.0 - sample)
+            let entering = SwitcherStageManagerLayout.drumRollEnteringOpacity(progress: sample)
+            #expect(abs(exiting - mirroredEntering) < 1e-9)
+            #expect(abs((exiting + entering) - 1.0) < 1e-9)
+        }
+        #expect(SwitcherStageManagerLayout.drumRollEnteringOpacity(progress: 0.25) < 0.25)
+        #expect(SwitcherStageManagerLayout.drumRollEnteringOpacity(progress: 0.75) > 0.75)
+
+        // 上下端ソフトフェード比率: 非超過・超過とも統一基準幅（72pt）に基づき安全上限内へ収まること
         let nonOverflowFade = SwitcherStageManagerLayout.drumRollEdgeFadeFraction(
-            viewportHeight: 506,
+            viewportHeight: 510,
             isOverflowing: false
         )
         let overflowFade = SwitcherStageManagerLayout.drumRollEdgeFadeFraction(
@@ -1152,9 +1163,9 @@ struct SwitcherStageManagerTests {
             isOverflowing: true
         )
         #expect(nonOverflowFade > 0)
-        #expect(nonOverflowFade * 506 < Double(SwitcherStageManagerLayout.scrollVerticalPadding))
-        #expect(overflowFade > nonOverflowFade)
-        #expect(overflowFade <= 0.14)
+        #expect(abs(nonOverflowFade * 510 - Double(SwitcherStageManagerLayout.drumRollEdgeFadeBandHeight)) < 0.01)
+        #expect(overflowFade > 0)
+        #expect(overflowFade <= SwitcherStageManagerLayout.drumRollMaxOverflowEdgeFadeFraction)
     }
 
     /// 1 枚・2 枚・3 枚・6 枚（片側超過）・12 枚（両側超過）・グルーピング ON・逆方向移動での退場／登場遷移算出を検証する
@@ -3481,7 +3492,8 @@ struct SwitcherStageManagerTests {
             }
         }
 
-        // 1. 偶数枚（2・4・6 枚、グルーピング OFF、上限未到達）: 上側の余分な空きを切り詰め上下余白を均等（14pt）にする
+        // 1. 偶数枚（2・4・6 枚、グルーピング OFF、上限未到達）: 透明フェード滑走路および上側余剰空きを切り詰め上下余白を均等（14pt）にする
+        let expectedRunwayInset = SwitcherStageManagerLayout.drumRollEdgeFadeBandHeight - padding
         for count in [2, 4, 6] {
             let layout = SwitcherStageManagerLayout.buildDrumRollLayout(
                 windowResults: makeResults(count: count),
@@ -3498,15 +3510,26 @@ struct SwitcherStageManagerTests {
             let topMargin = layout.contentTopOffsetY - geometry.topInset
             let bottomMargin = geometry.bottomY - (layout.contentTopOffsetY + layout.totalContentHeight)
 
-            #expect(geometry.topInset > 0)
-            #expect(geometry.bottomInset == 0)
+            #expect(geometry.topInset > expectedRunwayInset)
+            #expect(geometry.bottomInset == expectedRunwayInset)
             #expect(topMargin == padding)
             #expect(bottomMargin == padding)
             #expect(geometry.height == layout.totalContentHeight + padding * 2)
         }
 
-        // 2. 奇数枚（1・3・5 枚、グルーピング OFF、上限未到達）: 上下インセット 0 で従来と同一の全面表示かつ上下余白 14pt
-        for count in [1, 3, 5] {
+        // 2. 奇数枚（1 枚は滑走路なしで全面表示、3・5 枚は上下対称の透明滑走路を切り詰めてカード列＋14pt へフィット）
+        let oneLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: makeResults(count: 1),
+            selectedIndex: 0,
+            isGrouped: false,
+            maxViewportHeight: 1200
+        )
+        let oneGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(for: oneLayout)
+        #expect(oneGeometry.topInset == 0)
+        #expect(oneGeometry.bottomInset == 0)
+        #expect(oneGeometry.height == oneLayout.viewportHeight)
+
+        for count in [3, 5] {
             let layout = SwitcherStageManagerLayout.buildDrumRollLayout(
                 windowResults: makeResults(count: count),
                 selectedIndex: 0,
@@ -3519,14 +3542,14 @@ struct SwitcherStageManagerTests {
             let topMargin = layout.contentTopOffsetY - geometry.topInset
             let bottomMargin = geometry.bottomY - (layout.contentTopOffsetY + layout.totalContentHeight)
 
-            #expect(geometry.topInset == 0)
-            #expect(geometry.bottomInset == 0)
-            #expect(geometry.height == layout.viewportHeight)
+            #expect(geometry.topInset == expectedRunwayInset)
+            #expect(geometry.bottomInset == expectedRunwayInset)
+            #expect(geometry.height == layout.totalContentHeight + padding * 2)
             #expect(topMargin == padding)
             #expect(bottomMargin == padding)
         }
 
-        // 3. グルーピング ON（偶数 4 枚: 上 Chrome 1 / 中央 Finder 1 / 下 VS Code 2 枚グループ）: 上下余白が均等 14pt に揃うこと
+        // 3. グルーピング ON（偶数 4 枚: 上 Chrome 1 / 中央 Finder 1 / 下 VS Code 2 枚グループ）: 上下余白が均等 14pt に揃い背景が間延びしないこと
         let chrome = WindowSearchResult(entry: Self.makeEntry(id: "bg-g-chrome", cgWindowID: 7101, pid: 710, bundleIdentifier: "com.google.Chrome", appName: "Chrome", title: "Home", date: now))
         let finder = WindowSearchResult(entry: Self.makeEntry(id: "bg-g-finder", cgWindowID: 7102, pid: 711, bundleIdentifier: "com.apple.finder", appName: "Finder", title: "Home", date: now.addingTimeInterval(-1)))
         let code1 = WindowSearchResult(entry: Self.makeEntry(id: "bg-g-code1", cgWindowID: 7103, pid: 712, bundleIdentifier: "com.microsoft.VSCode", appName: "Code", title: "README", date: now.addingTimeInterval(-2)))
@@ -3540,12 +3563,12 @@ struct SwitcherStageManagerTests {
         )
         #expect(groupedEvenLayout.isOverflowingViewport == false)
         let groupedEvenGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(for: groupedEvenLayout)
-        #expect(groupedEvenGeometry.topInset > 0)
-        #expect(groupedEvenGeometry.bottomInset == 0)
+        #expect(groupedEvenGeometry.topInset > expectedRunwayInset)
+        #expect(groupedEvenGeometry.bottomInset == expectedRunwayInset)
         #expect(groupedEvenLayout.contentTopOffsetY - groupedEvenGeometry.topInset == padding)
         #expect(groupedEvenGeometry.bottomY - (groupedEvenLayout.contentTopOffsetY + groupedEvenLayout.totalContentHeight) == padding)
 
-        // 4. グルーピング ON（奇数 5 枚で上側グループの方が下側単体より高くなる構成）: 下側の余分な空きも切り詰め上下余白 14pt になること
+        // 4. グルーピング ON（奇数 5 枚で上側グループの方が下側単体より高くなる構成）: 上下とも滑走路・余剰空きを切り詰め上下余白 14pt になること
         // ringIndices(count: 5, selectedIndex: 2) = [0, 1, 2, 3, 4]
         // 上側: VS Code 2 枚グループ（6+114+9+114+6 = 249pt）、中央: Finder（114pt）、下側: Chrome + Safari 単体 2 枚（114+12+114 = 240pt）
         let safari = WindowSearchResult(entry: Self.makeEntry(id: "bg-g-safari", cgWindowID: 7105, pid: 713, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Docs", date: now.addingTimeInterval(-4)))
@@ -3557,12 +3580,25 @@ struct SwitcherStageManagerTests {
         )
         #expect(groupedOddTopHeavyLayout.isOverflowingViewport == false)
         let groupedOddGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(for: groupedOddTopHeavyLayout)
-        #expect(groupedOddGeometry.topInset == 0)
-        #expect(groupedOddGeometry.bottomInset > 0)
+        #expect(groupedOddGeometry.topInset == expectedRunwayInset)
+        #expect(groupedOddGeometry.bottomInset > expectedRunwayInset)
         #expect(groupedOddTopHeavyLayout.contentTopOffsetY - groupedOddGeometry.topInset == padding)
         #expect(groupedOddGeometry.bottomY - (groupedOddTopHeavyLayout.contentTopOffsetY + groupedOddTopHeavyLayout.totalContentHeight) == padding)
 
-        // 5. ビューポート最大高さ超過時: 従来どおり上下インセット 0 の全面表示となること
+        // 5a. 片側超過（6 枚・maxViewportHeight 852 で下側超過・上側に空きあり）: 上側はカード列上端＋14pt へフィットし下側は 0 となること
+        let oneSidedOverflowLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: makeResults(count: 6),
+            selectedIndex: 2,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        #expect(oneSidedOverflowLayout.isOverflowingViewport == true)
+        let oneSidedOverflowGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(for: oneSidedOverflowLayout)
+        #expect(oneSidedOverflowGeometry.topInset > 0)
+        #expect(oneSidedOverflowGeometry.bottomInset == 0)
+        #expect(oneSidedOverflowLayout.contentTopOffsetY - oneSidedOverflowGeometry.topInset == padding)
+
+        // 5b. 両側超過（12 枚・maxViewportHeight 600）: 上下インセット 0 の全面表示となること
         let overflowingLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
             windowResults: makeResults(count: 12),
             selectedIndex: 1,
@@ -3581,7 +3617,7 @@ struct SwitcherStageManagerTests {
             hasPermissionBanner: true
         )
         #expect(bannerEvenGeometry.topInset == 0)
-        #expect(bannerEvenGeometry.bottomInset == 0)
+        #expect(bannerEvenGeometry.bottomInset == expectedRunwayInset)
         #expect(bannerEvenGeometry.bottomY - (groupedEvenLayout.contentTopOffsetY + groupedEvenLayout.totalContentHeight) == padding)
 
         let bannerTopHeavyGeometry = SwitcherStageManagerLayout.drumRollBackdropGeometry(
@@ -3650,7 +3686,7 @@ struct SwitcherStageManagerTests {
         let normalBackdrop = normalView.backdropGeometry
         #expect(normalView.usesDrumRollLayout == true)
         #expect(normalBackdrop.topInset > 0)
-        #expect(normalBackdrop.bottomInset == 0)
+        #expect(normalBackdrop.bottomInset == SwitcherStageManagerLayout.drumRollEdgeFadeBandHeight - SwitcherStageManagerLayout.scrollVerticalPadding)
         #expect(normalLayout.contentTopOffsetY - normalBackdrop.topInset == SwitcherStageManagerLayout.scrollVerticalPadding)
         #expect(normalBackdrop.bottomY - (normalLayout.contentTopOffsetY + normalLayout.totalContentHeight) == SwitcherStageManagerLayout.scrollVerticalPadding)
         // 初回表示直後は不要な背景伸縮アニメーションを抑止する
@@ -3692,6 +3728,464 @@ struct SwitcherStageManagerTests {
         #expect(launcherView.usesDrumRollLayout == false)
         #expect(launcherView.backdropGeometry == .full())
         #expect(launcherView.shouldAnimateBackdropTransition == false)
+    }
+
+    /// ドラムロールの上下対称ソフトフェード帯ジオメトリおよび S 字カーブマスクストップの対称性・境界クランプを検証する
+    @Test("ステージマネージャ型ドラムロールのカード列基準対称フェード領域と S 字マスクストップが少枚数・偶数枚・グルーピング・クランプ・超過時で対称になる")
+    func stageManagerDrumRollSymmetricFadeGeometryAndSCurveMaskStops() {
+        let now = Date()
+        /// テスト用の単体ウィンドウ検索結果配列を生成する
+        /// - Parameter count: 生成するウィンドウ件数
+        /// - Returns: 生成された `WindowSearchResult` の配列
+        func makeResults(count: Int) -> [WindowSearchResult] {
+            (0..<count).map { idx in
+                let entry = Self.makeEntry(
+                    id: "sym-\(idx)",
+                    cgWindowID: UInt32(8100 + idx),
+                    pid: pid_t(810 + idx),
+                    bundleIdentifier: "dev.example.sym\(idx)",
+                    appName: "Sym\(idx)",
+                    title: "Window \(idx)",
+                    date: now.addingTimeInterval(TimeInterval(-idx))
+                )
+                return WindowSearchResult(entry: entry)
+            }
+        }
+
+        // 1. 空および 1 枚時はフェードなし・マスクストップ空配列
+        let emptyFade = SwitcherStageManagerLayout.drumRollFadeGeometry(for: .empty)
+        #expect(emptyFade.hasFade == false)
+        #expect(SwitcherStageManagerLayout.drumRollMaskStops(for: emptyFade).isEmpty)
+
+        let oneLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: makeResults(count: 1),
+            selectedIndex: 0,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        let oneFade = SwitcherStageManagerLayout.drumRollFadeGeometry(for: oneLayout)
+        #expect(oneFade.hasFade == false)
+        #expect(SwitcherStageManagerLayout.drumRollMaskStops(for: oneFade).isEmpty)
+
+        // 2. 非超過（2・3・4・5 枚）: 偶数枚でもパネル端ではなくカード列上下端を基準に上下同一幅（72pt）のフェード帯が適用されること
+        for count in [2, 3, 4, 5] {
+            let layout = SwitcherStageManagerLayout.buildDrumRollLayout(
+                windowResults: makeResults(count: count),
+                selectedIndex: 1,
+                isGrouped: false,
+                maxViewportHeight: 900
+            )
+            #expect(layout.isOverflowingViewport == false)
+            let fade = SwitcherStageManagerLayout.drumRollFadeGeometry(for: layout)
+            #expect(fade.hasFade == true)
+            #expect(fade.topOpaqueY == layout.contentTopOffsetY)
+            #expect(fade.bottomOpaqueY == layout.contentTopOffsetY + layout.totalContentHeight)
+            #expect(fade.topFadeBandHeight == SwitcherStageManagerLayout.drumRollEdgeFadeBandHeight)
+            #expect(fade.bottomFadeBandHeight == SwitcherStageManagerLayout.drumRollEdgeFadeBandHeight)
+            #expect(fade.topTransparentY >= 0)
+            #expect(fade.bottomTransparentY <= layout.viewportHeight)
+
+            // 偶数枚は上側に余剰透明領域（topTransparentY > 0）が存在しても上下フェード帯幅が完全一致すること
+            if count.isMultiple(of: 2) {
+                #expect(fade.topTransparentY > 0)
+            }
+
+            // マスクストップの単調性・鏡像対称性・S 字カーブ特性を確認
+            let stops = SwitcherStageManagerLayout.drumRollMaskStops(for: fade)
+            #expect(stops.count >= (SwitcherStageManagerLayout.drumRollMaskFadeStopSamples + 1) * 2)
+            for idx in 1..<stops.count {
+                #expect(stops[idx].location >= stops[idx - 1].location)
+            }
+            let sampleCount = SwitcherStageManagerLayout.drumRollMaskFadeStopSamples + 1
+            let topOffset = fade.topTransparentY > 0.001 ? 1 : 0
+            let topBandStops = Array(stops[topOffset..<(topOffset + sampleCount)])
+            let bottomBandStops = Array(stops[(topOffset + sampleCount)..<(topOffset + sampleCount * 2)])
+            for idx in 0..<sampleCount {
+                let mirrored = bottomBandStops[sampleCount - 1 - idx]
+                #expect(abs(topBandStops[idx].opacity - mirrored.opacity) < 1e-9)
+            }
+            // smootherstep の S 字特性: 端付近は緩やか、中央は 0.5
+            #expect(topBandStops.first?.opacity == 0.0)
+            #expect(topBandStops[1].opacity < 0.05)
+            #expect(abs(topBandStops[sampleCount / 2].opacity - 0.5) < 1e-9)
+            #expect(topBandStops[sampleCount - 2].opacity > 0.95)
+            #expect(topBandStops.last?.opacity == 1.0)
+        }
+
+        // 3. 非超過だが画面高さ制約により滑走路がクランプされるケース（5 枚・maxViewportHeight: 700）でも上下同一幅かつ端で 0 へ到達すること
+        let clampedNonOverflow = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: makeResults(count: 5),
+            selectedIndex: 2,
+            isGrouped: false,
+            maxViewportHeight: 700
+        )
+        #expect(clampedNonOverflow.isOverflowingViewport == false)
+        #expect(clampedNonOverflow.viewportHeight == 700)
+        let clampedFade = SwitcherStageManagerLayout.drumRollFadeGeometry(for: clampedNonOverflow)
+        #expect(clampedFade.topFadeBandHeight > SwitcherStageManagerLayout.scrollVerticalPadding)
+        #expect(clampedFade.topFadeBandHeight < SwitcherStageManagerLayout.drumRollEdgeFadeBandHeight)
+        #expect(clampedFade.topFadeBandHeight == clampedFade.bottomFadeBandHeight)
+        #expect(clampedFade.topTransparentY == 0)
+        #expect(clampedFade.bottomTransparentY == clampedNonOverflow.viewportHeight)
+
+        // 4. グルーピング ON（偶数 4 枚で上下高さが異なる構成）でもカード列上下端基準で完全対称になること
+        let g1 = WindowSearchResult(entry: Self.makeEntry(id: "sg-1", cgWindowID: 8201, pid: 821, bundleIdentifier: "com.google.Chrome", appName: "Chrome", title: "A", date: now))
+        let g2 = WindowSearchResult(entry: Self.makeEntry(id: "sg-2", cgWindowID: 8202, pid: 822, bundleIdentifier: "com.apple.finder", appName: "Finder", title: "B", date: now.addingTimeInterval(-1)))
+        let g3 = WindowSearchResult(entry: Self.makeEntry(id: "sg-3", cgWindowID: 8203, pid: 823, bundleIdentifier: "com.microsoft.VSCode", appName: "Code", title: "C", date: now.addingTimeInterval(-2)))
+        let g4 = WindowSearchResult(entry: Self.makeEntry(id: "sg-4", cgWindowID: 8204, pid: 823, bundleIdentifier: "com.microsoft.VSCode", appName: "Code", title: "D", date: now.addingTimeInterval(-3)))
+        let groupedLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: [g1, g2, g3, g4],
+            selectedIndex: 1,
+            isGrouped: true,
+            maxViewportHeight: 900
+        )
+        let groupedFade = SwitcherStageManagerLayout.drumRollFadeGeometry(for: groupedLayout)
+        #expect(groupedFade.topFadeBandHeight == groupedFade.bottomFadeBandHeight)
+        #expect(groupedFade.topOpaqueY == groupedLayout.contentTopOffsetY)
+        #expect(groupedFade.bottomOpaqueY == groupedLayout.contentTopOffsetY + groupedLayout.totalContentHeight)
+
+        // 5. 片側超過（6 枚・852pt）および両側超過（7・8・15 枚・852pt）でも上下同一幅で中央選択カードを侵食しないこと
+        for count in [6, 7, 8, 15] {
+            let overflowLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+                windowResults: makeResults(count: count),
+                selectedIndex: 2,
+                isGrouped: false,
+                maxViewportHeight: 852
+            )
+            #expect(overflowLayout.isOverflowingViewport == true)
+            let overflowFade = SwitcherStageManagerLayout.drumRollFadeGeometry(for: overflowLayout)
+            #expect(overflowFade.topFadeBandHeight == SwitcherStageManagerLayout.drumRollEdgeFadeBandHeight)
+            #expect(overflowFade.bottomFadeBandHeight == SwitcherStageManagerLayout.drumRollEdgeFadeBandHeight)
+            let selectedTop = overflowLayout.viewportHeight / 2.0 - SwitcherStageManagerLayout.cardBodyHeight / 2.0
+            let selectedBottom = overflowLayout.viewportHeight / 2.0 + SwitcherStageManagerLayout.cardBodyHeight / 2.0
+            #expect(overflowFade.topOpaqueY <= selectedTop)
+            #expect(overflowFade.bottomOpaqueY >= selectedBottom)
+        }
+    }
+
+    /// 超過境界件数（6・7・8 枚）および非超過・多枚数において、空間マスクと個別 opacity の二重フェードが防止されることを検証する
+    @Test("ドラムロール遷移算出が非超過では独立合成個別フェードを有効化し、超過境界（6〜8 枚）では二重フェードを防止する")
+    func stageManagerDrumRollPreventsDoubleFadeAtOverflowBoundaries() {
+        let now = Date()
+        /// テスト用の単体ウィンドウ検索結果配列を生成する
+        /// - Parameter count: 生成するウィンドウ件数
+        /// - Returns: 生成された `WindowSearchResult` の配列
+        func makeResults(count: Int) -> [WindowSearchResult] {
+            (0..<count).map { idx in
+                let entry = Self.makeEntry(
+                    id: "df-\(idx)",
+                    cgWindowID: UInt32(8300 + idx),
+                    pid: pid_t(830 + idx),
+                    bundleIdentifier: "dev.example.df\(idx)",
+                    appName: "App\(idx)",
+                    title: "Window \(idx)",
+                    date: now.addingTimeInterval(TimeInterval(-idx))
+                )
+                return WindowSearchResult(entry: entry)
+            }
+        }
+
+        // 1. 非超過 4 枚: 上方向・下方向とも退場・登場ともに個別フェード有効かつ独立合成登場カードが構築される
+        let fourResults = makeResults(count: 4)
+        let fourPrev = SwitcherStageManagerLayout.buildDrumRollLayout(windowResults: fourResults, selectedIndex: 1, isGrouped: false, maxViewportHeight: 852)
+        let fourNext = SwitcherStageManagerLayout.buildDrumRollLayout(windowResults: fourResults, selectedIndex: 2, isGrouped: false, maxViewportHeight: 852)
+        let fourForward = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: fourPrev,
+            nextLayout: fourNext,
+            direction: 1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: fourNext.forwardStepDistance
+        )
+        #expect(fourForward?.exitingCard != nil)
+        #expect(fourForward?.usesExitingOpacity == true)
+        #expect(fourForward?.usesEnteringOpacity == true)
+        #expect(fourForward?.usesCompositeEnteringCard == true)
+        #expect(fourForward?.enteringCard?.result.entry.id == fourForward?.enteringWindowID)
+
+        let fourPrevBack = SwitcherStageManagerLayout.buildDrumRollLayout(windowResults: fourResults, selectedIndex: 0, isGrouped: false, maxViewportHeight: 852)
+        let fourBackward = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: fourPrev,
+            nextLayout: fourPrevBack,
+            direction: -1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: -fourPrevBack.backwardStepDistance
+        )
+        #expect(fourBackward?.exitingCard != nil)
+        #expect(fourBackward?.usesExitingOpacity == true)
+        #expect(fourBackward?.usesEnteringOpacity == true)
+        #expect(fourBackward?.usesCompositeEnteringCard == true)
+
+        // 2. 片側超過 6 枚（852pt）: 上側は非超過のため個別フェード有効、下側は超過端のため空間マスクのみ（二重フェード防止）
+        let sixResults = makeResults(count: 6)
+        let sixPrev = SwitcherStageManagerLayout.buildDrumRollLayout(windowResults: sixResults, selectedIndex: 2, isGrouped: false, maxViewportHeight: 852)
+        let sixNext = SwitcherStageManagerLayout.buildDrumRollLayout(windowResults: sixResults, selectedIndex: 3, isGrouped: false, maxViewportHeight: 852)
+        let sixForward = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: sixPrev,
+            nextLayout: sixNext,
+            direction: 1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: sixNext.forwardStepDistance
+        )
+        #expect(sixForward?.exitingCard != nil)
+        #expect(sixForward?.usesExitingOpacity == true)
+        #expect(sixForward?.enteringWindowID == nil)
+        #expect(sixForward?.usesEnteringOpacity == false)
+
+        let sixBackNext = SwitcherStageManagerLayout.buildDrumRollLayout(windowResults: sixResults, selectedIndex: 1, isGrouped: false, maxViewportHeight: 852)
+        let sixBackward = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: sixPrev,
+            nextLayout: sixBackNext,
+            direction: -1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: -sixBackNext.backwardStepDistance
+        )
+        #expect(sixBackward?.exitingCard != nil)
+        #expect(sixBackward?.usesExitingOpacity == false)
+        #expect(sixBackward?.enteringCard != nil)
+        #expect(sixBackward?.usesEnteringOpacity == true)
+        #expect(sixBackward?.usesCompositeEnteringCard == true)
+
+        // 3. 超過境界 7 枚・8 枚（852pt）: 退場・登場ともに空間マスクのみで完結するため二重フェードが発生しないこと
+        for count in [7, 8] {
+            let results = makeResults(count: count)
+            let prev = SwitcherStageManagerLayout.buildDrumRollLayout(windowResults: results, selectedIndex: 2, isGrouped: false, maxViewportHeight: 852)
+            let next = SwitcherStageManagerLayout.buildDrumRollLayout(windowResults: results, selectedIndex: 3, isGrouped: false, maxViewportHeight: 852)
+            let forward = SwitcherStageManagerLayout.buildDrumRollTransition(
+                previousLayout: prev,
+                nextLayout: next,
+                direction: 1,
+                previousSlideOffset: 0,
+                resolvedSlideOffset: next.forwardStepDistance
+            )
+            #expect(forward?.usesExitingOpacity != true)
+            #expect(forward?.usesEnteringOpacity != true)
+            #expect(forward?.enteringWindowID == nil)
+
+            let backNext = SwitcherStageManagerLayout.buildDrumRollLayout(windowResults: results, selectedIndex: 1, isGrouped: false, maxViewportHeight: 852)
+            let backward = SwitcherStageManagerLayout.buildDrumRollTransition(
+                previousLayout: prev,
+                nextLayout: backNext,
+                direction: -1,
+                previousSlideOffset: 0,
+                resolvedSlideOffset: -backNext.backwardStepDistance
+            )
+            #expect(backward?.usesExitingOpacity != true)
+            #expect(backward?.usesEnteringOpacity != true)
+            #expect(backward?.enteringWindowID == nil)
+        }
+    }
+
+    /// 端カードの左辺アンカー縮小スケール算出、超過時の上下端通過カード判定、および Reduce Motion ON 時の等倍固定を検証する
+    @Test("ドラムロール端カードの縮小スケールが非超過・超過の双方で対称連動し、静止時および Reduce Motion ON 時のみ等倍 1.0 固定になる")
+    func stageManagerDrumRollEdgeScaleAndReduceMotionBehavior() {
+        let minScale = SwitcherStageManagerLayout.drumRollEdgeRollMinScale
+        #expect(minScale >= 0.92 && minScale <= 0.94)
+
+        // 1. 進捗に対するスケール算出: 静止・通常は 1.0、退場は 1.0→minScale、登場は minScale→1.0 で完全対称
+        #expect(SwitcherStageManagerLayout.drumRollCardScale(role: .none, progress: 0.5) == 1.0)
+        #expect(SwitcherStageManagerLayout.drumRollCardScale(role: .exiting, progress: 0.0) == 1.0)
+        #expect(abs(SwitcherStageManagerLayout.drumRollCardScale(role: .exiting, progress: 1.0) - minScale) < 1e-6)
+        #expect(abs(SwitcherStageManagerLayout.drumRollCardScale(role: .entering, progress: 0.0) - minScale) < 1e-6)
+        #expect(SwitcherStageManagerLayout.drumRollCardScale(role: .entering, progress: 1.0) == 1.0)
+
+        for sample in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let exitingScale = SwitcherStageManagerLayout.drumRollCardScale(role: .exiting, progress: sample)
+            let mirroredEnteringScale = SwitcherStageManagerLayout.drumRollCardScale(role: .entering, progress: 1.0 - sample)
+            #expect(abs(exitingScale - mirroredEnteringScale) < 1e-6)
+        }
+
+        // 2. Reduce Motion ON 時は縮小のみ無効化（等倍 1.0 固定）、フェード不透明度はそのまま維持
+        for sample in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            #expect(SwitcherStageManagerLayout.drumRollCardScale(role: .exiting, progress: sample, reduceMotion: true) == 1.0)
+            #expect(SwitcherStageManagerLayout.drumRollCardScale(role: .entering, progress: sample, reduceMotion: true) == 1.0)
+        }
+        #expect(SwitcherStageManagerLayout.drumRollCardOpacity(role: .exiting, progress: 0.5, usesOpacityFade: true) == 0.5)
+        #expect(SwitcherStageManagerLayout.drumRollCardOpacity(role: .entering, progress: 0.5, usesOpacityFade: true) == 0.5)
+        #expect(SwitcherStageManagerLayout.drumRollCardOpacity(role: .exiting, progress: 0.5, usesOpacityFade: false) == 1.0)
+        #expect(SwitcherStageManagerLayout.drumRollCardOpacity(role: .entering, progress: 0.5, usesOpacityFade: false) == 1.0)
+
+        // 3. 超過時（15 枚・852pt）の上下端通過カード判定
+        let now = Date()
+        let manyResults: [WindowSearchResult] = (0..<15).map { (idx: Int) -> WindowSearchResult in
+            let timestamp = now.addingTimeInterval(TimeInterval(-idx))
+            let entry = Self.makeEntry(
+                id: "scale-\(idx)",
+                cgWindowID: UInt32(8400 + idx),
+                pid: pid_t(840 + idx),
+                bundleIdentifier: "dev.example.scale\(idx)",
+                appName: "Scale\(idx)",
+                title: "Window \(idx)",
+                date: timestamp
+            )
+            return WindowSearchResult(entry: entry)
+        }
+        let overflowLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: manyResults,
+            selectedIndex: 5,
+            isGrouped: false,
+            maxViewportHeight: 852
+        )
+        let fadeGeometry = SwitcherStageManagerLayout.drumRollFadeGeometry(for: overflowLayout)
+        let metrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: overflowLayout.sections)
+        let step = overflowLayout.forwardStepDistance
+
+        // 静止中（startSlideOffset == 0）はすべてのカードが等倍 .none
+        for section in overflowLayout.sections {
+            for item in section.items {
+                let thumbBottom = metrics.thumbnailBottomYByCardID[item.id] ?? 0
+                let baseTopY = overflowLayout.contentTopOffsetY + thumbBottom - SwitcherStageManagerLayout.previewHeight
+                let staticEffect = SwitcherStageManagerLayout.drumRollSectionCardEdgeEffect(
+                    baseCardTopY: baseTopY,
+                    startSlideOffset: 0,
+                    fadeGeometry: fadeGeometry,
+                    reduceMotion: false
+                )
+                #expect(staticEffect == .none)
+            }
+        }
+
+        // 上方向スライド（+step）: 上端抜けカードが .exiting、下端進入カードが .entering、中央選択カードは .none、全件 usesOpacityFade == false
+        var forwardExitingCount = 0
+        var forwardEnteringCount = 0
+        for section in overflowLayout.sections {
+            for item in section.items {
+                let thumbBottom = metrics.thumbnailBottomYByCardID[item.id] ?? 0
+                let baseTopY = overflowLayout.contentTopOffsetY + thumbBottom - SwitcherStageManagerLayout.previewHeight
+                let effect = SwitcherStageManagerLayout.drumRollSectionCardEdgeEffect(
+                    baseCardTopY: baseTopY,
+                    startSlideOffset: step,
+                    fadeGeometry: fadeGeometry,
+                    reduceMotion: false
+                )
+                #expect(effect.usesOpacityFade == false)
+                if item.index == 5 {
+                    #expect(effect == .none)
+                }
+                if effect.role == .exiting { forwardExitingCount += 1 }
+                if effect.role == .entering { forwardEnteringCount += 1 }
+
+                // Reduce Motion ON 時は超過時の上下端通過カードも等倍 .none 固定
+                let reducedEffect = SwitcherStageManagerLayout.drumRollSectionCardEdgeEffect(
+                    baseCardTopY: baseTopY,
+                    startSlideOffset: step,
+                    fadeGeometry: fadeGeometry,
+                    reduceMotion: true
+                )
+                #expect(reducedEffect == .none)
+            }
+        }
+        #expect(forwardExitingCount >= 1)
+        #expect(forwardEnteringCount >= 1)
+
+        // 下方向スライド（-step）でも対称に下端退場・上端登場が検出されること
+        var backwardExitingCount = 0
+        var backwardEnteringCount = 0
+        for section in overflowLayout.sections {
+            for item in section.items {
+                let thumbBottom = metrics.thumbnailBottomYByCardID[item.id] ?? 0
+                let baseTopY = overflowLayout.contentTopOffsetY + thumbBottom - SwitcherStageManagerLayout.previewHeight
+                let effect = SwitcherStageManagerLayout.drumRollSectionCardEdgeEffect(
+                    baseCardTopY: baseTopY,
+                    startSlideOffset: -step,
+                    fadeGeometry: fadeGeometry,
+                    reduceMotion: false
+                )
+                #expect(effect.usesOpacityFade == false)
+                if effect.role == .exiting { backwardExitingCount += 1 }
+                if effect.role == .entering { backwardEnteringCount += 1 }
+            }
+        }
+        #expect(backwardExitingCount >= 1)
+        #expect(backwardEnteringCount >= 1)
+    }
+
+    /// 超過時スライドの進捗同期・連続押下／逆方向切り返し・独立合成レイヤー描画時のサイズ不変性・ドラッグ起動・ランチャー非干渉を検証する
+    @MainActor
+    @Test("超過時・非超過時・ドラッグ起動のドラムロール移動で進捗と独立合成描画が破綻なく動作し、パネル高さ膨張やランチャー回帰がない")
+    func stageManagerDrumRollOverflowSlideProgressAndCompositeViewRendering() {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = (0..<15).map { (idx: Int) -> RawWindowCandidate in
+            let timestamp = now.addingTimeInterval(TimeInterval(-idx))
+            return RawWindowCandidate(
+                id: "ov-\(idx)",
+                cgWindowID: UInt32(8500 + idx),
+                pid: pid_t(850 + idx),
+                bundleIdentifier: "dev.example.ov\(idx)",
+                applicationName: "Over\(idx)",
+                title: "Window \(idx)",
+                lastActivatedAt: timestamp
+            )
+        }
+        let screenRecording = MockScreenRecordingPermissionService()
+        screenRecording.stubbedStatus = .granted
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            installedAppService: MockInstalledAppService(),
+            screenRecordingPermissionService: screenRecording,
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: false,
+            isLauncherGroupedByApp: false
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+
+        // 1. 15 枚超過時: transition == nil でもスライド開始時は startOffset != 0・progress == 0.0 で縮小ロール同期可能になること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.drumRollSlideStartOffsetY == 0)
+        #expect(viewModel.drumRollTransitionProgress == 1.0)
+
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.drumRollTransition == nil)
+        #expect(viewModel.drumRollSlideStartOffsetY > 0)
+        #expect(viewModel.drumRollTransitionProgress == 0.0)
+
+        let overflowHosting = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
+        overflowHosting.layoutSubtreeIfNeeded()
+        let overflowView = SwitcherStageManagerView(viewModel: viewModel)
+        #expect(overflowHosting.fittingSize.height.rounded() == overflowView.drumRollLayout.viewportHeight.rounded())
+
+        // 連続押下後に逆方向へ切り返してもクラッシュ・残像なく完了時に 0 / 1.0 へ収束すること
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
+        let latestToken = viewModel.drumRollSlideToken
+        viewModel.completeDrumRollSlideOffsetIfCurrent(token: latestToken)
+        #expect(viewModel.drumRollSlideOffsetY == 0)
+        #expect(viewModel.drumRollTransitionProgress == 1.0)
+        viewModel.finishDrumRollTransitionIfCurrent(token: latestToken)
+        #expect(viewModel.drumRollSlideStartOffsetY == 0)
+        #expect(viewModel.drumRollTransition == nil)
+
+        // 2. 非超過 4 枚＋グルーピング ON（独立合成退場・登場カード描画中）でもビューポート高さが膨張しないこと
+        viewModel.cancel()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "c1", cgWindowID: 8601, pid: 861, bundleIdentifier: "com.google.Chrome", applicationName: "Chrome", title: "One", lastActivatedAt: now),
+            RawWindowCandidate(id: "c2", cgWindowID: 8602, pid: 862, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "Two", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "c3", cgWindowID: 8603, pid: 863, bundleIdentifier: "com.microsoft.VSCode", applicationName: "Code", title: "Three", lastActivatedAt: now.addingTimeInterval(-2)),
+            RawWindowCandidate(id: "c4", cgWindowID: 8604, pid: 863, bundleIdentifier: "com.microsoft.VSCode", applicationName: "Code", title: "Four", lastActivatedAt: now.addingTimeInterval(-3))
+        ]
+        viewModel.updateNormalSwitcherGrouping(true)
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        #expect(viewModel.drumRollTransition?.usesCompositeEnteringCard == true)
+        #expect(viewModel.drumRollTransition?.usesExitingOpacity == true)
+        let dragView = SwitcherStageManagerView(viewModel: viewModel)
+        let dragHosting = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
+        dragHosting.layoutSubtreeIfNeeded()
+        #expect(dragHosting.fittingSize.height.rounded() == dragView.drumRollLayout.viewportHeight.rounded())
+
+        // 3. 検索ランチャーは従来通りドラムロール無効
+        viewModel.cancel()
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        let launcherView = SwitcherStageManagerView(viewModel: viewModel)
+        #expect(launcherView.usesDrumRollLayout == false)
+        #expect(viewModel.drumRollTransition == nil)
+        #expect(viewModel.drumRollSlideStartOffsetY == 0)
     }
 }
 
