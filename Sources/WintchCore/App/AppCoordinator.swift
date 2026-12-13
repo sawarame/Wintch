@@ -121,6 +121,10 @@ public final class AppCoordinator {
     private var pendingAutomaticUpdate: (release: AppReleaseInfo, currentVersion: SemanticVersion)?
     /// 起動時自動アップデート確認タスク
     private var automaticUpdateCheckTask: Task<Void, Never>?
+    /// 権限許可直後の WindowServer 反映遅延で CGEventTap 起動が一時失敗した際の有限バックオフ再試行タスク
+    private var monitoringStartRetryTask: Task<Void, Never>?
+    /// 監視開始失敗時のバックオフ再試行遅延リスト（テスト時に短縮差し替え可能）
+    private let monitoringStartRetryDelays: [Duration]
     /// 起動時自動アップデート確認タスクが実行中かどうか（テストでの確定完了待機用）
     internal var isAutomaticUpdateCheckRunning: Bool {
         automaticUpdateCheckTask != nil
@@ -179,10 +183,18 @@ public final class AppCoordinator {
         updateService: any AppUpdateServicing = AppUpdateService(),
         appIdentity: AppIdentity = .current,
         versionInfo: AppVersionInfo = .current,
-        preferredLanguagesProvider: @escaping @Sendable () -> [String] = { Locale.preferredLanguages }
+        preferredLanguagesProvider: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
+        monitoringStartRetryDelays: [Duration] = [
+            .milliseconds(150),
+            .milliseconds(300),
+            .milliseconds(500),
+            .milliseconds(1_000),
+            .milliseconds(1_500),
+        ]
     ) {
         self.appIdentity = appIdentity
         self.versionInfo = versionInfo
+        self.monitoringStartRetryDelays = monitoringStartRetryDelays
         self.windowService = windowService
         self.hotKeyMonitor = hotKeyMonitor
         self.permissionService = permissionService
@@ -372,6 +384,7 @@ public final class AppCoordinator {
 
     /// アプリケーションを安全に終了する
     public func quit() {
+        cancelMonitoringStartRetry()
         automaticUpdateCheckTask?.cancel()
         switcherViewModel.stopCaptureWork()
         hotKeyMonitor.stopMonitoring()
@@ -427,33 +440,78 @@ public final class AppCoordinator {
     public func updatePermissionState(_ status: AccessibilityPermissionStatus) {
         switch status {
         case .granted:
-            // CGEventTap の作成・有効化に失敗した場合は未許可扱いとして安全に誘導画面を維持する
+            // 権限許可直後は WindowServer の TCC 反映が数ミリ秒〜数百ミリ秒遅れて CGEventTap 作成が一時失敗することがあるため、
+            // 安全に未許可状態を維持したまま有限回数のバックオフ再試行を予約する
             guard hotKeyMonitor.startMonitoring() else {
-                transitionToDeniedState()
+                Self.logger.warning("アクセシビリティ権限は許可済みですが CGEventTap の開始に失敗したため未許可状態を維持し再試行を予約します")
+                transitionToDeniedState(cancelRetry: false)
+                scheduleMonitoringStartRetry()
                 return
             }
-            permissionStatus = .granted
-            settingsViewModel.refreshStatus(permissionStatus: .granted)
-            permissionGuideViewModel.syncStatus(.granted)
-            isPermissionGuidePresented = false
-            permissionWindow?.orderOut(nil)
-            windowService.startObserving()
-            // 権限誘導画面の表示中に保留していた起動時自動チェックの更新通知があればここで提示する
-            if let pending = pendingAutomaticUpdate {
-                presentUpdatePrompt(release: pending.release, currentVersion: pending.currentVersion)
-            }
+            applyGrantedPermissionState()
         case .denied:
-            transitionToDeniedState()
+            transitionToDeniedState(cancelRetry: true)
         }
+    }
+
+    /// ホットキー監視の開始成功後にアプリ全体を許可済み状態へ同期する
+    private func applyGrantedPermissionState() {
+        cancelMonitoringStartRetry()
+        permissionStatus = .granted
+        settingsViewModel.refreshStatus(permissionStatus: .granted)
+        permissionGuideViewModel.syncStatus(.granted)
+        isPermissionGuidePresented = false
+        permissionWindow?.orderOut(nil)
+        windowService.startObserving()
+        Self.logger.notice("アクセシビリティ権限の許可を反映し監視を開始しました")
+        // 権限誘導画面の表示中に保留していた起動時自動チェックの更新通知があればここで提示する
+        if let pending = pendingAutomaticUpdate {
+            presentUpdatePrompt(release: pending.release, currentVersion: pending.currentVersion)
+        }
+    }
+
+    /// 権限許可直後の WindowServer 反映遅延に備え、有限回数のバックオフで監視開始を再試行する
+    private func scheduleMonitoringStartRetry() {
+        cancelMonitoringStartRetry()
+        let delays = monitoringStartRetryDelays
+        guard !delays.isEmpty else { return }
+
+        monitoringStartRetryTask = Task { @MainActor [weak self] in
+            for delay in delays {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                // すでに許可済みへ復帰済み、または実権限自体が未許可へ戻った場合は再試行を打ち切る
+                guard self.permissionStatus == .denied,
+                      self.permissionService.currentStatus() == .granted else {
+                    self.monitoringStartRetryTask = nil
+                    return
+                }
+                if self.hotKeyMonitor.startMonitoring() {
+                    self.applyGrantedPermissionState()
+                    return
+                }
+            }
+            self?.monitoringStartRetryTask = nil
+        }
+    }
+
+    /// 進行中の監視開始バックオフ再試行タスクをキャンセルする
+    private func cancelMonitoringStartRetry() {
+        monitoringStartRetryTask?.cancel()
+        monitoringStartRetryTask = nil
     }
 
     /// 監視中に OS 側のイベントタップ無効化／権限剥奪を検知した際の安全停止処理
     private func handleMonitoringInterrupted() {
-        transitionToDeniedState()
+        transitionToDeniedState(cancelRetry: true)
     }
 
     /// 権限未許可または監視中断時の安全停止と誘導状態への遷移を一元実行する
-    private func transitionToDeniedState() {
+    /// - Parameter cancelRetry: 進行中の監視開始バックオフ再試行も停止する場合は true
+    private func transitionToDeniedState(cancelRetry: Bool = true) {
+        if cancelRetry {
+            cancelMonitoringStartRetry()
+        }
         let shouldPresentGuide = permissionStatus != .denied || !isPermissionGuidePresented
         permissionStatus = .denied
         settingsViewModel.refreshStatus(permissionStatus: .denied)
@@ -527,6 +585,11 @@ public final class AppCoordinator {
 
         permissionGuideViewModel.onPermissionGranted = { [weak self] in
             self?.updatePermissionState(.granted)
+        }
+
+        settingsViewModel.onAccessibilityPermissionGranted = { [weak self] in
+            guard let self, self.permissionStatus == .denied else { return }
+            self.updatePermissionState(.granted)
         }
 
         settingsViewModel.onSelectedTabChanged = { [weak self] _ in

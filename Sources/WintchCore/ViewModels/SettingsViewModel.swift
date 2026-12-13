@@ -179,6 +179,9 @@ public final class SettingsViewModel {
     /// 手動確認で新しい安定版を検出した際に更新ダイアログ表示を要求するコールバック
     public var onUpdateAvailable: ((AppReleaseInfo, SemanticVersion) -> Void)?
 
+    /// 設定画面での権限確認・リクエストによりアクセシビリティ権限の許可を検知した際の通知ハンドラ
+    public var onAccessibilityPermissionGranted: (() -> Void)?
+
     /// 設定永続化ストア
     private let preferencesStore: any PreferencesStoring
     /// グローバルホットキー監視サービス
@@ -437,7 +440,12 @@ public final class SettingsViewModel {
     /// - Parameter overridePermissionStatus: コーディネーター側で確定済みの権限状態を直接反映する場合に指定
     public func refreshStatus(permissionStatus overridePermissionStatus: AccessibilityPermissionStatus? = nil) {
         isLaunchAtLoginEnabled = launchAtLoginService.isEnabled
-        permissionStatus = overridePermissionStatus ?? permissionService.currentStatus()
+        let resolvedPermissionStatus = overridePermissionStatus ?? permissionService.currentStatus()
+        permissionStatus = resolvedPermissionStatus
+        // コーディネーター側が未許可のまま実権限が許可済みへ遷移していた場合は監視再開を同期通知する
+        if overridePermissionStatus == nil && resolvedPermissionStatus == .granted {
+            onAccessibilityPermissionGranted?()
+        }
         // 「システム設定に従う」選択時は OS 優先言語の変化も再評価して反映する
         if appLanguage == .system {
             let latestResolved = appLanguage.resolved(preferredLanguages: preferredLanguagesProvider())
@@ -542,7 +550,11 @@ public final class SettingsViewModel {
     /// OS 標準のアクセシビリティ権限許可プロンプトを要求し、権限ステータスを即時同期する
     public func requestAccessibilityPermission() {
         _ = permissionService.requestPermission()
-        permissionStatus = permissionService.currentStatus()
+        let latest = permissionService.currentStatus()
+        permissionStatus = latest
+        if latest == .granted {
+            onAccessibilityPermissionGranted?()
+        }
     }
 
     /// アクセシビリティ権限設定画面を開く

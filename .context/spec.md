@@ -163,7 +163,7 @@ macOS 標準の `Command + Tab` がアプリケーション単位の切り替え
 
 - **通常監視（`CGEventTap`）と権限剥奪時の入力保護**:
   - バックグラウンドの専用監視スレッドで `CGEventTap`（`.defaultTap`）を稼働させ、監視対象をキーボードイベント（`keyDown`・`flagsChanged`）のみに最小化して修飾キー・キー押下・解放を低遅延で検知・消費する（左マウスボタン監視は非ブロッキングの `NSEvent` モニターへ分離し、OS のクリック操作を一切阻害しない）。
-  - 権限判定は `AXIsProcessTrusted()` に加えて公開 API `CGPreflightPostEventAccess()` を併用し、さらに `DistributedNotificationCenter`（`com.apple.accessibility.api`）を即時購読する。システム設定で権限が削除・変更された際はキャッシュ遅延による OS 入力ロックを防ぐため即座に `CGEventTap` を安全な破棄順序（`CGEvent.tapEnable(false)` → `CFRunLoopRemoveSource` → `CFRunLoopStop` → `CFMachPortInvalidate`）で退避・破棄したうえで実権限と新規タップ構築可否を再検証し、権限喪失時はすべての監視を完全停止して権限誘導画面へ遷移する（権限再付与時は再起動なしで自動復帰）。
+  - 権限判定は `AXIsProcessTrusted()` を正本とし、`DistributedNotificationCenter`（`com.apple.accessibility.api`）を即時購読する。システム設定で権限が削除・変更された際はキャッシュ遅延による OS 入力ロックを防ぐため即座に `CGEventTap` を安全な破棄順序（`CGEvent.tapEnable(false)` → `CFRunLoopRemoveSource` → `CFRunLoopStop` → `CFMachPortInvalidate`）で退避・破棄したうえで、`AXIsProcessTrusted()` および新規 `CGEvent.tapCreate` の構築可否・遅延再確認により実権限を再検証し、権限喪失時はすべての監視を完全停止して権限誘導画面へ遷移する（権限再付与時は再起動なしで自動復帰）。
   - タップのタイムアウト無効化に対してはバースト／長期ウィンドウ付きサーキットブレーカー（`TapTimeoutRecoveryTracker`）で自動再有効化を試行し、実際の権限剥奪・ユーザー／システム無効化時は即座にタップを破棄して権限誘導へフォールバックする。
 - **セキュア入力保護中の代替起動経路（Carbon `RegisterEventHotKey`）**:
   - ブラウザのパスワード入力欄等にフォーカス中（OS のセキュア入力保護有効中、およびフォーカス解除後の残留中）は `CGEventTap` へイベントが届かないため、Carbon `RegisterEventHotKey` による代替ホットキー登録を併用する。

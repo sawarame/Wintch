@@ -164,7 +164,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         var modifierWatchdogTask: Task<Void, Never>?
         var globalMouseMonitor: UncheckedSendable<Any>?
         var localMouseMonitor: UncheckedSendable<Any>?
-        var accessibilityNotificationObserver: UncheckedSendable<NSObjectProtocol>?
+        var accessibilityNotificationSubscription: AccessibilityAPINotificationSubscription?
         var permissionRevalidationTask: Task<Void, Never>?
     }
 
@@ -361,12 +361,12 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     ///   - dragPasteboardSnapshotProvider: ドラッグペーストボード参照クロージャ（既定値はシステム `.drag` ペーストボード）
     ///   - permissionTrustChecker: 実効的なアクセシビリティ権限確認クロージャ（既定値は `AccessibilityPermissionService.isProcessTrusted`）
     ///   - notificationCenter: アクセシビリティ権限変更通知センター（既定値は `DistributedNotificationCenter.default()`）
-    ///   - permissionRevalidationDelays: 権限変更通知後の再検証遅延間隔（既定値は 80ms・300ms）
+    ///   - permissionRevalidationDelays: 権限変更通知後の再検証遅延間隔（既定値は 150ms・500ms）
     public init(
         dragPasteboardSnapshotProvider: @escaping @Sendable () -> FileDragPasteboardSnapshot = HotKeyMonitorService.currentDragPasteboardSnapshot,
         permissionTrustChecker: @escaping @Sendable () -> Bool = AccessibilityPermissionService.isProcessTrusted,
         notificationCenter: NotificationCenter = DistributedNotificationCenter.default(),
-        permissionRevalidationDelays: [Duration] = [.milliseconds(80), .milliseconds(300)]
+        permissionRevalidationDelays: [Duration] = [.milliseconds(150), .milliseconds(500)]
     ) {
         self.dragPasteboardSnapshotProvider = dragPasteboardSnapshotProvider
         self.permissionTrustChecker = permissionTrustChecker
@@ -506,6 +506,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
             callback: Self.eventTapCallback,
             userInfo: selfPtr
         ) else {
+            Self.logger.warning("CGEvent.tapCreate が nil を返したためグローバルキーボード監視を開始できませんでした")
             return false
         }
 
@@ -1443,15 +1444,13 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
 
     /// macOS のアクセシビリティ権限変更通知（`com.apple.accessibility.api`）の即時購読を開始する
     private func installAccessibilityNotificationObserverIfNeeded() {
-        let alreadyInstalled = fallbackRuntimeLock.withLock { $0.accessibilityNotificationObserver != nil }
+        let alreadyInstalled = fallbackRuntimeLock.withLock { $0.accessibilityNotificationSubscription != nil }
         guard !alreadyInstalled else { return }
 
-        let center = accessibilityNotificationCenter.value
-        let observer = center.addObserver(
-            forName: AccessibilityPermissionTrustEvaluator.accessibilityAPIChangedNotificationName,
-            object: nil,
-            queue: nil
-        ) { [weak self] _ in
+        // バックグラウンド常駐中でもシステム設定での権限削除・変更を遅延なく受信するため即時配信で購読する
+        let subscription = AccessibilityAPINotificationSubscription(
+            notificationCenter: accessibilityNotificationCenter.value
+        ) { [weak self] in
             guard let self else { return }
             // メインスレッドの遅延を待たず、通知受信スレッド上で即座に CGEventTap をイベントストリームから退避させる
             if self.runtimeLock.withLock({ $0.isSessionActive }) {
@@ -1461,25 +1460,22 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
                 self?.handleAccessibilityAPIChangedNotification()
             }
         }
-        let boxedObserver = UncheckedSendable(value: observer)
         fallbackRuntimeLock.withLock { state in
-            state.accessibilityNotificationObserver = boxedObserver
+            state.accessibilityNotificationSubscription = subscription
         }
     }
 
     /// アクセシビリティ権限変更通知の購読および進行中の再検証タスクを停止する
     private func removeAccessibilityNotificationObserver() {
-        let extracted = fallbackRuntimeLock.withLock { state -> (observer: UncheckedSendable<NSObjectProtocol>?, task: Task<Void, Never>?) in
-            let currentObserver = state.accessibilityNotificationObserver
+        let extracted = fallbackRuntimeLock.withLock { state -> (subscription: AccessibilityAPINotificationSubscription?, task: Task<Void, Never>?) in
+            let currentSubscription = state.accessibilityNotificationSubscription
             let currentTask = state.permissionRevalidationTask
-            state.accessibilityNotificationObserver = nil
+            state.accessibilityNotificationSubscription = nil
             state.permissionRevalidationTask = nil
-            return (currentObserver, currentTask)
+            return (currentSubscription, currentTask)
         }
         extracted.task?.cancel()
-        if let observer = extracted.observer?.value {
-            accessibilityNotificationCenter.value.removeObserver(observer)
-        }
+        extracted.subscription?.invalidate()
     }
 
     /// OS からアクセシビリティ権限変更通知を受信した際、即座にタップを安全退避して実権限と再構築可否を再検証する
@@ -1647,9 +1643,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         }
         extracted.modifierWatchdogTask?.cancel()
         extracted.permissionRevalidationTask?.cancel()
-        if let observer = extracted.accessibilityNotificationObserver?.value {
-            accessibilityNotificationCenter.value.removeObserver(observer)
-        }
+        extracted.accessibilityNotificationSubscription?.invalidate()
 
         let hasMainActorHandles = extracted.localEventMonitor != nil
             || extracted.globalMouseMonitor != nil

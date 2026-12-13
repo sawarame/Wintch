@@ -20,20 +20,11 @@ struct AccessibilityPermissionSafetyTests {
 
     // MARK: - Domain 純粋判定ロジック
 
-    /// AXIsProcessTrusted と CGPreflightPostEventAccess の両方が true の場合のみ許可扱いとなることを検証する
-    @Test("AccessibilityPermissionTrustEvaluator は AX と PostEvent の両方が有効な場合のみ許可と判定する")
-    func requiresBothAXAndPostEventAccess() {
-        #expect(AccessibilityPermissionTrustEvaluator.isEffectiveTrusted(isAXTrusted: true, hasPostEventAccess: true) == true)
-        #expect(AccessibilityPermissionTrustEvaluator.status(isAXTrusted: true, hasPostEventAccess: true) == .granted)
-
-        #expect(AccessibilityPermissionTrustEvaluator.isEffectiveTrusted(isAXTrusted: true, hasPostEventAccess: false) == false)
-        #expect(AccessibilityPermissionTrustEvaluator.status(isAXTrusted: true, hasPostEventAccess: false) == .denied)
-
-        #expect(AccessibilityPermissionTrustEvaluator.isEffectiveTrusted(isAXTrusted: false, hasPostEventAccess: true) == false)
-        #expect(AccessibilityPermissionTrustEvaluator.status(isAXTrusted: false, hasPostEventAccess: true) == .denied)
-
-        #expect(AccessibilityPermissionTrustEvaluator.isEffectiveTrusted(isAXTrusted: false, hasPostEventAccess: false) == false)
-        #expect(AccessibilityPermissionTrustEvaluator.status(isAXTrusted: false, hasPostEventAccess: false) == .denied)
+    /// AXIsProcessTrusted の結果が権限状態へ正しく変換されることを検証する
+    @Test("AccessibilityPermissionTrustEvaluator は AXIsProcessTrusted の結果を権限状態へ変換する")
+    func mapsAXTrustToPermissionStatus() {
+        #expect(AccessibilityPermissionTrustEvaluator.status(isAXTrusted: true) == .granted)
+        #expect(AccessibilityPermissionTrustEvaluator.status(isAXTrusted: false) == .denied)
     }
 
     /// 権限変更通知の対処方針および再検証結果判定が仕様どおりであることを検証する
@@ -85,17 +76,22 @@ struct AccessibilityPermissionSafetyTests {
 
     // MARK: - AccessibilityPermissionService 分散通知監視テスト
 
-    /// OS 分散通知の受信により定期ポーリング間隔を待たずに即座および遅延再確認で権限変化が通知されることを検証する
-    @Test("AccessibilityPermissionService は権限変更通知で即時検知および遅延再確認を行い停止後は反応しない")
+    /// OS 分散通知の受信時に 0ms で早漏確認してキャッシュ汚染せず、待機後の最新権限変化を確実に検知することを検証する
+    @Test("AccessibilityPermissionService は権限変更通知直後の早漏確認を避けて TCC 更新後の権限変化を検知し停止後は反応しない")
     @MainActor
     func permissionServiceReactsImmediatelyAndOnDelayedRecheck() async {
         let center = NotificationCenter()
-        let trustedFlag = OSAllocatedUnfairLock(initialState: true)
+        let stateLock = OSAllocatedUnfairLock(initialState: (trusted: true, checkCount: 0))
         let service = AccessibilityPermissionService(
-            trustProvider: { trustedFlag.withLock { $0 } },
+            trustProvider: {
+                stateLock.withLock { state in
+                    state.checkCount += 1
+                    return state.trusted
+                }
+            },
             notificationCenter: center,
             pollingInterval: .seconds(60),
-            recheckDelays: [.milliseconds(25), .milliseconds(60)]
+            recheckDelays: [.milliseconds(40), .milliseconds(80)]
         )
 
         var observedStatuses: [AccessibilityPermissionStatus] = []
@@ -104,24 +100,31 @@ struct AccessibilityPermissionSafetyTests {
         }
         defer { service.stopMonitoring() }
 
-        // 1. 権限削除と同時に通知が届いた場合、60 秒ポーリングを待たず即座に .denied が通知される
-        trustedFlag.withLock { $0 = false }
+        let initialCheckCount = stateLock.withLock { $0.checkCount }
+
+        // 1. 通知受信直後の 0ms 時点では AXIsProcessTrusted() を呼ばず（キャッシュ汚染防止）、
+        //    直後に DB 更新が完了した結果を遅延確認で確実に取得する
         center.post(name: AccessibilityPermissionTrustEvaluator.accessibilityAPIChangedNotificationName, object: nil)
+        #expect(stateLock.withLock { $0.checkCount } == initialCheckCount)
 
-        let didDetectImmediateDeny = await waitUntil { observedStatuses == [.denied] }
-        #expect(didDetectImmediateDeny == true)
+        // 通知から 10ms 後に tccd DB が Denied へ更新される状況を再現する
+        try? await Task.sleep(for: .milliseconds(10))
+        stateLock.withLock { $0.trusted = false }
 
-        // 2. 再許可時も通知受信時点では一時的にキャッシュ遅延があっても遅延再確認で .granted を検知する
+        let didDetectDeny = await waitUntil { observedStatuses == [.denied] }
+        #expect(didDetectDeny == true)
+
+        // 2. 再許可時も通知直後はまだ Denied だが 10ms 後に Allowed となるレースで確実に .granted を検知する
         center.post(name: AccessibilityPermissionTrustEvaluator.accessibilityAPIChangedNotificationName, object: nil)
         try? await Task.sleep(for: .milliseconds(10))
-        trustedFlag.withLock { $0 = true }
+        stateLock.withLock { $0.trusted = true }
 
-        let didDetectDelayedGrant = await waitUntil { observedStatuses == [.denied, .granted] }
-        #expect(didDetectDelayedGrant == true)
+        let didDetectGrant = await waitUntil { observedStatuses == [.denied, .granted] }
+        #expect(didDetectGrant == true)
 
         // 3. stopMonitoring 後は通知を受けてもコールバックが発火しない
         service.stopMonitoring()
-        trustedFlag.withLock { $0 = false }
+        stateLock.withLock { $0.trusted = false }
         center.post(name: AccessibilityPermissionTrustEvaluator.accessibilityAPIChangedNotificationName, object: nil)
         try? await Task.sleep(for: .milliseconds(80))
         #expect(observedStatuses == [.denied, .granted])
@@ -290,5 +293,84 @@ struct AccessibilityPermissionSafetyTests {
         let didInterrupt = await waitUntil { interruptedCount == 1 }
         #expect(didInterrupt == true)
         #expect(counters.withLock { $0.evacuations } == 2)
+    }
+
+    // MARK: - AppCoordinator 権限許可直後の遅延リトライおよび設定画面同期テスト
+
+    /// 権限許可直後に WindowServer の反映待ちで startMonitoring が一時失敗しても有限バックオフ再試行で自動復旧することを検証する
+    @Test("AppCoordinator は権限許可直後の startMonitoring 一時失敗を有限バックオフ再試行で自動復旧する")
+    @MainActor
+    func coordinatorRetriesMonitoringStartAfterTransientGrantDelay() async {
+        let windowService = MockWindowService()
+        let hotKeyMonitor = MockHotKeyMonitor()
+        hotKeyMonitor.startMonitoringResult = false
+        let permissionService = MockAccessibilityPermissionService()
+        permissionService.stubbedStatus = .denied
+
+        let coordinator = AppCoordinator(
+            windowService: windowService,
+            hotKeyMonitor: hotKeyMonitor,
+            permissionService: permissionService,
+            preferencesStore: MockPreferencesStore(),
+            launchAtLoginService: MockLaunchAtLoginService(),
+            iconProvider: MockIconProvider(),
+            installedAppService: MockInstalledAppService(),
+            windowFrontPresenter: MockWindowFrontPresenter(),
+            monitoringStartRetryDelays: [.milliseconds(20), .milliseconds(30), .milliseconds(40)]
+        )
+
+        coordinator.start()
+        #expect(coordinator.permissionStatus == .denied)
+
+        // 権限が許可された直後は一時的に CGEvent.tapCreate が失敗し、少し遅れて成功する状況を再現する
+        permissionService.simulateStatusChange(.granted)
+        #expect(coordinator.permissionStatus == .denied)
+        #expect(coordinator.isPermissionGuidePresented == true)
+
+        hotKeyMonitor.startMonitoringResult = true
+        let didRecover = await waitUntil {
+            coordinator.permissionStatus == .granted && hotKeyMonitor.isMonitoring
+        }
+        #expect(didRecover == true)
+        #expect(coordinator.isPermissionGuidePresented == false)
+        #expect(coordinator.settingsViewModel.permissionStatus == .granted)
+        #expect(windowService.startObservingCallCount == 1)
+    }
+
+    /// 設定画面で権限再確認を行った際、コーディネーター側が未許可のまま実権限が許可済みなら同期的に監視再開することを検証する
+    @Test("設定画面の権限再確認で許可済みを検知するとコーディネーター側も監視再開へ同期する")
+    @MainActor
+    func settingsRefreshSynchronizesGrantedStateToCoordinator() {
+        let windowService = MockWindowService()
+        let hotKeyMonitor = MockHotKeyMonitor()
+        hotKeyMonitor.startMonitoringResult = false
+        let permissionService = MockAccessibilityPermissionService()
+        permissionService.stubbedStatus = .granted
+
+        let coordinator = AppCoordinator(
+            windowService: windowService,
+            hotKeyMonitor: hotKeyMonitor,
+            permissionService: permissionService,
+            preferencesStore: MockPreferencesStore(),
+            launchAtLoginService: MockLaunchAtLoginService(),
+            iconProvider: MockIconProvider(),
+            installedAppService: MockInstalledAppService(),
+            windowFrontPresenter: MockWindowFrontPresenter(),
+            monitoringStartRetryDelays: []
+        )
+
+        coordinator.start()
+        #expect(coordinator.permissionStatus == .denied)
+        #expect(hotKeyMonitor.isMonitoring == false)
+
+        // WindowServer 側の準備完了後に設定画面の refreshStatus を呼ぶと、コーディネーター側も許可済み・監視稼働へ同期される
+        hotKeyMonitor.startMonitoringResult = true
+        coordinator.settingsViewModel.refreshStatus()
+
+        #expect(coordinator.permissionStatus == .granted)
+        #expect(coordinator.settingsViewModel.permissionStatus == .granted)
+        #expect(coordinator.isPermissionGuidePresented == false)
+        #expect(hotKeyMonitor.isMonitoring == true)
+        #expect(windowService.startObservingCallCount == 1)
     }
 }

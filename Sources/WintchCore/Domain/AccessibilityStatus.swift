@@ -29,22 +29,11 @@ public enum AccessibilityPermissionTrustEvaluator {
     /// macOS がアクセシビリティ権限の変更時に配信する分散通知名
     public static let accessibilityAPIChangedNotificationName = Notification.Name("com.apple.accessibility.api")
 
-    /// AX API 信頼状態と CoreGraphics イベント送信権限の両面から実効的な許可状態を判定する
-    /// - Parameters:
-    ///   - isAXTrusted: `AXIsProcessTrusted()` の結果
-    ///   - hasPostEventAccess: `CGPreflightPostEventAccess()` の結果
-    /// - Returns: 両方が有効でイベントタップを安全に運用できる場合は true
-    public static func isEffectiveTrusted(isAXTrusted: Bool, hasPostEventAccess: Bool) -> Bool {
-        isAXTrusted && hasPostEventAccess
-    }
-
-    /// AX API 信頼状態と CoreGraphics イベント送信権限から権限状態列挙値を導出する
-    /// - Parameters:
-    ///   - isAXTrusted: `AXIsProcessTrusted()` の結果
-    ///   - hasPostEventAccess: `CGPreflightPostEventAccess()` の結果
-    /// - Returns: 有効な場合は `.granted`、いずれかが欠けている場合は `.denied`
-    public static func status(isAXTrusted: Bool, hasPostEventAccess: Bool) -> AccessibilityPermissionStatus {
-        isEffectiveTrusted(isAXTrusted: isAXTrusted, hasPostEventAccess: hasPostEventAccess) ? .granted : .denied
+    /// AX API 信頼状態から権限状態列挙値を導出する
+    /// - Parameter isAXTrusted: `AXIsProcessTrusted()` の結果
+    /// - Returns: 有効な場合は `.granted`、未許可の場合は `.denied`
+    public static func status(isAXTrusted: Bool) -> AccessibilityPermissionStatus {
+        isAXTrusted ? .granted : .denied
     }
 
     /// 権限変更通知を受信した際に監視セッションが取るべき対処方針を判定する
@@ -58,7 +47,7 @@ public enum AccessibilityPermissionTrustEvaluator {
 
     /// 退避後の再検証結果から監視継続または中断を判定する
     /// - Parameters:
-    ///   - isPermissionTrusted: 再検証時点の実効的なアクセシビリティ権限状態
+    ///   - isPermissionTrusted: 再検証時点の `AXIsProcessTrusted()` 結果
     ///   - didRestartEventTap: 新規 `CGEventTap` の作成・健全性確認に成功したか
     /// - Returns: 実行すべき `AccessibilityRevalidationOutcome`
     public static func evaluateRevalidation(
