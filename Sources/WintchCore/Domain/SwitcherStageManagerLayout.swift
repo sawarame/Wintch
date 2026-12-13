@@ -226,6 +226,141 @@ public struct SwitcherStageManagerSection: Identifiable, Equatable, Sendable {
     }
 }
 
+/// ドラムロール移動中の個別カードに適用する端遷移ロール
+public enum SwitcherStageManagerDrumRollEdgeRole: Equatable, Sendable {
+    /// 静止中または内側移動中の通常カード（端フェード・端縮小なし）
+    case none
+    /// 上端または下端から外側へ退場するカード
+    case exiting
+    /// 上端または下端の外側から内側へ登場するカード
+    case entering
+}
+
+/// ドラムロール移動中の個別カードへ適用する端フェード・端縮小パラメータ
+public struct SwitcherStageManagerDrumRollCardEdgeEffect: Equatable, Sendable {
+    /// カードの端遷移ロール（退場・登場・なし）
+    public let role: SwitcherStageManagerDrumRollEdgeRole
+
+    /// 時間ベースの個別不透明度フェードを適用するかどうか（超過端で空間マスクのみの場合は false）
+    public let usesOpacityFade: Bool
+
+    /// 端縮小の強度係数（0.0〜1.0、標準の完全端通過時は 1.0）
+    public let scaleIntensity: CGFloat
+
+    /// 端遷移エフェクトなし（不透明度 1.0・等倍 1.0）を表す既定値
+    public static let none = SwitcherStageManagerDrumRollCardEdgeEffect(
+        role: .none,
+        usesOpacityFade: false,
+        scaleIntensity: 0
+    )
+
+    /// 端遷移エフェクトモデルを初期化する
+    /// - Parameters:
+    ///   - role: カードの端遷移ロール
+    ///   - usesOpacityFade: 時間ベースの個別不透明度フェードを適用する場合は true
+    ///   - scaleIntensity: 端縮小の強度係数（0.0〜1.0）
+    public init(
+        role: SwitcherStageManagerDrumRollEdgeRole,
+        usesOpacityFade: Bool,
+        scaleIntensity: CGFloat
+    ) {
+        self.role = role
+        self.usesOpacityFade = usesOpacityFade
+        self.scaleIntensity = scaleIntensity.isFinite ? min(max(scaleIntensity, 0), 1) : 0
+    }
+}
+
+/// ドラムロールの空間ソフトフェードマスクを構成するグラデーションストップ値
+public struct SwitcherStageManagerDrumRollMaskStop: Equatable, Sendable {
+    /// ビューポート上端（0.0）〜下端（1.0）の正規化位置
+    public let location: Double
+
+    /// マスク不透明度（0.0 = 完全透明、1.0 = 完全不透明）
+    public let opacity: Double
+
+    /// マスクストップを初期化する
+    /// - Parameters:
+    ///   - location: ビューポート上端基準の正規化位置（0.0〜1.0）
+    ///   - opacity: マスク不透明度（0.0〜1.0）
+    public init(location: Double, opacity: Double) {
+        self.location = location.isFinite ? min(max(location, 0.0), 1.0) : 0.0
+        self.opacity = opacity.isFinite ? min(max(opacity, 0.0), 1.0) : 0.0
+    }
+}
+
+/// ドラムロールビューポートの上下端に適用する対称ソフトフェード帯のジオメトリ
+public struct SwitcherStageManagerDrumRollFadeGeometry: Equatable, Sendable {
+    /// 基準となるドラムロールビューポート高さ（ポイント）
+    public let viewportHeight: CGFloat
+
+    /// 上端側で完全透明（opacity = 0.0）へ到達する Y 座標（ビューポート上端基準、ポイント）
+    public let topTransparentY: CGFloat
+
+    /// 上端側で完全不透明（opacity = 1.0）へ到達する Y 座標（ビューポート上端基準、ポイント）
+    public let topOpaqueY: CGFloat
+
+    /// 下端側で完全不透明（opacity = 1.0）が終了する Y 座標（ビューポート上端基準、ポイント）
+    public let bottomOpaqueY: CGFloat
+
+    /// 下端側で完全透明（opacity = 0.0）へ到達する Y 座標（ビューポート上端基準、ポイント）
+    public let bottomTransparentY: CGFloat
+
+    /// 上端ソフトフェード帯の幅（ポイント）
+    public var topFadeBandHeight: CGFloat {
+        max(topOpaqueY - topTransparentY, 0)
+    }
+
+    /// 下端ソフトフェード帯の幅（ポイント）
+    public var bottomFadeBandHeight: CGFloat {
+        max(bottomTransparentY - bottomOpaqueY, 0)
+    }
+
+    /// 上下いずれかに有効なソフトフェード帯が存在するかどうか
+    public var hasFade: Bool {
+        topFadeBandHeight > 0.001 || bottomFadeBandHeight > 0.001
+    }
+
+    /// フェードなし（全面不透明）を表すジオメトリを生成する
+    /// - Parameter viewportHeight: 基準ビューポート高さ（ポイント）
+    /// - Returns: 上下フェード幅 0 のジオメトリ
+    public static func none(viewportHeight: CGFloat) -> SwitcherStageManagerDrumRollFadeGeometry {
+        let safeHeight = (viewportHeight.isFinite && viewportHeight > 0) ? viewportHeight : 0
+        return SwitcherStageManagerDrumRollFadeGeometry(
+            viewportHeight: safeHeight,
+            topTransparentY: 0,
+            topOpaqueY: 0,
+            bottomOpaqueY: safeHeight,
+            bottomTransparentY: safeHeight
+        )
+    }
+
+    /// フェードジオメトリを初期化する
+    /// - Parameters:
+    ///   - viewportHeight: 基準ビューポート高さ（ポイント）
+    ///   - topTransparentY: 上端側の完全透明 Y 座標（ポイント）
+    ///   - topOpaqueY: 上端側の完全不透明開始 Y 座標（ポイント）
+    ///   - bottomOpaqueY: 下端側の完全不透明終了 Y 座標（ポイント）
+    ///   - bottomTransparentY: 下端側の完全透明 Y 座標（ポイント）
+    public init(
+        viewportHeight: CGFloat,
+        topTransparentY: CGFloat,
+        topOpaqueY: CGFloat,
+        bottomOpaqueY: CGFloat,
+        bottomTransparentY: CGFloat
+    ) {
+        let safeHeight = (viewportHeight.isFinite && viewportHeight > 0) ? viewportHeight : 0
+        let safeTopTransparent = topTransparentY.isFinite ? min(max(topTransparentY, 0), safeHeight) : 0
+        let safeTopOpaque = topOpaqueY.isFinite ? min(max(topOpaqueY, safeTopTransparent), safeHeight) : safeTopTransparent
+        let safeBottomOpaque = bottomOpaqueY.isFinite ? min(max(bottomOpaqueY, safeTopOpaque), safeHeight) : safeHeight
+        let safeBottomTransparent = bottomTransparentY.isFinite ? min(max(bottomTransparentY, safeBottomOpaque), safeHeight) : safeHeight
+        self.viewportHeight = safeHeight
+        self.topTransparentY = safeTopTransparent
+        self.topOpaqueY = safeTopOpaque
+        self.bottomOpaqueY = safeBottomOpaque
+        self.bottomTransparentY = safeBottomTransparent
+    }
+}
+
 /// ドラムロール 1 ステップ移動時に、押し出される退場カードと新しく現れる登場カードを表す値型
 public struct SwitcherStageManagerDrumRollTransition: Equatable, Sendable {
     /// 退場カードが押し出される側の端
@@ -236,7 +371,7 @@ public struct SwitcherStageManagerDrumRollTransition: Equatable, Sendable {
         case bottom
     }
 
-    /// 押し出されて移動しながらフェードアウトする一時退場カード（ビューポート外で切り替わる場合は nil）
+    /// 押し出されて移動しながら退場する一時退場カード（ビューポート外で切り替わる場合は nil）
     public let exitingCard: SwitcherStageManagerCardItem?
 
     /// 一時退場カードに適用する表示ロール（移動前と同じアイコン表示・サムネイル左余白を引き継ぐ）
@@ -248,28 +383,63 @@ public struct SwitcherStageManagerDrumRollTransition: Equatable, Sendable {
     /// 退場カードの移動完了時目標 Y 座標（ビューポート上端基準、ポイント）。描画時はスライドオフセットを加算する
     public let exitingCardTargetY: CGFloat
 
-    /// 反対側から新しく見えてフェードインする登場カードのウィンドウ ID（ビューポート外で切り替わる場合は nil）
+    /// 一時退場カードへ時間ベースの個別不透明度フェードアウトを適用するかどうか（超過端で空間マスクのみで消え切る場合は false）
+    public let usesExitingOpacity: Bool
+
+    /// 反対側から新しく見えて時間ベース個別フェードイン対象となる登場カードのウィンドウ ID（空間マスクのみで登場する場合や画面外時は nil）
     public let enteringWindowID: String?
+
+    /// 独立合成グループとしてフェードイン描画する登場カード項目（二重透け防止用、個別フェードイン不要時は nil）
+    public let enteringCard: SwitcherStageManagerCardItem?
+
+    /// 独立合成描画する登場カードに適用する表示ロール
+    public let enteringCardPresentation: SwitcherStageManagerCardPresentation
+
+    /// 登場カードの移動完了時目標 Y 座標（ビューポート上端基準、ポイント）。描画時はスライドオフセットを加算する
+    public let enteringCardTargetY: CGFloat
+
+    /// 登場カードへ時間ベースの個別不透明度フェードインを適用するかどうか（超過端で空間マスクのみで現れる場合は false）
+    public let usesEnteringOpacity: Bool
+
+    /// 登場カードを独立合成グループ（`.compositingGroup()`）で描画すべきかどうか
+    public var usesCompositeEnteringCard: Bool {
+        usesEnteringOpacity && enteringCard != nil && enteringWindowID != nil
+    }
 
     /// ドラムロール遷移モデルを初期化する
     /// - Parameters:
-    ///   - exitingCard: 押し出されてフェードアウトする一時退場カード（不要時は nil）
+    ///   - exitingCard: 押し出されて退場する一時退場カード（不要時は nil）
     ///   - exitingCardPresentation: 一時退場カードの表示ロール
     ///   - exitingEdge: 退場カードが押し出される端
     ///   - exitingCardTargetY: 退場カードの移動完了時目標 Y 座標（ビューポート上端基準、ポイント）
-    ///   - enteringWindowID: 新たに見えてフェードインする登場カードのウィンドウ ID（不要時は nil）
+    ///   - usesExitingOpacity: 一時退場カードへ時間ベースの個別不透明度フェードアウトを適用する場合は true
+    ///   - enteringWindowID: 時間ベース個別フェードイン対象となる登場カードのウィンドウ ID（不要時は nil）
+    ///   - enteringCard: 独立合成グループ描画する登場カード項目（不要時は nil）
+    ///   - enteringCardPresentation: 登場カードの表示ロール
+    ///   - enteringCardTargetY: 登場カードの移動完了時目標 Y 座標（ビューポート上端基準、ポイント）
+    ///   - usesEnteringOpacity: 登場カードへ時間ベースの個別不透明度フェードインを適用する場合は true
     public init(
         exitingCard: SwitcherStageManagerCardItem?,
         exitingCardPresentation: SwitcherStageManagerCardPresentation = .standalone,
         exitingEdge: Edge,
         exitingCardTargetY: CGFloat,
-        enteringWindowID: String?
+        usesExitingOpacity: Bool = true,
+        enteringWindowID: String?,
+        enteringCard: SwitcherStageManagerCardItem? = nil,
+        enteringCardPresentation: SwitcherStageManagerCardPresentation = .standalone,
+        enteringCardTargetY: CGFloat = 0,
+        usesEnteringOpacity: Bool = true
     ) {
         self.exitingCard = exitingCard
         self.exitingCardPresentation = exitingCardPresentation
         self.exitingEdge = exitingEdge
         self.exitingCardTargetY = exitingCardTargetY
+        self.usesExitingOpacity = usesExitingOpacity
         self.enteringWindowID = enteringWindowID
+        self.enteringCard = enteringCard
+        self.enteringCardPresentation = enteringCardPresentation
+        self.enteringCardTargetY = enteringCardTargetY
+        self.usesEnteringOpacity = usesEnteringOpacity
     }
 }
 
@@ -970,13 +1140,15 @@ public enum SwitcherStageManagerLayout {
             return .full(viewportHeight: layout.viewportHeight)
         }
 
-        // ビューポート最大高さを超過している場合は上下端ともコンテンツが埋まっているため全面表示を維持する
-        if layout.isOverflowingViewport {
-            return .full(viewportHeight: layout.viewportHeight)
-        }
-
-        let rawTopY = layout.contentTopOffsetY - scrollVerticalPadding
-        let rawBottomY = layout.contentTopOffsetY + layout.totalContentHeight + scrollVerticalPadding
+        // オーバースキャン削減済み端は必ずビューポート外までコンテンツが続くため端インセット 0、
+        // そうでなければ実際のカード／セクション列端から均等余白（scrollVerticalPadding）へフィットさせることで、
+        // 透明フェード滑走路や片側超過時の空き領域による背景間延びを防ぐ
+        let rawTopY: CGFloat = layout.isFirstRingCardIncluded
+            ? (layout.contentTopOffsetY - scrollVerticalPadding)
+            : 0
+        let rawBottomY: CGFloat = layout.isLastRingCardIncluded
+            ? (layout.contentTopOffsetY + layout.totalContentHeight + scrollVerticalPadding)
+            : layout.viewportHeight
         let clampedTopY = min(max(rawTopY, 0), layout.viewportHeight)
         let clampedBottomY = min(max(rawBottomY, clampedTopY), layout.viewportHeight)
 
@@ -1098,49 +1270,401 @@ public enum SwitcherStageManagerLayout {
         return min(max(combined, -maxAbsOffset), maxAbsOffset)
     }
 
-    /// ドラムロールの移動進捗（0.0 = 移動開始、1.0 = 移動完了）から退場カードの不透明度を算出する
+    /// ドラムロール上下端ソフトフェード帯および非超過時透明フェード滑走路の基準幅（ポイント）
+    public static let drumRollEdgeFadeBandHeight: CGFloat = 72
+
+    /// 超過時のビューポート高さに対する上下端ソフトフェード帯割合の安全上限
+    public static let drumRollMaxOverflowEdgeFadeFraction: Double = 0.14
+
+    /// 空間ソフトフェードマスクの S 字カーブ分割数（片側 `samples + 1` 点でサンプリング）
+    public static let drumRollMaskFadeStopSamples: Int = 8
+
+    /// ドラムロール上下端を移動中のカードへ適用する最小縮小率（左辺アンカー・奥行きロール感）
+    public static let drumRollEdgeRollMinScale: CGFloat = 0.93
+
+    /// 超過端で空間マスクの完全透明境界付近まで抜け切る場合に二重フェードを抑止するための安全許容幅（ポイント）
+    public static let drumRollSpatialMaskClearanceMargin: CGFloat = 8
+
+    /// 入力値（0.0〜1.0）へ 3 次 smoothstep の対称 S 字カーブを適用する
+    /// - Parameter value: 正規化進捗（0.0〜1.0、範囲外はクランプ）
+    /// - Returns: 両端勾配 0・中央点対称（`f(t) + f(1 - t) == 1`）の補間値
+    public static func drumRollSmoothstep(_ value: Double) -> Double {
+        guard value.isFinite else { return 0.0 }
+        let t = min(max(value, 0.0), 1.0)
+        return t * t * (3.0 - 2.0 * t)
+    }
+
+    /// 入力値（0.0〜1.0）へ 5 次 smootherstep の滑らかな S 字カーブを適用する（空間グラデーションマスク用）
+    /// - Parameter value: 正規化位置（0.0〜1.0、範囲外はクランプ）
+    /// - Returns: 両端 1 階・2 階微分が 0 となる滑らかな S 字補間値
+    public static func drumRollSmootherstep(_ value: Double) -> Double {
+        guard value.isFinite else { return 0.0 }
+        let t = min(max(value, 0.0), 1.0)
+        return t * t * t * (t * (6.0 * t - 15.0) + 10.0)
+    }
+
+    /// ドラムロールの移動進捗（0.0 = 移動開始、1.0 = 移動完了）から退場カードの対称 S 字不透明度を算出する
     /// - Parameter progress: アニメーション進捗（0.0〜1.0）
-    /// - Returns: 退場カードへ適用する不透明度（1.0 → 0.0）
+    /// - Returns: 退場カードへ適用する不透明度（1.0 → 0.0、`entering(1 - p)` と完全対称）
     public static func drumRollExitingOpacity(progress: Double) -> Double {
-        let clamped = min(max(progress, 0.0), 1.0)
-        return 1.0 - clamped
+        1.0 - drumRollSmoothstep(progress)
     }
 
-    /// ドラムロールの移動進捗（0.0 = 移動開始、1.0 = 移動完了）から登場カードの不透明度を算出する
+    /// ドラムロールの移動進捗（0.0 = 移動開始、1.0 = 移動完了）から登場カードの対称 S 字不透明度を算出する
     /// - Parameter progress: アニメーション進捗（0.0〜1.0）
-    /// - Returns: 登場カードへ適用する不透明度（0.0 → 1.0）
+    /// - Returns: 登場カードへ適用する不透明度（0.0 → 1.0、`exiting(1 - p)` と完全対称）
     public static func drumRollEnteringOpacity(progress: Double) -> Double {
-        min(max(progress, 0.0), 1.0)
+        drumRollSmoothstep(progress)
     }
 
-    /// ドラムロールビューポートの上下端に適用するソフトフェード帯の割合（0.0〜0.5）を算出する
+    /// カードの端遷移ロール・進捗・個別フェード有効フラグから適用すべき不透明度を算出する
+    /// - Parameters:
+    ///   - role: カードの端遷移ロール
+    ///   - progress: アニメーション進捗（0.0〜1.0）
+    ///   - usesOpacityFade: 時間ベースの個別不透明度フェードを適用する場合は true（超過端で空間マスクのみの場合は false）
+    /// - Returns: カードへ適用する不透明度（0.0〜1.0）
+    public static func drumRollCardOpacity(
+        role: SwitcherStageManagerDrumRollEdgeRole,
+        progress: Double,
+        usesOpacityFade: Bool
+    ) -> Double {
+        guard usesOpacityFade else { return 1.0 }
+        switch role {
+        case .none:
+            return 1.0
+        case .exiting:
+            return drumRollExitingOpacity(progress: progress)
+        case .entering:
+            return drumRollEnteringOpacity(progress: progress)
+        }
+    }
+
+    /// カードの端遷移ロール・進捗・進入強度・視差効果軽減設定から左辺アンカー縮小スケールを算出する
+    /// - Parameters:
+    ///   - role: カードの端遷移ロール
+    ///   - progress: アニメーション進捗（0.0〜1.0）
+    ///   - intensity: 縮小強度係数（0.0〜1.0、標準の完全端通過時は 1.0）
+    ///   - reduceMotion: OS の「視差効果を減らす」設定が有効かどうか（有効時は常に等倍 1.0）
+    /// - Returns: カードへ適用する拡大率（静止時・Reduce Motion ON 時は 1.0、端通過中は `drumRollEdgeRollMinScale`〜1.0）
+    public static func drumRollCardScale(
+        role: SwitcherStageManagerDrumRollEdgeRole,
+        progress: Double,
+        intensity: CGFloat = 1.0,
+        reduceMotion: Bool = false
+    ) -> CGFloat {
+        guard !reduceMotion, intensity.isFinite else { return 1.0 }
+        let safeIntensity = min(max(intensity, 0.0), 1.0)
+        guard safeIntensity > 0 else { return 1.0 }
+
+        let maxShrink = (1.0 - drumRollEdgeRollMinScale) * safeIntensity
+        let eased = CGFloat(drumRollSmoothstep(progress))
+        switch role {
+        case .none:
+            return 1.0
+        case .exiting:
+            return 1.0 - maxShrink * eased
+        case .entering:
+            return (1.0 - maxShrink) + maxShrink * eased
+        }
+    }
+
+    /// ドラムロールレイアウトからカード列上下端および超過状態に応じた上下対称のソフトフェード帯ジオメトリを算出する
+    /// - Parameter layout: 計算済みのドラムロールレイアウト
+    /// - Returns: 上下同一幅のソフトフェード帯ジオメトリ（候補 1 件以下時はフェードなし）
+    public static func drumRollFadeGeometry(
+        for layout: SwitcherStageManagerDrumRollLayout
+    ) -> SwitcherStageManagerDrumRollFadeGeometry {
+        guard layout.viewportHeight.isFinite,
+              layout.viewportHeight > 0,
+              layout.contentTopOffsetY.isFinite,
+              layout.totalContentHeight.isFinite,
+              layout.totalContentHeight > 0 else {
+            return .none(viewportHeight: layout.viewportHeight)
+        }
+
+        let cardCount = layout.sections.reduce(0) { $0 + $1.items.count }
+        guard cardCount >= 2 else {
+            return .none(viewportHeight: layout.viewportHeight)
+        }
+
+        let contentTopY = layout.contentTopOffsetY
+        let contentBottomY = layout.contentTopOffsetY + layout.totalContentHeight
+
+        if !layout.isOverflowingViewport {
+            // 非超過時は静止中カード列 [contentTopY, contentBottomY] を完全不透明ゾーンに保ちつつ、
+            // 両側で確保可能な実空き最小値へクランプした上下同一幅のソフトフェード帯をカード列の外側へ配置する
+            let availableTop = max(contentTopY, 0)
+            let availableBottom = max(layout.viewportHeight - contentBottomY, 0)
+            let availableSide = min(availableTop, availableBottom)
+            let bandHeight = min(drumRollEdgeFadeBandHeight, availableSide)
+            guard bandHeight > 0.001 else {
+                return .none(viewportHeight: layout.viewportHeight)
+            }
+            return SwitcherStageManagerDrumRollFadeGeometry(
+                viewportHeight: layout.viewportHeight,
+                topTransparentY: contentTopY - bandHeight,
+                topOpaqueY: contentTopY,
+                bottomOpaqueY: contentBottomY,
+                bottomTransparentY: contentBottomY + bandHeight
+            )
+        }
+
+        // 超過時は中央選択カード領域を侵食しない上限内で上下同一幅の広幅ソフトフェード帯を確保する
+        let maxSafeHalfBand = max((layout.viewportHeight - cardBodyHeight) / 2.0, 0)
+        let bandHeight = min(
+            drumRollEdgeFadeBandHeight,
+            layout.viewportHeight * CGFloat(drumRollMaxOverflowEdgeFadeFraction),
+            maxSafeHalfBand
+        )
+        guard bandHeight > 0.001 else {
+            return .none(viewportHeight: layout.viewportHeight)
+        }
+
+        let halfHeight = layout.viewportHeight / 2.0
+        // 片側のみリング端がビューポート内側に十分空いている場合（例: 6 枚片側超過の上側）はカード列端基準へ揃え、
+        // そうでない場合はビューポート端基準で上下同一幅のフェード帯を適用する
+        let topOpaqueY: CGFloat = (layout.isFirstRingCardIncluded && contentTopY > bandHeight)
+            ? min(contentTopY, halfHeight)
+            : bandHeight
+        let topTransparentY = max(topOpaqueY - bandHeight, 0)
+
+        let bottomSpace = layout.viewportHeight - contentBottomY
+        let bottomOpaqueY: CGFloat = (layout.isLastRingCardIncluded && bottomSpace > bandHeight)
+            ? max(contentBottomY, halfHeight)
+            : (layout.viewportHeight - bandHeight)
+        let bottomTransparentY = min(bottomOpaqueY + bandHeight, layout.viewportHeight)
+
+        return SwitcherStageManagerDrumRollFadeGeometry(
+            viewportHeight: layout.viewportHeight,
+            topTransparentY: topTransparentY,
+            topOpaqueY: topOpaqueY,
+            bottomOpaqueY: bottomOpaqueY,
+            bottomTransparentY: bottomTransparentY
+        )
+    }
+
+    /// ドラムロールのフェードジオメトリから滑らかな S 字カーブ（smootherstep）のマスクグラデーションストップ列を生成する
+    /// - Parameter fadeGeometry: 計算済みのフェード帯ジオメトリ
+    /// - Returns: ビューポート上端（0.0）〜下端（1.0）へ単調非減少に並ぶマスクストップ配列（フェードなし時は空配列）
+    public static func drumRollMaskStops(
+        for fadeGeometry: SwitcherStageManagerDrumRollFadeGeometry
+    ) -> [SwitcherStageManagerDrumRollMaskStop] {
+        guard fadeGeometry.hasFade,
+              fadeGeometry.viewportHeight.isFinite,
+              fadeGeometry.viewportHeight > 0 else {
+            return []
+        }
+
+        let height = Double(fadeGeometry.viewportHeight)
+        let samples = max(drumRollMaskFadeStopSamples, 2)
+        var stops: [SwitcherStageManagerDrumRollMaskStop] = []
+        stops.reserveCapacity((samples + 1) * 2 + 2)
+
+        if fadeGeometry.topTransparentY > 0.001 {
+            stops.append(SwitcherStageManagerDrumRollMaskStop(location: 0.0, opacity: 0.0))
+        }
+
+        if fadeGeometry.topFadeBandHeight > 0.001 {
+            for stepIndex in 0...samples {
+                let t = Double(stepIndex) / Double(samples)
+                let y = fadeGeometry.topTransparentY + fadeGeometry.topFadeBandHeight * CGFloat(t)
+                stops.append(
+                    SwitcherStageManagerDrumRollMaskStop(
+                        location: Double(y) / height,
+                        opacity: drumRollSmootherstep(t)
+                    )
+                )
+            }
+        } else {
+            stops.append(
+                SwitcherStageManagerDrumRollMaskStop(
+                    location: Double(fadeGeometry.topOpaqueY) / height,
+                    opacity: 1.0
+                )
+            )
+        }
+
+        if fadeGeometry.bottomFadeBandHeight > 0.001 {
+            for stepIndex in 0...samples {
+                let t = Double(stepIndex) / Double(samples)
+                let y = fadeGeometry.bottomOpaqueY + fadeGeometry.bottomFadeBandHeight * CGFloat(t)
+                stops.append(
+                    SwitcherStageManagerDrumRollMaskStop(
+                        location: Double(y) / height,
+                        opacity: 1.0 - drumRollSmootherstep(t)
+                    )
+                )
+            }
+        } else {
+            stops.append(
+                SwitcherStageManagerDrumRollMaskStop(
+                    location: Double(fadeGeometry.bottomOpaqueY) / height,
+                    opacity: 1.0
+                )
+            )
+        }
+
+        if fadeGeometry.bottomTransparentY < fadeGeometry.viewportHeight - 0.001 {
+            stops.append(SwitcherStageManagerDrumRollMaskStop(location: 1.0, opacity: 0.0))
+        }
+
+        return stops
+    }
+
+    /// 指定カードの上下端フェード帯への進入度（0.0 = 完全不透明ゾーン内、1.0 = 完全透明境界到達・外側）を算出する
+    /// - Parameters:
+    ///   - cardTopY: ビューポート上端基準のカード上端 Y 座標（ポイント）
+    ///   - fadeGeometry: 適用中のソフトフェード帯ジオメトリ
+    /// - Returns: フェード帯への進入度（0.0〜1.0）
+    public static func drumRollEdgePenetration(
+        cardTopY: CGFloat,
+        fadeGeometry: SwitcherStageManagerDrumRollFadeGeometry
+    ) -> CGFloat {
+        guard fadeGeometry.hasFade, cardTopY.isFinite else { return 0 }
+        let cardBottomY = cardTopY + cardBodyHeight
+        if cardBottomY <= fadeGeometry.topTransparentY || cardTopY >= fadeGeometry.bottomTransparentY {
+            return 1.0
+        }
+
+        let cardMidY = cardTopY + cardBodyHeight / 2.0
+        let topPenetration: CGFloat
+        if fadeGeometry.topFadeBandHeight > 0.001, cardMidY < fadeGeometry.topOpaqueY {
+            topPenetration = min(max((fadeGeometry.topOpaqueY - cardMidY) / fadeGeometry.topFadeBandHeight, 0), 1)
+        } else {
+            topPenetration = 0
+        }
+
+        let bottomPenetration: CGFloat
+        if fadeGeometry.bottomFadeBandHeight > 0.001, cardMidY > fadeGeometry.bottomOpaqueY {
+            bottomPenetration = min(max((cardMidY - fadeGeometry.bottomOpaqueY) / fadeGeometry.bottomFadeBandHeight, 0), 1)
+        } else {
+            bottomPenetration = 0
+        }
+
+        return max(topPenetration, bottomPenetration)
+    }
+
+    /// ドラムロールのセクション内通常カードについて、超過時の上下端通過に伴う端縮小エフェクトを算出する
+    /// 静止中（`startSlideOffset == 0`）および Reduce Motion ON 時、ならびに内側移動カードは `.none`（等倍 1.0）を返す
+    /// - Parameters:
+    ///   - baseCardTopY: 移動完了時（静止時）のビューポート上端基準カード上端 Y 座標（ポイント）
+    ///   - startSlideOffset: 現在進行中スライドの開始オフセット（次へ: 正、前へ: 負、静止時は 0）
+    ///   - fadeGeometry: 適用中のソフトフェード帯ジオメトリ
+    ///   - reduceMotion: OS の「視差効果を減らす」設定が有効かどうか
+    /// - Returns: カードへ適用する端縮小エフェクト（時間ベース個別不透明度は常に false とし空間マスクへ委ねる）
+    public static func drumRollSectionCardEdgeEffect(
+        baseCardTopY: CGFloat,
+        startSlideOffset: CGFloat,
+        fadeGeometry: SwitcherStageManagerDrumRollFadeGeometry,
+        reduceMotion: Bool = false
+    ) -> SwitcherStageManagerDrumRollCardEdgeEffect {
+        guard !reduceMotion,
+              fadeGeometry.hasFade,
+              baseCardTopY.isFinite,
+              startSlideOffset.isFinite,
+              abs(startSlideOffset) >= 0.5 else {
+            return .none
+        }
+
+        let startTopY = baseCardTopY + startSlideOffset
+        let endTopY = baseCardTopY
+        let startBottomY = startTopY + cardBodyHeight
+        let endBottomY = endTopY + cardBodyHeight
+        let clearance = drumRollSpatialMaskClearanceMargin
+
+        if startSlideOffset > 0 {
+            // 上方向スライド（次へ）: 上端から透明境界外へ抜け切る退場カード
+            if startBottomY > fadeGeometry.topTransparentY,
+               endBottomY <= fadeGeometry.topTransparentY + clearance {
+                return SwitcherStageManagerDrumRollCardEdgeEffect(
+                    role: .exiting,
+                    usesOpacityFade: false,
+                    scaleIntensity: 1.0
+                )
+            }
+            // 下端の透明境界外から可視領域へ入ってくる登場カード
+            if startTopY >= fadeGeometry.bottomTransparentY - clearance,
+               endTopY < fadeGeometry.bottomTransparentY {
+                return SwitcherStageManagerDrumRollCardEdgeEffect(
+                    role: .entering,
+                    usesOpacityFade: false,
+                    scaleIntensity: 1.0
+                )
+            }
+            // 下端フェード帯の途中から内側へ入ってくるカードは進入度に応じた穏やかな復元を行う
+            let startPenetration = drumRollEdgePenetration(cardTopY: startTopY, fadeGeometry: fadeGeometry)
+            let endPenetration = drumRollEdgePenetration(cardTopY: endTopY, fadeGeometry: fadeGeometry)
+            if startTopY > fadeGeometry.bottomOpaqueY - cardBodyHeight / 2.0,
+               startPenetration > 0.01,
+               endPenetration < startPenetration {
+                return SwitcherStageManagerDrumRollCardEdgeEffect(
+                    role: .entering,
+                    usesOpacityFade: false,
+                    scaleIntensity: startPenetration
+                )
+            }
+        } else {
+            // 下方向スライド（前へ）: 下端から透明境界外へ抜け切る退場カード
+            if startTopY < fadeGeometry.bottomTransparentY,
+               endTopY >= fadeGeometry.bottomTransparentY - clearance {
+                return SwitcherStageManagerDrumRollCardEdgeEffect(
+                    role: .exiting,
+                    usesOpacityFade: false,
+                    scaleIntensity: 1.0
+                )
+            }
+            // 上端の透明境界外から可視領域へ入ってくる登場カード
+            if startBottomY <= fadeGeometry.topTransparentY + clearance,
+               endBottomY > fadeGeometry.topTransparentY {
+                return SwitcherStageManagerDrumRollCardEdgeEffect(
+                    role: .entering,
+                    usesOpacityFade: false,
+                    scaleIntensity: 1.0
+                )
+            }
+            // 上端フェード帯の途中から内側へ入ってくるカードは進入度に応じた穏やかな復元を行う
+            let startPenetration = drumRollEdgePenetration(cardTopY: startTopY, fadeGeometry: fadeGeometry)
+            let endPenetration = drumRollEdgePenetration(cardTopY: endTopY, fadeGeometry: fadeGeometry)
+            if startBottomY < fadeGeometry.topOpaqueY + cardBodyHeight / 2.0,
+               startPenetration > 0.01,
+               endPenetration < startPenetration {
+                return SwitcherStageManagerDrumRollCardEdgeEffect(
+                    role: .entering,
+                    usesOpacityFade: false,
+                    scaleIntensity: startPenetration
+                )
+            }
+        }
+
+        return .none
+    }
+
+    /// ドラムロールビューポートの上下端に適用するソフトフェード帯の基準割合（0.0〜0.5）を算出する（互換・診断用）
+    /// 実際の描画ではカード列上下端基準の `drumRollFadeGeometry(for:)` および `drumRollMaskStops(for:)` を使用する
     /// - Parameters:
     ///   - viewportHeight: 現在のビューポート高さ（ポイント）
     ///   - isOverflowing: コンテンツがビューポート高さを超過しているかどうか
-    /// - Returns: 上端および下端に適用するソフトフェード領域の割合
+    /// - Returns: 上端および下端に適用するソフトフェード帯の基準割合
     public static func drumRollEdgeFadeFraction(
         viewportHeight: CGFloat,
         isOverflowing: Bool
     ) -> Double {
         let safeHeight = max(viewportHeight, 1.0)
         if isOverflowing {
-            // 多数枚超過時は上下端を出入りするカードが移動しながら徐々に薄く・濃くなるよう広めのフェード帯を確保する
-            return Double(min(72.0 / safeHeight, 0.14))
+            return Double(min(drumRollEdgeFadeBandHeight / safeHeight, CGFloat(drumRollMaxOverflowEdgeFadeFraction)))
         }
-        // 非超過時は静止中のカード本体（上下余白 scrollVerticalPadding の内側）に影響しない幅のみ柔らかくフェードさせ、
-        // 移動中の退場・登場カードがパネル端で直線的に切れるのを防ぐ
-        let nonOverflowFadeHeight = max(scrollVerticalPadding - 2.0, 0.0)
-        return Double(min(nonOverflowFadeHeight / safeHeight, 0.08))
+        return Double(min(drumRollEdgeFadeBandHeight / safeHeight, 0.25))
     }
 
     /// 移動前後のドラムロールレイアウトとスライドオフセットから、一時退場カードおよび登場フェード対象を算出する
+    /// 超過端で空間マスクのみにより完全にフェードアウト／フェードインが完結する場合は時間ベース個別 `opacity` を抑止し二重フェードを防ぐ
     /// - Parameters:
     ///   - previousLayout: 選択移動前のドラムロールレイアウト
     ///   - nextLayout: 選択移動後のドラムロールレイアウト
     ///   - direction: キー移動方向（次へ: +1、前へ: -1）
     ///   - previousSlideOffset: 今回のキー入力直前の推定残りスライドオフセット（ポイント）
     ///   - resolvedSlideOffset: 今回のキー入力で適用された新しいスライド開始オフセット（ポイント）
-    /// - Returns: 退場カードまたは登場フェード対象が存在する場合は遷移モデル、不要時は nil
+    /// - Returns: 退場カードまたは個別登場フェード対象が存在する場合は遷移モデル、不要時は nil
     public static func buildDrumRollTransition(
         previousLayout: SwitcherStageManagerDrumRollLayout,
         nextLayout: SwitcherStageManagerDrumRollLayout,
@@ -1166,63 +1690,109 @@ public enum SwitcherStageManagerLayout {
             return nil
         }
 
+        let previousFade = drumRollFadeGeometry(for: previousLayout)
+        let nextFade = drumRollFadeGeometry(for: nextLayout)
+        let previousVisibleTop = previousFade.hasFade ? previousFade.topTransparentY : 0
+        let previousVisibleBottom = previousFade.hasFade ? previousFade.bottomTransparentY : previousLayout.viewportHeight
+        let nextVisibleTop = nextFade.hasFade ? nextFade.topTransparentY : 0
+        let nextVisibleBottom = nextFade.hasFade ? nextFade.bottomTransparentY : nextLayout.viewportHeight
+        let clearance = drumRollSpatialMaskClearanceMargin
+
         let exitingEdge: SwitcherStageManagerDrumRollTransition.Edge = direction > 0 ? .top : .bottom
         var exitingCard: SwitcherStageManagerCardItem?
         var exitingPresentation: SwitcherStageManagerCardPresentation = .standalone
         var exitingTargetY: CGFloat = 0
+        var usesExitingOpacity = true
+
         var enteringWindowID: String?
+        var enteringCard: SwitcherStageManagerCardItem?
+        var enteringPresentation: SwitcherStageManagerCardPresentation = .standalone
+        var enteringTargetY: CGFloat = 0
+        var usesEnteringOpacity = false
 
         if direction > 0 {
-            // 次へ（上方向スライド）: 直前のリング先頭カードがビューポート内に見えていた場合は上端へ一時退場させる
+            // 次へ（上方向スライド）: 直前のリング先頭カードが可視領域内に見えていた場合は上端へ一時退場させる
             if previousLayout.isFirstRingCardIncluded,
                let firstSection = previousLayout.sections.first,
                let firstItem = firstSection.items.first,
                let firstCardTopY = previousLayout.firstCardTopY {
                 let visualY = firstCardTopY + previousSlideOffset
-                let isVisibleBeforeMove = (visualY + cardBodyHeight) > 0 && visualY < previousLayout.viewportHeight
+                let isVisibleBeforeMove = (visualY + cardBodyHeight) > previousVisibleTop && visualY < previousVisibleBottom
                 if isVisibleBeforeMove {
+                    let targetY = visualY - resolvedSlideOffset
                     exitingCard = firstItem
                     exitingPresentation = cardPresentation(in: firstSection, itemOffset: 0)
-                    exitingTargetY = visualY - resolvedSlideOffset
+                    exitingTargetY = targetY
+                    // 移動完了時点で空間マスクの完全透明境界より外へ抜け切る場合は個別不透明度を掛けず二重フェードを防ぐ
+                    let clearedBySpatialMask = previousFade.hasFade
+                        && (targetY + cardBodyHeight) <= (previousFade.topTransparentY + clearance)
+                    usesExitingOpacity = !clearedBySpatialMask
                 }
             }
 
-            // 反対側（下端）へ新しく回り込んだリング末尾カードがビューポート内に見えている場合はフェードイン対象とする
+            // 反対側（下端）へ新しく回り込んだリング末尾カードが可視領域内に見えている場合、
+            // 空間マスクの外側から出発して空間マスクのみで現れる超過端を除き、個別フェードイン対象とする
             if nextLayout.isLastRingCardIncluded,
                let lastSection = nextLayout.sections.last,
                let lastItem = lastSection.items.last,
                let lastCardTopY = nextLayout.lastCardTopY {
-                let isVisibleAfterMove = (lastCardTopY + cardBodyHeight) > 0 && lastCardTopY < nextLayout.viewportHeight
+                let isVisibleAfterMove = (lastCardTopY + cardBodyHeight) > nextVisibleTop && lastCardTopY < nextVisibleBottom
                 if isVisibleAfterMove {
-                    enteringWindowID = lastItem.result.entry.id
+                    let enteringStartY = lastCardTopY + resolvedSlideOffset
+                    let startsOutsideSpatialMask = nextFade.hasFade
+                        && enteringStartY >= (nextFade.bottomTransparentY - clearance)
+                    if !startsOutsideSpatialMask {
+                        enteringWindowID = lastItem.result.entry.id
+                        enteringCard = lastItem
+                        enteringPresentation = cardPresentation(
+                            in: lastSection,
+                            itemOffset: max(lastSection.items.count - 1, 0)
+                        )
+                        enteringTargetY = lastCardTopY
+                        usesEnteringOpacity = true
+                    }
                 }
             }
         } else {
-            // 前へ（下方向スライド）: 直前のリング末尾カードがビューポート内に見えていた場合は下端へ一時退場させる
+            // 前へ（下方向スライド）: 直前のリング末尾カードが可視領域内に見えていた場合は下端へ一時退場させる
             if previousLayout.isLastRingCardIncluded,
                let lastSection = previousLayout.sections.last,
                let lastItem = lastSection.items.last,
                let lastCardTopY = previousLayout.lastCardTopY {
                 let visualY = lastCardTopY + previousSlideOffset
-                let isVisibleBeforeMove = (visualY + cardBodyHeight) > 0 && visualY < previousLayout.viewportHeight
+                let isVisibleBeforeMove = (visualY + cardBodyHeight) > previousVisibleTop && visualY < previousVisibleBottom
                 if isVisibleBeforeMove {
+                    let targetY = visualY - resolvedSlideOffset
                     exitingCard = lastItem
                     exitingPresentation = cardPresentation(
                         in: lastSection,
                         itemOffset: max(lastSection.items.count - 1, 0)
                     )
-                    exitingTargetY = visualY - resolvedSlideOffset
+                    exitingTargetY = targetY
+                    let clearedBySpatialMask = previousFade.hasFade
+                        && targetY >= (previousFade.bottomTransparentY - clearance)
+                    usesExitingOpacity = !clearedBySpatialMask
                 }
             }
 
-            // 反対側（上端）へ新しく回り込んだリング先頭カードがビューポート内に見えている場合はフェードイン対象とする
+            // 反対側（上端）へ新しく回り込んだリング先頭カードが可視領域内に見えている場合、
+            // 空間マスクの外側から出発して空間マスクのみで現れる超過端を除き、個別フェードイン対象とする
             if nextLayout.isFirstRingCardIncluded,
                let firstSection = nextLayout.sections.first,
                let firstItem = firstSection.items.first,
                let firstCardTopY = nextLayout.firstCardTopY {
-                let isVisibleAfterMove = (firstCardTopY + cardBodyHeight) > 0 && firstCardTopY < nextLayout.viewportHeight
+                let isVisibleAfterMove = (firstCardTopY + cardBodyHeight) > nextVisibleTop && firstCardTopY < nextVisibleBottom
                 if isVisibleAfterMove {
-                    enteringWindowID = firstItem.result.entry.id
+                    let enteringStartY = firstCardTopY + resolvedSlideOffset
+                    let startsOutsideSpatialMask = nextFade.hasFade
+                        && (enteringStartY + cardBodyHeight) <= (nextFade.topTransparentY + clearance)
+                    if !startsOutsideSpatialMask {
+                        enteringWindowID = firstItem.result.entry.id
+                        enteringCard = firstItem
+                        enteringPresentation = cardPresentation(in: firstSection, itemOffset: 0)
+                        enteringTargetY = firstCardTopY
+                        usesEnteringOpacity = true
+                    }
                 }
             }
         }
@@ -1236,7 +1806,12 @@ public enum SwitcherStageManagerLayout {
             exitingCardPresentation: exitingPresentation,
             exitingEdge: exitingEdge,
             exitingCardTargetY: exitingTargetY,
-            enteringWindowID: enteringWindowID
+            usesExitingOpacity: usesExitingOpacity,
+            enteringWindowID: enteringWindowID,
+            enteringCard: enteringCard,
+            enteringCardPresentation: enteringPresentation,
+            enteringCardTargetY: enteringTargetY,
+            usesEnteringOpacity: usesEnteringOpacity
         )
     }
 
@@ -1549,12 +2124,24 @@ public enum SwitcherStageManagerLayout {
         let fullTotalHeight = currentY
         let aboveCenterHeight = selectedCardCenterY
         let belowCenterHeight = max(fullTotalHeight - selectedCardCenterY, 0)
-        // 偶数枚で上下枚数が 1 枚異なる場合も含め、選択カードがビューポート縦中央に収まるよう対称高さを算出する
-        let requiredHalfHeight = (max(aboveCenterHeight, belowCenterHeight) + scrollVerticalPadding).rounded()
-        let idealViewportHeight = requiredHalfHeight * 2.0
+        // 静止中の全カード列（＋基本上下余白）が最大ビューポート高さ内に収まるかで超過状態を判定する
+        let maxSideContentHeight = max(aboveCenterHeight, belowCenterHeight)
+        let baseRequiredHalfHeight = (maxSideContentHeight + scrollVerticalPadding).rounded()
+        let baseViewportHeight = baseRequiredHalfHeight * 2.0
         let safeMaxHeight = max(maxViewportHeight, cardBodyHeight)
-        let viewportHeight = min(idealViewportHeight, safeMaxHeight).rounded()
-        let isOverflowingViewport = idealViewportHeight > safeMaxHeight + 0.5
+        let isOverflowingViewport = baseViewportHeight > safeMaxHeight + 0.5
+
+        // 候補 2 枚以上の非超過時は、静止中カードを完全不透明ゾーンに保ったまま外側へ上下対称な透明フェード滑走路を確保し、
+        // 退場・登場カードが硬いクリップ境界にぶつかる前に滑らかに溶け切れるようにする（1 枚のみ時は最小高さを維持）
+        let viewportHeight: CGFloat
+        if count <= 1 {
+            viewportHeight = min(baseViewportHeight, safeMaxHeight).rounded()
+        } else if isOverflowingViewport {
+            viewportHeight = safeMaxHeight.rounded()
+        } else {
+            let runwayHalfHeight = (maxSideContentHeight + drumRollEdgeFadeBandHeight).rounded()
+            viewportHeight = min(runwayHalfHeight * 2.0, safeMaxHeight).rounded()
+        }
 
         let rawForwardStep = previousCardCenterY.map { selectedCardCenterY - $0 }
         let rawBackwardStep = nextCardCenterY.map { $0 - selectedCardCenterY }
