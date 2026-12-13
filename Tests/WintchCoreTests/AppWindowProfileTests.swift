@@ -18,8 +18,8 @@ struct AppWindowProfileTests {
         #expect(unknownProfile.hiddenBackingSignatures.isEmpty)
     }
 
-    /// 登録済みアプリ（システム設定・メモ・カレンダー・メール・ミュージック・Xcode・Google Chrome・Figma・Gemini）の個別プロファイルが正しく解決されることを検証する
-    @Test("システム設定・メモ・カレンダー・メール・ミュージック・Xcode・Google Chrome・Figma・Geminiの個別プロファイルを正しく解決する")
+    /// 登録済みアプリ（システム設定・メモ・カレンダー・メール・ミュージック・iPhoneミラーリング・Xcode・Google Chrome・Figma・Gemini）の個別プロファイルが正しく解決されることを検証する
+    @Test("システム設定・メモ・カレンダー・メール・ミュージック・iPhoneミラーリング・Xcode・Google Chrome・Figma・Geminiの個別プロファイルを正しく解決する")
     func registeredProfilesResolveExpectedPolicies() {
         let settingsProfile = AppWindowProfileRegistry.profile(for: "com.apple.systempreferences")
         #expect(settingsProfile.bundleIdentifier == "com.apple.systempreferences")
@@ -63,6 +63,16 @@ struct AppWindowProfileTests {
         #expect(
             musicProfile.hiddenBackingSignatures.contains(
                 HiddenBackingWindowSignature(width: 586, height: 523, requiresZeroOriginX: false)
+            )
+        )
+
+        let screenContinuityProfile = AppWindowProfileRegistry.profile(for: "com.apple.ScreenContinuity")
+        #expect(screenContinuityProfile.bundleIdentifier == "com.apple.ScreenContinuity")
+        #expect(screenContinuityProfile.offscreenCGPolicy == .requireAXOrMenuTitle)
+        #expect(screenContinuityProfile.requiresLiveVerificationWhenOffscreen == false)
+        #expect(
+            screenContinuityProfile.hiddenBackingSignatures.contains(
+                HiddenBackingWindowSignature(width: 640, height: 662, requiresZeroOriginX: false)
             )
         )
 
@@ -345,6 +355,50 @@ struct AppWindowProfileTests {
             isOnScreen: false
         )
         #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(otherApp586))
+
+        // iPhoneミラーリング固有：画面中央付近の 640x662 未表示内部補助ウィンドウ（タイトル nil または空白のみ）に一致し、他アプリには誤一致しない
+        let screenContinuityAux640 = RawWindowCandidate(
+            id: "cg-screen-continuity-640",
+            cgWindowID: 1201,
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: nil,
+            cgWindowName: "ようこそiPhoneミラーリングへ",
+            bounds: WindowBounds(x: 640, y: 216, width: 640, height: 662),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(AppWindowProfileRegistry.isHiddenBackingWindow(screenContinuityAux640))
+
+        let screenContinuityAux640WhitespaceTitle = RawWindowCandidate(
+            id: "cg-screen-continuity-640-space",
+            cgWindowID: 1202,
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: "  ",
+            cgWindowName: nil,
+            bounds: WindowBounds(x: 640, y: 216, width: 640, height: 662),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: nil
+        )
+        #expect(AppWindowProfileRegistry.isHiddenBackingWindow(screenContinuityAux640WhitespaceTitle))
+
+        let otherApp640 = RawWindowCandidate(
+            id: "cg-other-640",
+            pid: 894,
+            bundleIdentifier: "com.example.other",
+            applicationName: "Other",
+            title: nil,
+            bounds: WindowBounds(x: 640, y: 216, width: 640, height: 662),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(otherApp640))
     }
 
     /// ユーザーが実際に開いているウィンドウ（AX 捕捉済み・画面表示中・タイトル保持）は
@@ -567,6 +621,47 @@ struct AppWindowProfileTests {
             isOnScreen: false
         )
         #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(musicTitled586))
+
+        // iPhoneミラーリングの 640x662 でも AX 捕捉済み・画面表示中・タイトル保持のいずれかなら誤除外しない
+        let screenContinuityAX640 = RawWindowCandidate(
+            id: "ax-screen-continuity-640",
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: nil,
+            bounds: WindowBounds(x: 640, y: 216, width: 640, height: 662),
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(screenContinuityAX640))
+
+        let screenContinuityOnScreen640 = RawWindowCandidate(
+            id: "cg-screen-continuity-onscreen-640",
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: nil,
+            bounds: WindowBounds(x: 640, y: 216, width: 640, height: 662),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(screenContinuityOnScreen640))
+
+        let screenContinuityTitled640 = RawWindowCandidate(
+            id: "cg-screen-continuity-titled-640",
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: "ようこそiPhoneミラーリングへ",
+            bounds: WindowBounds(x: 640, y: 216, width: 640, height: 662),
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false
+        )
+        #expect(!AppWindowProfileRegistry.isHiddenBackingWindow(screenContinuityTitled640))
     }
 
     /// Electron 製アプリケーション（Notion・Notion Calendar・Notion Mail・未知 Electron アプリ等）に対して
