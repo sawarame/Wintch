@@ -135,6 +135,10 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         var isLeftMouseDown: Bool = false
         /// 左マウスボタン押下開始時点のドラッグペーストボード変更カウンタ
         var dragStartChangeCount: Int?
+        /// 非ブロッキングマウス監視により現在のドラッグがファイルドラッグとして確定済みかどうか
+        var isFileDragConfirmed: Bool = false
+        /// ドラッグ中のペーストボード確認を最後に実施した単調増加時刻（秒）
+        var lastDragPasteboardCheckUptime: TimeInterval?
         /// CGEventTap と Carbon 代替経路間の二重発火防止トラッカー
         var triggerDeduplicator = HotKeyTriggerDeduplicator()
     }
@@ -145,17 +149,34 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         var runLoopSource: CFRunLoopSource?
         var runLoop: CFRunLoop?
         var thread: Thread?
-        var isMonitoring: Bool = false
+        /// 監視セッション全体が論理的に稼働中かどうか（権限変更通知による一時退避中も true を維持）
+        var isSessionActive: Bool = false
+        /// 現在 CGEventTap 専用 RunLoop スレッドが稼働中かどうか
+        var isTapRunning: Bool = false
         var pendingCooldownWorkItem: DispatchWorkItem?
     }
 
-    /// Carbon RegisterEventHotKey・ローカル NSEvent モニタ・解放ウォッチドッグのランタイム参照
+    /// Carbon RegisterEventHotKey・ローカル NSEvent モニタ・非ブロッキングマウス監視・権限通知のランタイム参照
     private struct FallbackRuntime: Sendable {
         var eventHandlerRef: UncheckedSendable<EventHandlerRef>?
         var registeredHotKeys: [UInt32: UncheckedSendable<EventHotKeyRef>] = [:]
         var localEventMonitor: UncheckedSendable<Any>?
         var modifierWatchdogTask: Task<Void, Never>?
+        var globalMouseMonitor: UncheckedSendable<Any>?
+        var localMouseMonitor: UncheckedSendable<Any>?
+        var accessibilityNotificationObserver: UncheckedSendable<NSObjectProtocol>?
+        var permissionRevalidationTask: Task<Void, Never>?
     }
+
+    /// 同期フィルタリング用 CGEventTap（.defaultTap）で監視するイベントマスク
+    /// 左マウスボタン（leftMouseDown / leftMouseUp）は入力ロック防止のため意図的に除外し、非ブロッキング監視へ分離する
+    public nonisolated static let defaultTapEventMask: CGEventMask = CGEventMask(
+        (1 << CGEventType.keyDown.rawValue)
+        | (1 << CGEventType.flagsChanged.rawValue)
+    )
+
+    /// ドラッグ中のペーストボード再確認を間引く最小間隔（秒）
+    internal nonisolated static let dragPasteboardCheckIntervalSeconds: TimeInterval = 0.04
 
     /// 専用 RunLoop でのタップ生存・権限定期ヘルスチェック間隔（秒）
     private nonisolated static let healthCheckIntervalSeconds: TimeInterval = 0.2
@@ -282,7 +303,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
                 state.isSuspendedForRecording = newValue
                 return true
             }
-            if didChange && runtimeLock.withLock({ $0.isMonitoring }) {
+            if didChange && runtimeLock.withLock({ $0.isSessionActive }) {
                 syncCarbonHotKeys()
             }
         }
@@ -303,6 +324,27 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     /// ドラッグペーストボードの最新スナップショットを取得するクロージャ（テスト時に差し替え可能）
     private nonisolated let dragPasteboardSnapshotProvider: @Sendable () -> FileDragPasteboardSnapshot
 
+    /// 実効的なアクセシビリティ権限状態を確認するクロージャ（テスト時に差し替え可能）
+    private nonisolated let permissionTrustChecker: @Sendable () -> Bool
+
+    /// アクセシビリティ権限変更通知を購読する通知センター（既定値は `DistributedNotificationCenter.default()`）
+    private nonisolated let accessibilityNotificationCenter: UncheckedSendable<NotificationCenter>
+
+    /// 権限変更通知受信後に実権限およびタップ健全性を再検証する遅延間隔リスト
+    private let permissionRevalidationDelays: [Duration]
+
+    /// テスト時に実 OS の CGEventTap 起動を差し替えるための内部フック（本番時は nil）
+    private let eventTapSessionStarterOverride: (@MainActor () -> Bool)?
+
+    /// テスト時に実 OS の CGEventTap 退避を観測・差し替えするための内部フック（本番時は nil）
+    private nonisolated let eventTapEvacuatorOverride: (@Sendable () -> Void)?
+
+    /// テスト時に稼働中タップの健全性確認を差し替えるための内部フック（本番時は nil）
+    private nonisolated let liveTapHealthCheckerOverride: (@Sendable () -> Bool)?
+
+    /// 実 OS の Carbon ホットキー・NSEvent マウスモニターを登録するかどうか（ユニットテストでのみ false 指定可能）
+    private let shouldInstallSystemFallbackMonitors: Bool
+
     /// システムのドラッグペーストボード（`NSPasteboard(name: .drag)`）から現在のスナップショットを取得する
     /// - Returns: 変更カウンタと格納型識別子集合のスナップショット
     public nonisolated static func currentDragPasteboardSnapshot() -> FileDragPasteboardSnapshot {
@@ -315,14 +357,58 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     }
 
     /// HotKeyMonitorService を初期化する
-    /// - Parameter dragPasteboardSnapshotProvider: ドラッグペーストボード参照クロージャ（既定値はシステム `.drag` ペーストボード）
+    /// - Parameters:
+    ///   - dragPasteboardSnapshotProvider: ドラッグペーストボード参照クロージャ（既定値はシステム `.drag` ペーストボード）
+    ///   - permissionTrustChecker: 実効的なアクセシビリティ権限確認クロージャ（既定値は `AccessibilityPermissionService.isProcessTrusted`）
+    ///   - notificationCenter: アクセシビリティ権限変更通知センター（既定値は `DistributedNotificationCenter.default()`）
+    ///   - permissionRevalidationDelays: 権限変更通知後の再検証遅延間隔（既定値は 80ms・300ms）
     public init(
-        dragPasteboardSnapshotProvider: @escaping @Sendable () -> FileDragPasteboardSnapshot = HotKeyMonitorService.currentDragPasteboardSnapshot
+        dragPasteboardSnapshotProvider: @escaping @Sendable () -> FileDragPasteboardSnapshot = HotKeyMonitorService.currentDragPasteboardSnapshot,
+        permissionTrustChecker: @escaping @Sendable () -> Bool = AccessibilityPermissionService.isProcessTrusted,
+        notificationCenter: NotificationCenter = DistributedNotificationCenter.default(),
+        permissionRevalidationDelays: [Duration] = [.milliseconds(80), .milliseconds(300)]
     ) {
         self.dragPasteboardSnapshotProvider = dragPasteboardSnapshotProvider
+        self.permissionTrustChecker = permissionTrustChecker
+        self.accessibilityNotificationCenter = UncheckedSendable(value: notificationCenter)
+        self.permissionRevalidationDelays = permissionRevalidationDelays
+        self.eventTapSessionStarterOverride = nil
+        self.eventTapEvacuatorOverride = nil
+        self.liveTapHealthCheckerOverride = nil
+        self.shouldInstallSystemFallbackMonitors = true
     }
 
-    /// インスタンス破棄時にバックグラウンドのイベントタップと監視スレッド、Carbon ホットキーを確実に停止する
+    /// ユニットテスト向けに OS 依存のタップ起動・退避・監視登録を差し替えて初期化する
+    /// - Parameters:
+    ///   - dragPasteboardSnapshotProvider: ドラッグペーストボード参照クロージャ
+    ///   - permissionTrustChecker: 実効的なアクセシビリティ権限確認クロージャ
+    ///   - notificationCenter: アクセシビリティ権限変更通知センター
+    ///   - permissionRevalidationDelays: 権限変更通知後の再検証遅延間隔
+    ///   - eventTapSessionStarter: タップ起動処理のテスト差し替えクロージャ
+    ///   - eventTapEvacuator: タップ即時退避のテスト差し替えクロージャ
+    ///   - liveTapHealthChecker: 稼働中タップ健全性判定のテスト差し替えクロージャ
+    ///   - shouldInstallSystemFallbackMonitors: 実 OS の Carbon/NSEvent モニタ登録を行うか
+    internal init(
+        dragPasteboardSnapshotProvider: @escaping @Sendable () -> FileDragPasteboardSnapshot = HotKeyMonitorService.currentDragPasteboardSnapshot,
+        permissionTrustChecker: @escaping @Sendable () -> Bool,
+        notificationCenter: NotificationCenter,
+        permissionRevalidationDelays: [Duration],
+        eventTapSessionStarter: @escaping @MainActor () -> Bool,
+        eventTapEvacuator: @escaping @Sendable () -> Void,
+        liveTapHealthChecker: @escaping @Sendable () -> Bool = { true },
+        shouldInstallSystemFallbackMonitors: Bool = false
+    ) {
+        self.dragPasteboardSnapshotProvider = dragPasteboardSnapshotProvider
+        self.permissionTrustChecker = permissionTrustChecker
+        self.accessibilityNotificationCenter = UncheckedSendable(value: notificationCenter)
+        self.permissionRevalidationDelays = permissionRevalidationDelays
+        self.eventTapSessionStarterOverride = eventTapSessionStarter
+        self.eventTapEvacuatorOverride = eventTapEvacuator
+        self.liveTapHealthCheckerOverride = liveTapHealthChecker
+        self.shouldInstallSystemFallbackMonitors = shouldInstallSystemFallbackMonitors
+    }
+
+    /// インスタンス破棄時にバックグラウンドのイベントタップと監視スレッド、マウス監視、Carbon ホットキー、権限通知を確実に停止する
     deinit {
         cleanupTapRuntime()
         cleanupFallbackRuntimeSafely()
@@ -334,7 +420,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         sharedState.withLock { state in
             state.shortcut = preference
         }
-        if runtimeLock.withLock({ $0.isMonitoring }) {
+        if runtimeLock.withLock({ $0.isSessionActive }) {
             syncCarbonHotKeys()
         }
     }
@@ -345,7 +431,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         sharedState.withLock { state in
             state.launcherShortcut = preference
         }
-        if runtimeLock.withLock({ $0.isMonitoring }) {
+        if runtimeLock.withLock({ $0.isSessionActive }) {
             syncCarbonHotKeys()
         }
     }
@@ -358,7 +444,12 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
             if !enabled {
                 state.isLeftMouseDown = false
                 state.dragStartChangeCount = nil
+                state.isFileDragConfirmed = false
+                state.lastDragPasteboardCheckUptime = nil
             }
+        }
+        if runtimeLock.withLock({ $0.isSessionActive }) {
+            syncNonBlockingMouseMonitors()
         }
     }
 
@@ -366,27 +457,52 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     /// - Returns: イベントタップの作成・有効化に成功した場合は true
     @discardableResult
     public func startMonitoring() -> Bool {
-        if runtimeLock.withLock({ $0.isMonitoring }) {
+        if runtimeLock.withLock({ $0.isSessionActive }) {
             return true
         }
 
         // 未許可状態で CGEventTap を開始しないよう事前検証する
-        guard AccessibilityPermissionService.isProcessTrusted() else {
+        guard permissionTrustChecker() else {
             Self.logger.warning("アクセシビリティ権限が確認できないため CGEventTap の開始を見送りました")
             return false
         }
 
-        let eventMask = (1 << CGEventType.keyDown.rawValue)
-            | (1 << CGEventType.flagsChanged.rawValue)
-            | (1 << CGEventType.leftMouseDown.rawValue)
-            | (1 << CGEventType.leftMouseUp.rawValue)
+        runtimeLock.withLock { state in
+            state.isSessionActive = true
+        }
+
+        guard startEventTapSession() else {
+            cleanupTapRuntime()
+            return false
+        }
+
+        Self.logger.notice("CGEventTap グローバルキーボード監視を開始しました")
+        installAccessibilityNotificationObserverIfNeeded()
+        if shouldInstallSystemFallbackMonitors {
+            installCarbonHotKeyHandlerIfNeeded()
+            syncCarbonHotKeys()
+            syncNonBlockingMouseMonitors()
+        }
+        return true
+    }
+
+    /// CGEventTap の作成・専用 RunLoop スレッド起動・起動後健全性チェックを行う
+    /// - Returns: タップが健全に起動できた場合は true
+    private func startEventTapSession() -> Bool {
+        if let starterOverride = eventTapSessionStarterOverride {
+            let started = starterOverride()
+            runtimeLock.withLock { state in
+                state.isTapRunning = started
+            }
+            return started
+        }
 
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
-            eventsOfInterest: CGEventMask(eventMask),
+            eventsOfInterest: Self.defaultTapEventMask,
             callback: Self.eventTapCallback,
             userInfo: selfPtr
         ) else {
@@ -394,6 +510,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         }
 
         guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
+            CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
             return false
         }
@@ -412,13 +529,13 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
 
             let currentRunLoop = UncheckedSendable(value: CFRunLoopGetCurrent())
             let initialShouldRun = self.runtimeLock.withLock { state -> Bool in
-                guard state.isMonitoring else { return false }
+                guard state.isSessionActive, state.isTapRunning else { return false }
                 state.runLoop = currentRunLoop.value
                 CFRunLoopAddSource(currentRunLoop.value, boxedSource.value, .commonModes)
                 CGEvent.tapEnable(tap: boxedTap.value, enable: true)
                 return CFMachPortIsValid(boxedTap.value)
                     && CGEvent.tapIsEnabled(tap: boxedTap.value)
-                    && AccessibilityPermissionService.isProcessTrusted()
+                    && self.permissionTrustChecker()
             }
             startupLock.withLock { $0 = initialShouldRun }
             readySemaphore.signal()
@@ -442,7 +559,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
             state.eventTap = boxedTap.value
             state.runLoopSource = boxedSource.value
             state.thread = boxedThread.value
-            state.isMonitoring = true
+            state.isTapRunning = true
         }
 
         thread.start()
@@ -451,12 +568,9 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         let didStartHealthy = startupLock.withLock { $0 }
         if !didStartHealthy {
             Self.logger.warning("CGEventTap の起動後健全性チェックに失敗したため即時破棄しました")
-            cleanupTapRuntime()
+            evacuateEventTapOnly()
             return false
         }
-        Self.logger.notice("CGEventTap グローバルキーボード監視を開始しました")
-        installCarbonHotKeyHandlerIfNeeded()
-        syncCarbonHotKeys()
         return true
     }
 
@@ -467,28 +581,84 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         resetSharedMonitoringState()
     }
 
-    /// イベントタップ・RunLoop ソース・クールダウン予約をスレッドセーフに停止・破棄する
-    /// - Returns: 実際に監視中だったランタイムを破棄した場合は true
+    /// 論理的な監視セッションは維持したまま、現在稼働中の CGEventTap だけを安全順序で即座に退避・破棄する
+    /// - Parameter calledFromEventTapCallback: CGEventTap コールバック実行中から呼び出される場合は true
+    private nonisolated func evacuateEventTapOnly(calledFromEventTapCallback: Bool = false) {
+        let extracted = runtimeLock.withLock { state -> TapRuntime in
+            let snapshot = state
+            state.eventTap = nil
+            state.runLoopSource = nil
+            state.runLoop = nil
+            state.thread = nil
+            state.isTapRunning = false
+            state.pendingCooldownWorkItem = nil
+            return snapshot
+        }
+
+        if let evacuatorOverride = eventTapEvacuatorOverride, extracted.isTapRunning {
+            evacuatorOverride()
+        }
+        disposeExtractedTapResources(extracted, calledFromEventTapCallback: calledFromEventTapCallback)
+    }
+
+    /// イベントタップ・RunLoop ソース・クールダウン予約および監視セッション状態をスレッドセーフに停止・破棄する
+    /// - Parameter calledFromEventTapCallback: CGEventTap コールバック実行中から呼び出される場合は true
+    /// - Returns: 実際に監視セッション稼働中だったランタイムを破棄した場合は true
     @discardableResult
-    private nonisolated func cleanupTapRuntime() -> Bool {
+    private nonisolated func cleanupTapRuntime(calledFromEventTapCallback: Bool = false) -> Bool {
         let extracted = runtimeLock.withLock { state -> TapRuntime in
             let snapshot = state
             state = TapRuntime()
             return snapshot
         }
 
+        if let evacuatorOverride = eventTapEvacuatorOverride, extracted.isTapRunning {
+            evacuatorOverride()
+        }
+        disposeExtractedTapResources(extracted, calledFromEventTapCallback: calledFromEventTapCallback)
+        return extracted.isSessionActive
+    }
+
+    /// 取り出したイベントタップ関連リソースを安全な順序（tapEnable(false) -> RunLoopRemoveSource -> RunLoopStop -> MachPortInvalidate）で解放する
+    /// - Parameters:
+    ///   - extracted: 解放対象のランタイムスナップショット
+    ///   - calledFromEventTapCallback: CGEventTap コールバック実行中スレッドから呼ばれた場合は true
+    private nonisolated func disposeExtractedTapResources(
+        _ extracted: TapRuntime,
+        calledFromEventTapCallback: Bool
+    ) {
         extracted.pendingCooldownWorkItem?.cancel()
         if let tap = extracted.eventTap {
+            // 1. 最優先でタップを無効化し、OS のイベント配信を即座に素通しへ戻す
             CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
         }
-        if let runLoop = extracted.runLoop {
-            if let source = extracted.runLoopSource {
-                CFRunLoopRemoveSource(runLoop, source, .commonModes)
+
+        let disposeSourceAndPort: @Sendable () -> Void = {
+            if let runLoop = extracted.runLoop {
+                if let source = extracted.runLoopSource {
+                    // 2. RunLoop からソースを除去する
+                    CFRunLoopRemoveSource(runLoop, source, .commonModes)
+                }
+                // 3. 専用 RunLoop を停止する
+                CFRunLoopStop(runLoop)
             }
-            CFRunLoopStop(runLoop)
+            if let tap = extracted.eventTap {
+                // 4. 無効化および RunLoop 除去完了後に MachPort を無効化する
+                CFMachPortInvalidate(tap)
+            }
         }
-        return extracted.isMonitoring
+
+        if calledFromEventTapCallback {
+            // コールバック自身をブロックせず即座に WindowServer へ制御を返すため、RunLoop 停止のみ指示して後始末を非同期化する
+            if let runLoop = extracted.runLoop {
+                CFRunLoopStop(runLoop)
+            }
+            DispatchQueue.global(qos: .userInteractive).async {
+                disposeSourceAndPort()
+            }
+        } else {
+            disposeSourceAndPort()
+        }
     }
 
     /// 共有中のアクティブモードと保留トリガー状態を初期化する
@@ -502,6 +672,8 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
             state.hasDispatchedDragSessionEnd = false
             state.isLeftMouseDown = false
             state.dragStartChangeCount = nil
+            state.isFileDragConfirmed = false
+            state.lastDragPasteboardCheckUptime = nil
             state.triggerDeduplicator.reset()
         }
     }
@@ -519,24 +691,14 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         type: CGEventType,
         event: CGEvent
     ) -> Unmanaged<CGEvent>? {
-        // OS のタイムアウト等でタップが無効化された場合は制限・クールダウン付きで再有効化する
+        // OS のタイムアウト等でタップが無効化された場合は理由と実権限を確認し、即時破棄または制限付き復帰を行う
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            handleTapDisabled(reason: type)
+            handleTapDisabled(reason: type, calledFromEventTapCallback: true)
             return Unmanaged.passUnretained(event)
         }
 
-        // 設定画面のショートカット記録待機中はすべてのキー・マウス入力を通過させる
+        // 設定画面のショートカット記録待機中はすべてのキー入力を通過させる
         if sharedState.withLock({ $0.isSuspendedForRecording }) {
-            return Unmanaged.passUnretained(event)
-        }
-
-        // 左マウスボタンの押下・解放はイベントを消費せず、ファイルドラッグ状態の追跡と終了通知のみ行う
-        if type == .leftMouseDown {
-            processLeftMouseDown()
-            return Unmanaged.passUnretained(event)
-        }
-        if type == .leftMouseUp {
-            processLeftMouseUp(dispatchSynchronouslyOnMain: false)
             return Unmanaged.passUnretained(event)
         }
 
@@ -567,22 +729,23 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     /// 専用 RunLoop 上で現在のイベントタップと権限の健全性を検証し、異常時は即座に破棄する
     /// - Returns: 監視を継続可能な場合は true、停止または異常検知で終了すべき場合は false
     private nonisolated func evaluateActiveTapHealthOnRunLoopThread() -> Bool {
-        let snapshot = runtimeLock.withLock { state -> (isMonitoring: Bool, tap: UncheckedSendable<CFMachPort>?, isCoolingDown: Bool) in
+        let snapshot = runtimeLock.withLock { state -> (isSessionActive: Bool, isTapRunning: Bool, tap: UncheckedSendable<CFMachPort>?, isCoolingDown: Bool) in
             (
-                state.isMonitoring,
+                state.isSessionActive,
+                state.isTapRunning,
                 state.eventTap.map { UncheckedSendable(value: $0) },
                 state.pendingCooldownWorkItem != nil
             )
         }
 
-        guard snapshot.isMonitoring, let tap = snapshot.tap?.value else {
+        guard snapshot.isSessionActive, snapshot.isTapRunning, let tap = snapshot.tap?.value else {
             return false
         }
 
         let isPortValid = CFMachPortIsValid(tap)
         // クールダウン待機中は一時的に無効化されているため、ポート生存とライブ権限のみを検証する
         let isTapEnabled = snapshot.isCoolingDown ? true : CGEvent.tapIsEnabled(tap: tap)
-        let isTrusted = AccessibilityPermissionService.isProcessTrusted()
+        let isTrusted = permissionTrustChecker()
 
         if !Self.isTapHealthy(
             isMachPortValid: isPortValid,
@@ -590,17 +753,51 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
             isPermissionTrusted: isTrusted
         ) {
             terminateMonitoringFromSystem(
-                reason: "ヘルスチェック失敗 (valid=\(isPortValid), enabled=\(isTapEnabled), trusted=\(isTrusted))"
+                reason: "ヘルスチェック失敗 (valid=\(isPortValid), enabled=\(isTapEnabled), trusted=\(isTrusted))",
+                calledFromEventTapCallback: false
             )
             return false
         }
         return true
     }
 
+    /// 現在稼働中タップのライブ健全性を MainActor 側（遅延再確認タスク等）から確認する
+    /// - Returns: セッション・タップ・実権限がすべて健全な場合は true
+    private nonisolated func checkCurrentTapHealth() -> Bool {
+        if let healthOverride = liveTapHealthCheckerOverride {
+            let isRunning = runtimeLock.withLock { $0.isSessionActive && $0.isTapRunning }
+            return isRunning && healthOverride() && permissionTrustChecker()
+        }
+
+        let snapshot = runtimeLock.withLock { state -> (isSessionActive: Bool, isTapRunning: Bool, tap: UncheckedSendable<CFMachPort>?, isCoolingDown: Bool) in
+            (
+                state.isSessionActive,
+                state.isTapRunning,
+                state.eventTap.map { UncheckedSendable(value: $0) },
+                state.pendingCooldownWorkItem != nil
+            )
+        }
+        guard snapshot.isSessionActive, snapshot.isTapRunning, let tap = snapshot.tap?.value else {
+            return false
+        }
+        let isPortValid = CFMachPortIsValid(tap)
+        let isTapEnabled = snapshot.isCoolingDown ? true : CGEvent.tapIsEnabled(tap: tap)
+        return Self.isTapHealthy(
+            isMachPortValid: isPortValid,
+            isTapEnabled: isTapEnabled,
+            isPermissionTrusted: permissionTrustChecker()
+        )
+    }
+
     /// 権限剥奪やシステム無効化により監視継続不能になった際、タップを安全破棄して MainActor へ通知する
-    /// - Parameter reason: 停止理由の説明文字列
-    private nonisolated func terminateMonitoringFromSystem(reason: String) {
-        let didCleanup = cleanupTapRuntime()
+    /// - Parameters:
+    ///   - reason: 停止理由の説明文字列
+    ///   - calledFromEventTapCallback: CGEventTap コールバック実行中から呼び出される場合は true
+    private nonisolated func terminateMonitoringFromSystem(
+        reason: String,
+        calledFromEventTapCallback: Bool = false
+    ) {
+        let didCleanup = cleanupTapRuntime(calledFromEventTapCallback: calledFromEventTapCallback)
         guard didCleanup else { return }
         cleanupFallbackRuntimeSafely()
         resetSharedMonitoringState()
@@ -613,10 +810,15 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     }
 
     /// タイムアウト等でタップが無効化された際に理由と権限を確認し、復帰または即時破棄を行う
-    /// - Parameter reason: 無効化理由の CGEventType
-    private nonisolated func handleTapDisabled(reason: CGEventType) {
+    /// - Parameters:
+    ///   - reason: 無効化理由の CGEventType
+    ///   - calledFromEventTapCallback: CGEventTap コールバック実行中から呼び出される場合は true
+    private nonisolated func handleTapDisabled(
+        reason: CGEventType,
+        calledFromEventTapCallback: Bool = false
+    ) {
         let now = ProcessInfo.processInfo.systemUptime
-        let isTrusted = AccessibilityPermissionService.isProcessTrusted()
+        let isTrusted = permissionTrustChecker()
         let disposition = recoveryTracker.withLock { tracker in
             Self.resolveTapDisableDisposition(
                 reason: reason,
@@ -629,7 +831,8 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         switch disposition {
         case .terminateAndNotify:
             terminateMonitoringFromSystem(
-                reason: "OS無効化通知 (reason=\(reason.rawValue), trusted=\(isTrusted))"
+                reason: "OS無効化通知 (reason=\(reason.rawValue), trusted=\(isTrusted))",
+                calledFromEventTapCallback: calledFromEventTapCallback
             )
         case let .attemptRecovery(action):
             switch action {
@@ -641,7 +844,10 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
                 )
                 scheduleDelayedTapReenable(after: seconds)
             case .stopAutoReenable:
-                terminateMonitoringFromSystem(reason: "自動再有効化上限に到達 (reason=\(reason.rawValue))")
+                terminateMonitoringFromSystem(
+                    reason: "自動再有効化上限に到達 (reason=\(reason.rawValue))",
+                    calledFromEventTapCallback: calledFromEventTapCallback
+                )
             }
         }
     }
@@ -655,7 +861,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
             return state
         }
 
-        guard snapshot.isMonitoring, let tap = snapshot.eventTap else { return }
+        guard snapshot.isSessionActive, snapshot.isTapRunning, let tap = snapshot.eventTap else { return }
         let boxedTap = UncheckedSendable(value: tap)
         if let runLoop = snapshot.runLoop {
             CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
@@ -674,7 +880,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
             guard let self else { return }
             let boxedTap = self.runtimeLock.withLock { state -> UncheckedSendable<CFMachPort>? in
                 state.pendingCooldownWorkItem = nil
-                guard state.isMonitoring, let tap = state.eventTap else { return nil }
+                guard state.isSessionActive, state.isTapRunning, let tap = state.eventTap else { return nil }
                 return UncheckedSendable(value: tap)
             }
             if let tap = boxedTap?.value {
@@ -684,7 +890,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
 
         let previousWorkItem = runtimeLock.withLock { state -> UncheckedSendable<DispatchWorkItem>? in
             let prev = state.pendingCooldownWorkItem.map { UncheckedSendable(value: $0) }
-            guard state.isMonitoring else {
+            guard state.isSessionActive, state.isTapRunning else {
                 state.pendingCooldownWorkItem = nil
                 return prev
             }
@@ -706,11 +912,13 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     private nonisolated func enableTapAndVerifyHealth(_ tap: CFMachPort, context: String) {
         let boxedTap = UncheckedSendable(value: tap)
         let isStillTargetTap = runtimeLock.withLock { state in
-            state.isMonitoring && state.eventTap.map { CFEqual($0, boxedTap.value) } == true
+            state.isSessionActive
+                && state.isTapRunning
+                && state.eventTap.map { CFEqual($0, boxedTap.value) } == true
         }
         guard isStillTargetTap else { return }
 
-        guard AccessibilityPermissionService.isProcessTrusted() else {
+        guard permissionTrustChecker() else {
             terminateMonitoringFromSystem(reason: "\(context): 権限喪失を検知")
             return
         }
@@ -720,7 +928,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         let isHealthy = Self.isTapHealthy(
             isMachPortValid: CFMachPortIsValid(tap),
             isTapEnabled: CGEvent.tapIsEnabled(tap: tap),
-            isPermissionTrusted: true
+            isPermissionTrusted: permissionTrustChecker()
         )
         if !isHealthy {
             terminateMonitoringFromSystem(reason: "\(context): 再有効化後のタップ健全性確認に失敗")
@@ -970,16 +1178,63 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         }
         guard shouldTrack else { return }
 
-        // スピンロック保持中の IPC を避けるためロック外でドラッグペーストボード変更カウンタを取得する
+        // スピンロック保持中の IPC を避けるためロック外（メインスレッド非ブロッキング経路）で変更カウンタを取得する
         let startChangeCount = dragPasteboardSnapshotProvider().changeCount
         sharedState.withLock { state in
             guard state.isDragTabSwitcherEnabled, !state.isSuspendedForRecording else {
                 state.isLeftMouseDown = false
                 state.dragStartChangeCount = nil
+                state.isFileDragConfirmed = false
+                state.lastDragPasteboardCheckUptime = nil
                 return
             }
             state.isLeftMouseDown = true
             state.dragStartChangeCount = startChangeCount
+            state.isFileDragConfirmed = false
+            state.lastDragPasteboardCheckUptime = nil
+        }
+    }
+
+    /// 左マウスボタンドラッグを処理し、非ブロッキング経路上でファイルドラッグ成立を確定してキャッシュする
+    /// - Parameter uptime: 現在時刻の単調増加タイムスタンプ（秒・テスト時に差し替え可能）
+    internal nonisolated func processLeftMouseDragged(
+        at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) {
+        let checkContext = sharedState.withLock { state -> (enabled: Bool, startChangeCount: Int)? in
+            guard !state.isSuspendedForRecording,
+                  state.isDragTabSwitcherEnabled,
+                  state.isLeftMouseDown,
+                  !state.isFileDragConfirmed,
+                  let startChangeCount = state.dragStartChangeCount else {
+                return nil
+            }
+            if let lastCheck = state.lastDragPasteboardCheckUptime,
+               uptime - lastCheck < Self.dragPasteboardCheckIntervalSeconds {
+                return nil
+            }
+            state.lastDragPasteboardCheckUptime = uptime
+            return (state.isDragTabSwitcherEnabled, startChangeCount)
+        }
+        guard let checkContext else { return }
+
+        // CGEventTap コールバックではなく非ブロッキングマウス監視側でのみドラッグペーストボードを参照する
+        let snapshot = dragPasteboardSnapshotProvider()
+        let isFileDrag = FileDragDetection.isFileDragActive(
+            isFeatureEnabled: checkContext.enabled,
+            isLeftMouseDown: true,
+            dragStartChangeCount: checkContext.startChangeCount,
+            currentSnapshot: snapshot
+        )
+        guard isFileDrag else { return }
+
+        sharedState.withLock { state in
+            guard state.isDragTabSwitcherEnabled,
+                  !state.isSuspendedForRecording,
+                  state.isLeftMouseDown,
+                  state.dragStartChangeCount == checkContext.startChangeCount else {
+                return
+            }
+            state.isFileDragConfirmed = true
         }
     }
 
@@ -989,6 +1244,8 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         let shouldDispatchDragEnd = sharedState.withLock { state -> Bool in
             state.isLeftMouseDown = false
             state.dragStartChangeCount = nil
+            state.isFileDragConfirmed = false
+            state.lastDragPasteboardCheckUptime = nil
             guard !state.hasDispatchedDragSessionEnd else { return false }
             if state.activeMode == .dragNormal {
                 state.hasDispatchedDragSessionEnd = true
@@ -1025,39 +1282,16 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         source: HotKeyTriggerSource,
         dispatchSynchronouslyOnMain: Bool
     ) -> Bool {
-        // 非表示中の左ボタン押下状態かつ Tab / Shift + Tab のときだけロック外でドラッグペーストボードを参照する
-        let isFileDragActive: Bool
-        if keyCode == Self.tabKeyCode && modifiers.subtracting(.shift).isEmpty {
-            let dragCheckContext = sharedState.withLock { state -> (enabled: Bool, isLeftMouseDown: Bool, startChangeCount: Int?)? in
-                guard !state.isSuspendedForRecording,
-                      state.activeMode == .inactive,
-                      state.isDragTabSwitcherEnabled,
-                      state.isLeftMouseDown,
-                      let startChangeCount = state.dragStartChangeCount else {
-                    return nil
-                }
-                return (state.isDragTabSwitcherEnabled, state.isLeftMouseDown, startChangeCount)
-            }
-            if let context = dragCheckContext {
-                let snapshot = dragPasteboardSnapshotProvider()
-                isFileDragActive = FileDragDetection.isFileDragActive(
-                    isFeatureEnabled: context.enabled,
-                    isLeftMouseDown: context.isLeftMouseDown,
-                    dragStartChangeCount: context.startChangeCount,
-                    currentSnapshot: snapshot
-                )
-            } else {
-                isFileDragActive = false
-            }
-        } else {
-            isFileDragActive = false
-        }
-
         let now = ProcessInfo.processInfo.systemUptime
         let resolved: (eventToDispatch: HotKeyEvent?, shouldConsume: Bool) = sharedState.withLock { state in
             guard !state.isSuspendedForRecording else {
                 return (nil, false)
             }
+            // CGEventTap コールバック内では NSPasteboard への同期 IPC を行わず、
+            // 非ブロッキングマウス監視が確定済みのキャッシュ状態のみを O(1) で参照する
+            let isFileDragActive = state.isDragTabSwitcherEnabled
+                && state.isLeftMouseDown
+                && state.isFileDragConfirmed
             let decision = Self.resolveKeyDown(
                 mode: state.activeMode,
                 keyCode: keyCode,
@@ -1132,6 +1366,182 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         }
     }
 
+    // MARK: - 非ブロッキングマウス監視およびアクセシビリティ権限変更通知
+
+    /// ファイルドラッグ中の Tab 起動設定に応じて、入力を消費しない非ブロッキングマウス監視を同期する
+    private func syncNonBlockingMouseMonitors() {
+        guard shouldInstallSystemFallbackMonitors else { return }
+        let shouldMonitorMouse = runtimeLock.withLock { $0.isSessionActive }
+            && sharedState.withLock { $0.isDragTabSwitcherEnabled }
+
+        guard shouldMonitorMouse else {
+            removeNonBlockingMouseMonitors()
+            return
+        }
+
+        let alreadyInstalled = fallbackRuntimeLock.withLock {
+            $0.globalMouseMonitor != nil && $0.localMouseMonitor != nil
+        }
+        guard !alreadyInstalled else { return }
+
+        removeNonBlockingMouseMonitors()
+
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        // グローバルマウスモニターは読み取り専用（非ブロッキング）のため OS のクリック入力を絶対に阻害しない
+        let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.handleNonBlockingMouseEvent(event)
+            }
+        }
+        // 自アプリウィンドウ上の左クリック・解放も取りこぼさないよう、常に素通しするローカルモニターを併用する
+        let localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.handleNonBlockingMouseEvent(event)
+            }
+            return event
+        }
+
+        let boxedGlobal = globalMonitor.map { UncheckedSendable(value: $0) }
+        let boxedLocal = localMonitor.map { UncheckedSendable(value: $0) }
+        fallbackRuntimeLock.withLock { state in
+            state.globalMouseMonitor = boxedGlobal
+            state.localMouseMonitor = boxedLocal
+        }
+    }
+
+    /// 登録済みの非ブロッキングマウスモニター（グローバル・ローカル）を解除する
+    private func removeNonBlockingMouseMonitors() {
+        let extracted = fallbackRuntimeLock.withLock { state -> (global: UncheckedSendable<Any>?, local: UncheckedSendable<Any>?) in
+            let currentGlobal = state.globalMouseMonitor
+            let currentLocal = state.localMouseMonitor
+            state.globalMouseMonitor = nil
+            state.localMouseMonitor = nil
+            return (currentGlobal, currentLocal)
+        }
+        if let global = extracted.global?.value {
+            NSEvent.removeMonitor(global)
+        }
+        if let local = extracted.local?.value {
+            NSEvent.removeMonitor(local)
+        }
+    }
+
+    /// 非ブロッキングマウスモニターで受信した左マウスボタンイベントをメインスレッド上で処理する
+    /// - Parameter event: 受信した NSEvent
+    private func handleNonBlockingMouseEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            processLeftMouseDown()
+        case .leftMouseDragged:
+            processLeftMouseDragged()
+        case .leftMouseUp:
+            processLeftMouseUp(dispatchSynchronouslyOnMain: true)
+        default:
+            break
+        }
+    }
+
+    /// macOS のアクセシビリティ権限変更通知（`com.apple.accessibility.api`）の即時購読を開始する
+    private func installAccessibilityNotificationObserverIfNeeded() {
+        let alreadyInstalled = fallbackRuntimeLock.withLock { $0.accessibilityNotificationObserver != nil }
+        guard !alreadyInstalled else { return }
+
+        let center = accessibilityNotificationCenter.value
+        let observer = center.addObserver(
+            forName: AccessibilityPermissionTrustEvaluator.accessibilityAPIChangedNotificationName,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            // メインスレッドの遅延を待たず、通知受信スレッド上で即座に CGEventTap をイベントストリームから退避させる
+            if self.runtimeLock.withLock({ $0.isSessionActive }) {
+                self.evacuateEventTapOnly(calledFromEventTapCallback: false)
+            }
+            Task { @MainActor [weak self] in
+                self?.handleAccessibilityAPIChangedNotification()
+            }
+        }
+        let boxedObserver = UncheckedSendable(value: observer)
+        fallbackRuntimeLock.withLock { state in
+            state.accessibilityNotificationObserver = boxedObserver
+        }
+    }
+
+    /// アクセシビリティ権限変更通知の購読および進行中の再検証タスクを停止する
+    private func removeAccessibilityNotificationObserver() {
+        let extracted = fallbackRuntimeLock.withLock { state -> (observer: UncheckedSendable<NSObjectProtocol>?, task: Task<Void, Never>?) in
+            let currentObserver = state.accessibilityNotificationObserver
+            let currentTask = state.permissionRevalidationTask
+            state.accessibilityNotificationObserver = nil
+            state.permissionRevalidationTask = nil
+            return (currentObserver, currentTask)
+        }
+        extracted.task?.cancel()
+        if let observer = extracted.observer?.value {
+            accessibilityNotificationCenter.value.removeObserver(observer)
+        }
+    }
+
+    /// OS からアクセシビリティ権限変更通知を受信した際、即座にタップを安全退避して実権限と再構築可否を再検証する
+    internal func handleAccessibilityAPIChangedNotification() {
+        let isSessionActive = runtimeLock.withLock { $0.isSessionActive }
+        let disposition = AccessibilityPermissionTrustEvaluator.dispositionForPermissionChangeNotification(
+            isSessionActive: isSessionActive
+        )
+        guard disposition == .evacuateAndRevalidate else { return }
+
+        // キャッシュ遅延による入力ロックを防ぐため、再検証に先立ち稼働中 CGEventTap を無条件で即時退避・破棄する
+        evacuateEventTapOnly(calledFromEventTapCallback: false)
+
+        let delays = permissionRevalidationDelays
+        let initialDelay = delays.first ?? .zero
+        let followUpDelays = Array(delays.dropFirst())
+
+        let revalidationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if initialDelay > .zero {
+                try? await Task.sleep(for: initialDelay)
+            }
+            guard !Task.isCancelled, self.runtimeLock.withLock({ $0.isSessionActive }) else { return }
+
+            let isTrusted = self.permissionTrustChecker()
+            let didRestartTap = isTrusted ? self.startEventTapSession() : false
+            let outcome = AccessibilityPermissionTrustEvaluator.evaluateRevalidation(
+                isPermissionTrusted: isTrusted,
+                didRestartEventTap: didRestartTap
+            )
+
+            switch outcome {
+            case .interruptMonitoring:
+                self.terminateMonitoringFromSystem(
+                    reason: "アクセシビリティ権限変更通知後の再検証で権限喪失またはタップ再構築失敗を検知 (trusted=\(isTrusted), restarted=\(didRestartTap))",
+                    calledFromEventTapCallback: false
+                )
+                return
+            case .keepMonitoring:
+                // TCC の非同期更新遅延に備え、短時間後に追加のライブ健全性確認を行う
+                for followUpDelay in followUpDelays {
+                    try? await Task.sleep(for: followUpDelay)
+                    guard !Task.isCancelled, self.runtimeLock.withLock({ $0.isSessionActive }) else { return }
+                    if !self.checkCurrentTapHealth() {
+                        self.terminateMonitoringFromSystem(
+                            reason: "アクセシビリティ権限変更通知後の遅延再確認で権限喪失またはタップ異常を検知",
+                            calledFromEventTapCallback: false
+                        )
+                        return
+                    }
+                }
+            }
+        }
+
+        let previousTask = fallbackRuntimeLock.withLock { state -> Task<Void, Never>? in
+            let previous = state.permissionRevalidationTask
+            state.permissionRevalidationTask = revalidationTask
+            return previous
+        }
+        previousTask?.cancel()
+    }
+
     // MARK: - Carbon 代替起動経路およびフォールバックセッション補助
 
     /// Carbon ApplicationEventTarget へホットキー押下ハンドラを登録する
@@ -1163,6 +1573,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
 
     /// 現在のショートカット設定および記録サスペンド状態に合わせて Carbon ホットキーを同期登録する
     private func syncCarbonHotKeys() {
+        guard shouldInstallSystemFallbackMonitors else { return }
         unregisterAllCarbonHotKeys()
 
         let snapshot = sharedState.withLock { state in
@@ -1212,9 +1623,11 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
         }
     }
 
-    /// MainActor 上で Carbon ホットキーおよびフォールバックセッション補助機能をすべて解放する
+    /// MainActor 上で Carbon ホットキー・非ブロッキングマウス監視・権限変更通知およびフォールバック補助機能をすべて解放する
     private func cleanupFallbackRuntimeOnMainActor() {
         stopFallbackNormalSessionHelpers()
+        removeNonBlockingMouseMonitors()
+        removeAccessibilityNotificationObserver()
         unregisterAllCarbonHotKeys()
         if let boxedHandler = fallbackRuntimeLock.withLock({ state -> UncheckedSendable<EventHandlerRef>? in
             let ref = state.eventHandlerRef
@@ -1233,14 +1646,26 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
             return snapshot
         }
         extracted.modifierWatchdogTask?.cancel()
+        extracted.permissionRevalidationTask?.cancel()
+        if let observer = extracted.accessibilityNotificationObserver?.value {
+            accessibilityNotificationCenter.value.removeObserver(observer)
+        }
 
-        let hasHandles = extracted.localEventMonitor != nil
+        let hasMainActorHandles = extracted.localEventMonitor != nil
+            || extracted.globalMouseMonitor != nil
+            || extracted.localMouseMonitor != nil
             || !extracted.registeredHotKeys.isEmpty
             || extracted.eventHandlerRef != nil
-        guard hasHandles else { return }
+        guard hasMainActorHandles else { return }
 
         let disposeHandles: @MainActor @Sendable () -> Void = {
             if let monitor = extracted.localEventMonitor?.value {
+                NSEvent.removeMonitor(monitor)
+            }
+            if let monitor = extracted.globalMouseMonitor?.value {
+                NSEvent.removeMonitor(monitor)
+            }
+            if let monitor = extracted.localMouseMonitor?.value {
                 NSEvent.removeMonitor(monitor)
             }
             for boxedRef in extracted.registeredHotKeys.values {
@@ -1266,7 +1691,7 @@ public final class HotKeyMonitorService: HotKeyMonitoring {
     /// Carbon RegisterEventHotKey から通知されたホットキー押下を重複排除のうえ処理する
     /// - Parameter id: 発火した登録識別 ID
     private func handleCarbonHotKeyPressed(id: UInt32) {
-        guard runtimeLock.withLock({ $0.isMonitoring }) else { return }
+        guard runtimeLock.withLock({ $0.isSessionActive }) else { return }
 
         let kind: HotKeyTriggerKind
         switch id {
