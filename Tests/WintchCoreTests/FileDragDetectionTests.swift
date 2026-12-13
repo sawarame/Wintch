@@ -145,6 +145,8 @@ struct FileDragDetectionTests {
 
         // 2. 左ボタン押下後にペーストボードが未変化（過去のファイルドラッグ残存）なら起動しない
         service.processLeftMouseDown()
+        service.processLeftMouseDragged(at: 10.0)
+        let lookupCountAfterStaleDrag = stub.withLock { $0.lookupCount }
         let staleDragConsumed = service.processKeyDown(
             keyCode: HotKeyMonitorService.tabKeyCode,
             modifiers: [],
@@ -153,6 +155,8 @@ struct FileDragDetectionTests {
         )
         #expect(staleDragConsumed == false)
         #expect(receivedEvents.isEmpty)
+        // CGEventTap コールバック経路（processKeyDown）では NSPasteboard への同期参照を行わない
+        #expect(stub.withLock { $0.lookupCount } == lookupCountAfterStaleDrag)
 
         // 3. ペーストボードがテキスト型で更新されてもファイルドラッグではないため起動しない
         stub.withLock { state in
@@ -161,6 +165,8 @@ struct FileDragDetectionTests {
                 typeIdentifiers: ["public.utf8-plain-text"]
             )
         }
+        service.processLeftMouseDragged(at: 10.1)
+        let lookupCountAfterTextDrag = stub.withLock { $0.lookupCount }
         let textDragConsumed = service.processKeyDown(
             keyCode: HotKeyMonitorService.tabKeyCode,
             modifiers: [],
@@ -169,14 +175,21 @@ struct FileDragDetectionTests {
         )
         #expect(textDragConsumed == false)
         #expect(receivedEvents.isEmpty)
+        #expect(stub.withLock { $0.lookupCount } == lookupCountAfterTextDrag)
 
-        // 4. ファイル URL 型で更新された状態で Tab を押すとドラッグ起動し、Shift+Tab 移動・Space 確定ができる
+        // 4. ファイル URL 型で更新された状態でドラッグ検知されると Tab で起動し、Shift+Tab 移動・Space 確定ができる
         stub.withLock { state in
             state.snapshot = FileDragPasteboardSnapshot(
                 changeCount: 102,
                 typeIdentifiers: ["public.file-url"]
             )
         }
+        service.processLeftMouseDragged(at: 10.2)
+        let lookupCountAfterFileDragConfirmed = stub.withLock { $0.lookupCount }
+        // 一度ファイルドラッグが確定した後は、追加のドラッグイベントでも不要なペーストボード参照を行わない
+        service.processLeftMouseDragged(at: 10.3)
+        #expect(stub.withLock { $0.lookupCount } == lookupCountAfterFileDragConfirmed)
+
         let fileDragTabConsumed = service.processKeyDown(
             keyCode: HotKeyMonitorService.tabKeyCode,
             modifiers: [],
@@ -185,6 +198,7 @@ struct FileDragDetectionTests {
         )
         #expect(fileDragTabConsumed == true)
         #expect(service.activeMode == .dragNormal)
+        #expect(stub.withLock { $0.lookupCount } == lookupCountAfterFileDragConfirmed)
 
         let shiftTabConsumed = service.processKeyDown(
             keyCode: HotKeyMonitorService.tabKeyCode,
@@ -218,6 +232,7 @@ struct FileDragDetectionTests {
         )
         #expect(secondLaunchConsumed == true)
         #expect(service.activeMode == .dragNormal)
+        #expect(stub.withLock { $0.lookupCount } == lookupCountAfterFileDragConfirmed)
 
         service.processLeftMouseUp(dispatchSynchronouslyOnMain: true)
         #expect(service.activeMode == .inactive)
@@ -226,7 +241,7 @@ struct FileDragDetectionTests {
             .dragSessionEnded,
         ])
 
-        // 6. 機能 OFF 時は leftMouseDown / Tab ともにペーストボード参照を行わず起動しない
+        // 6. 機能 OFF 時は leftMouseDown / leftMouseDragged / Tab ともにペーストボード参照を行わず起動しない
         receivedEvents.removeAll()
         service.updateDragTabSwitcherEnabled(false)
         let lookupCountBeforeDisabled = stub.withLock { $0.lookupCount }
@@ -237,6 +252,7 @@ struct FileDragDetectionTests {
                 typeIdentifiers: ["public.file-url"]
             )
         }
+        service.processLeftMouseDragged(at: 11.0)
         let disabledTabConsumed = service.processKeyDown(
             keyCode: HotKeyMonitorService.tabKeyCode,
             modifiers: [],
@@ -246,5 +262,53 @@ struct FileDragDetectionTests {
         #expect(disabledTabConsumed == false)
         #expect(receivedEvents.isEmpty)
         #expect(stub.withLock { $0.lookupCount } == lookupCountBeforeDisabled)
+    }
+
+    /// 連続した左マウスドラッグイベントでペーストボード参照がスロットリングされることを検証する
+    @Test("HotKeyMonitorService は短時間の連続ドラッグでペーストボード参照をスロットリングする")
+    @MainActor
+    func throttlesRepeatedDragPasteboardChecksBeforeConfirmation() {
+        struct StubState: Sendable {
+            var snapshot = FileDragPasteboardSnapshot(changeCount: 200, typeIdentifiers: [])
+            var lookupCount = 0
+        }
+        let stub = OSAllocatedUnfairLock(initialState: StubState())
+        let service = HotKeyMonitorService(
+            dragPasteboardSnapshotProvider: {
+                stub.withLock { state in
+                    state.lookupCount += 1
+                    return state.snapshot
+                }
+            }
+        )
+
+        service.processLeftMouseDown()
+        let countAfterMouseDown = stub.withLock { $0.lookupCount }
+        #expect(countAfterMouseDown == 1)
+
+        // 初回ドラッグは即座に確認される
+        service.processLeftMouseDragged(at: 20.00)
+        #expect(stub.withLock { $0.lookupCount } == 2)
+
+        // スロットル間隔（40ms）未満の連続イベントはペーストボード参照をスキップする
+        service.processLeftMouseDragged(at: 20.01)
+        service.processLeftMouseDragged(at: 20.03)
+        #expect(stub.withLock { $0.lookupCount } == 2)
+
+        // スロットル間隔経過後は再び確認され、ファイルドラッグ成立を確定できる
+        stub.withLock { state in
+            state.snapshot = FileDragPasteboardSnapshot(changeCount: 201, typeIdentifiers: ["public.file-url"])
+        }
+        service.processLeftMouseDragged(at: 20.05)
+        #expect(stub.withLock { $0.lookupCount } == 3)
+
+        let tabConsumed = service.processKeyDown(
+            keyCode: HotKeyMonitorService.tabKeyCode,
+            modifiers: [],
+            source: .cgEventTap,
+            dispatchSynchronouslyOnMain: true
+        )
+        #expect(tabConsumed == true)
+        #expect(stub.withLock { $0.lookupCount } == 3)
     }
 }
