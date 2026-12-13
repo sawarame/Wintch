@@ -2691,4 +2691,236 @@ struct WindowFilterTests {
         )
         #expect(WindowFilter.filterAndMap([otherApp586Offscreen]).map(\.id) == ["cg-9586"])
     }
+
+    /// macOS 標準「iPhoneミラーリング」アプリ（com.apple.ScreenContinuity）で実ウィンドウが開いている状態および全閉状態において、
+    /// 未表示の 640x662 内部補助ウィンドウ（ようこそiPhoneミラーリングへ等）や別サイズの無名画面外 CGWindow を除外し、
+    /// 実ウィンドウ（AX 捕捉済み・画面表示中・非空タイトル保持）および他アプリの 640x662 候補を保持することを検証する
+    @Test("iPhoneミラーリングの未表示640x662内部補助ウィンドウと無名画面外候補を除外し実ウィンドウと他アプリを保持する")
+    func screenContinuityExcludesHiddenBackingAndUntitledOffscreenWindowsAndKeepsRealWindows() {
+        let hiddenBacking640 = RawWindowCandidate(
+            id: "cg-6120-welcome",
+            cgWindowID: 1201,
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: nil,
+            cgWindowName: "ようこそiPhoneミラーリングへ",
+            layer: 0,
+            bounds: WindowBounds(x: 640, y: 216, width: 640, height: 662),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 10
+        )
+        let hiddenBacking640WhitespaceTitle = RawWindowCandidate(
+            id: "cg-6120-welcome-space",
+            cgWindowID: 1202,
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: " ",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 640, y: 216, width: 640, height: 662),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: nil,
+            zOrderIndex: 11
+        )
+        let otherUntitledOffscreen = RawWindowCandidate(
+            id: "cg-6120-other-offscreen",
+            cgWindowID: 1203,
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 320, y: 180, width: 520, height: 480),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 12
+        )
+        let smallAux54 = RawWindowCandidate(
+            id: "cg-6120-small",
+            cgWindowID: 1204,
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 0, width: 54, height: 54),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 13
+        )
+        let topStrip1920x30 = RawWindowCandidate(
+            id: "cg-6120-strip",
+            cgWindowID: 1205,
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 0, width: 1920, height: 30),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 14
+        )
+
+        // 1. 640x662 の未表示内部補助ウィンドウは isValid 段階で早期除外され、別サイズ無名画面外候補を含め全閉時は 0 件になる
+        #expect(!WindowFilter.isValid(hiddenBacking640))
+        #expect(!WindowFilter.isValid(hiddenBacking640WhitespaceTitle))
+        #expect(
+            WindowFilter.filterAndMap([
+                hiddenBacking640,
+                hiddenBacking640WhitespaceTitle,
+                otherUntitledOffscreen,
+                smallAux54,
+                topStrip1920x30
+            ]).isEmpty
+        )
+
+        // 2. 本体ウィンドウ（AX 捕捉済み）が 1 枚開いている場合は内部補助窓を除外し本体のみ残す
+        let mainAXSameSpace = RawWindowCandidate(
+            id: "ax-6120-main",
+            cgWindowID: 1200,
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: "iPhoneミラーリング",
+            cgWindowName: "iPhoneミラーリング",
+            layer: 0,
+            bounds: WindowBounds(x: 780, y: 120, width: 340, height: 730),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: true,
+            zOrderIndex: 1
+        )
+        let sameSpaceResult = WindowFilter.filterAndMap([
+            mainAXSameSpace,
+            hiddenBacking640,
+            hiddenBacking640WhitespaceTitle,
+            otherUntitledOffscreen,
+            smallAux54,
+            topStrip1920x30
+        ])
+        #expect(sameSpaceResult.map(\.id) == ["ax-6120-main"])
+
+        // 3. 別スペースの AX 捕捉済み実ウィンドウ（640x662 含む）および非空タイトル付きの画面外候補は誤除外せず保持する
+        let otherSpaceAX = RawWindowCandidate(
+            id: "ax-6120-other-space",
+            cgWindowID: 1210,
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: "iPhoneミラーリング",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 780, y: 120, width: 340, height: 730),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false,
+            zOrderIndex: 2
+        )
+        let titledWelcomeOffscreenCG = RawWindowCandidate(
+            id: "cg-6120-titled-welcome",
+            cgWindowID: 1211,
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: "ようこそiPhoneミラーリングへ",
+            cgWindowName: "ようこそiPhoneミラーリングへ",
+            layer: 0,
+            bounds: WindowBounds(x: 640, y: 216, width: 640, height: 662),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 3
+        )
+        let otherSpaceAndTitledResult = WindowFilter.filterAndMap([
+            otherSpaceAX,
+            titledWelcomeOffscreenCG,
+            hiddenBacking640,
+            otherUntitledOffscreen
+        ])
+        #expect(otherSpaceAndTitledResult.map(\.id) == ["ax-6120-other-space", "cg-6120-titled-welcome"])
+
+        // 4. AX 未照合でも画面表示中（isOnScreen == true）の 640x662 実ウィンドウは救済される
+        let onScreenWelcome640 = RawWindowCandidate(
+            id: "cg-6120-onscreen-640",
+            cgWindowID: 1212,
+            pid: 6120,
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            applicationName: "iPhoneミラーリング",
+            title: nil,
+            cgWindowName: "ようこそiPhoneミラーリングへ",
+            layer: 0,
+            bounds: WindowBounds(x: 640, y: 216, width: 640, height: 662),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true,
+            zOrderIndex: 4
+        )
+        let onScreenResult = WindowFilter.filterAndMap([
+            hiddenBacking640,
+            onScreenWelcome640
+        ])
+        #expect(onScreenResult.map(\.id) == ["cg-6120-onscreen-640"])
+
+        // 5. 他アプリの未表示 640x662 CGWindow 候補は iPhoneミラーリング固有シグネチャに誤一致しない
+        let otherApp640Offscreen = RawWindowCandidate(
+            id: "cg-9640",
+            cgWindowID: 9640,
+            pid: 55558,
+            bundleIdentifier: "com.example.other",
+            applicationName: "Other",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 640, y: 216, width: 640, height: 662),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 20
+        )
+        #expect(WindowFilter.filterAndMap([otherApp640Offscreen]).map(\.id) == ["cg-9640"])
+    }
 }

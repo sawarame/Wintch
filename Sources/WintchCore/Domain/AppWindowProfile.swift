@@ -187,6 +187,19 @@ public enum AppWindowProfileRegistry {
             ],
             rationale: "ミュージックアプリはウインドウメニューに makeKeyAndOrderFront: 一覧を持たず、未表示の 586x523 内部補助 CGWindow 等を保持するため、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す"
         ),
+        "com.apple.ScreenContinuity": AppWindowProfile(
+            bundleIdentifier: "com.apple.ScreenContinuity",
+            offscreenCGPolicy: .requireAXOrMenuTitle,
+            hiddenBackingSignatures: [
+                // iPhoneミラーリングが画面中央付近に未表示で保持する 640x662 の内部補助ウィンドウ（ようこそiPhoneミラーリングへ等）
+                HiddenBackingWindowSignature(
+                    width: 640.0,
+                    height: 662.0,
+                    requiresZeroOriginX: false
+                )
+            ],
+            rationale: "iPhoneミラーリングはウインドウメニューに makeKeyAndOrderFront: 一覧を持たず、未表示の 640x662 内部補助 CGWindow（ようこそiPhoneミラーリングへ等）を保持するため、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す"
+        ),
         "com.apple.dt.Xcode": AppWindowProfile(
             bundleIdentifier: "com.apple.dt.Xcode",
             offscreenCGPolicy: .requireAXOrMenuTitle,
