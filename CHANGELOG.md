@@ -9,6 +9,33 @@
 
 > **Status**: Unreleased（未タグ付け・未公開）
 
+## [v0.6.8] - 2026-12-13
+
+> **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.8) | Tag: `v0.6.8`）
+
+### Changed
+
+- **ステージマネージャ型のドラムロール上下端フェード・ロール演出改善**: 通常スイッチャーのステージマネージャ型（ファイルドラッグ中の `Tab` 起動含む）において、カード列上下端基準の透明フェード滑走路と 5 次 smootherstep 多段 S 字マスクによる上下対称フェード、超過境界での二重フェード防止、移動同期の 3 次 smoothstep カーブ、端カードの左辺アンカー縮小（`1.0 ↔ 0.93`、Reduce Motion ON 時は無効）、および単一合成グループ描画による半透明時の二重透け解消を実装 ([PR #156](https://github.com/sawarame/Wintch/pull/156), [Issue #153](https://github.com/sawarame/Wintch/issues/153))
+
+### Fixed
+
+- **アクセシビリティ権限削除時の OS 入力ロック防止および起動後許可の自動復帰**: Wintch 起動中にシステム設定からアクセシビリティ権限を削除した際に Mac 全体のクリック・キーボード入力が受け付けなくなる不具合を修正（`CGEventTap` の監視対象をキーイベントのみへ最小化して左マウスボタン監視を非ブロッキングの `NSEvent` モニターへ分離、`com.apple.accessibility.api` 分散通知による即時退避・安全な破棄、キャッシュ汚染を防ぐ遅延再確認、および起動後に権限許可した際のバックオフ自動復帰・設定画面同期を実装） ([PR #155](https://github.com/sawarame/Wintch/pull/155), [Issue #154](https://github.com/sawarame/Wintch/issues/154))
+- **ウィンドウフィルタ（iPhoneミラーリング）**: macOS 標準の「iPhoneミラーリング」（`com.apple.ScreenContinuity`）起動時に常駐する未表示の `640×662pt` 内部補助ウィンドウおよび無名画面外 `CGWindow` が「`(タイトルなし)`」のゴースト候補として表示される不具合を修正 ([PR #152](https://github.com/sawarame/Wintch/pull/152), [Issue #147](https://github.com/sawarame/Wintch/issues/147))
+
+## [v0.6.7] - 2026-12-11
+
+> **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.7) | Tag: `v0.6.7`）
+
+### Fixed
+
+- **スペース切替時のフェード途中半透明キャプチャ防止（「視差効果を減らす」ON 対応）**: macOS の「視差効果を減らす（Reduce Motion）」が有効な環境での操作スペース切替時に、クロスフェード途中の全体半透明ウィンドウフレームがキャッシュ保存される不具合を修正（最大アルファ値による `translucentFade` 検知、Reduce Motion ON/OFF 共通のスペース切替クールダウン `600ms` 適用、および画面表示中ウィンドウへの 1 回限定自動リトライを導入） ([PR #151](https://github.com/sawarame/Wintch/pull/151), [Issue #150](https://github.com/sawarame/Wintch/issues/150))
+- **ステージマネージャ型偶数枚時の背景グラデーション上下余白の均等化**: 通常スイッチャーのステージマネージャ型（ドラムロール式）でウィンドウ数が偶数枚（上限未到達時）のとき、背面グラデーションが上側だけ約 1 枚分余分に伸びて見える不具合を修正し、実際のカード／セクション列の上下端＋均等余白（各 `14pt`）へ背景描画範囲をフィットさせるよう改善 ([PR #149](https://github.com/sawarame/Wintch/pull/149), [Issue #148](https://github.com/sawarame/Wintch/issues/148))
+- **ウィンドウフィルタ（ミュージック）**: macOS 標準の「ミュージック」アプリ（`com.apple.Music`）で実ウィンドウが 1 枚のみまたは全閉状態でも、未表示の `586×523pt` 内部補助ウィンドウや無名画面外 `CGWindow` が「`(タイトルなし)`」のゴースト候補として表示される不具合を修正 ([PR #146](https://github.com/sawarame/Wintch/pull/146), [Issue #145](https://github.com/sawarame/Wintch/issues/145))
+
+## [v0.6.6] - 2026-12-08
+
+> **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.6) | Tag: `v0.6.6`）
+
 ### Added
 
 - **ステージマネージャ型の選択候補スポットライトハイライト**: ステージマネージャ型（通常スイッチャー・検索ランチャー共通）において、選択中ウィンドウカードの視認性を高める左端アクセントインジケーターバー付きスポットライトハイライト（通常スイッチャーはビューポート縦中央固定、検索ランチャーはスクロール追従・上下ソフトフェード対応、ライト／ダーク両外観モード対応）を追加 ([PR #138](https://github.com/sawarame/Wintch/pull/138), [Issue #133](https://github.com/sawarame/Wintch/issues/133))
@@ -376,7 +403,10 @@
 - **検索ランチャーとショートカットレコーダー**: トグル式のウィンドウ検索ランチャーモード（デフォルト `Option + Space`、スペース区切り AND ファジー検索）およびキャプチャ式ショートカット設定（双方向競合防止付き）を追加 ([PR #2](https://github.com/sawarame/Wintch/pull/2))
 - **Wintch MVP 初回実装**: macOS 14.0+ 向け軽量ウィンドウ単位スイッチャー（デフォルト `Option + Tab`、画面収録権限不要のリスト表示、複数スペース横断切り替え、MRU＋Z オーダーソート、メニューバー常駐、`scripts/build-app.sh`、ユニットテストおよびドキュメント）を実装 ([PR #1](https://github.com/sawarame/Wintch/pull/1))
 
-[Unreleased]: https://github.com/sawarame/Wintch/compare/v0.6.5...HEAD
+[Unreleased]: https://github.com/sawarame/Wintch/compare/v0.6.8...HEAD
+[v0.6.8]: https://github.com/sawarame/Wintch/compare/v0.6.7...v0.6.8
+[v0.6.7]: https://github.com/sawarame/Wintch/compare/v0.6.6...v0.6.7
+[v0.6.6]: https://github.com/sawarame/Wintch/compare/v0.6.5...v0.6.6
 [v0.6.5]: https://github.com/sawarame/Wintch/compare/v0.6.4...v0.6.5
 [v0.6.4]: https://github.com/sawarame/Wintch/compare/v0.6.3...v0.6.4
 [v0.6.3]: https://github.com/sawarame/Wintch/compare/v0.6.2...v0.6.3
