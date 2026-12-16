@@ -4,6 +4,12 @@ import QuartzCore
 
 /// ステージマネージャ型カード 1 枚に適用する 3D 傾き・拡大率・影の視覚状態を表す値型
 public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
+    /// 非選択カードに適用する基準拡大率（等倍 1.0）
+    public static let defaultScale: CGFloat = 1.0
+
+    /// 選択中カードのキャプチャ本体に適用する拡大率（1.10 倍）
+    public static let selectedScale: CGFloat = 1.10
+
     /// Y 軸まわりの 3D 回転角度（度・正の値で左辺が手前、右辺が奥へ傾くステージマネージャ風パース）
     public let rotationDegrees: Double
 
@@ -35,8 +41,8 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
     }
 
     /// 選択状態・ホバー状態・OS の視差効果軽減設定からカードの視覚状態を算出する
-    /// サムネイル移動時に大きさや奥行きが変わってぎこちなく見えないよう、拡大率（1.0 倍）と 3D 傾き角度は状態間で一定に保ち、
-    /// 選択・ホバーの区別は影の強さと枠線・タイトルハイライトで表現する
+    /// 3D 傾き角度は状態間で一定に保ちつつ、選択中候補のキャプチャ本体のみ視覚的に `selectedScale`（1.10 倍）へ拡大して視認性を高める
+    /// 非選択（ホバー含む）は等倍 `defaultScale`（1.0 倍）を維持し、Reduce Motion ON 時もサイズ差自体は維持する（アニメーションのみビュー側で抑止）
     /// - Parameters:
     ///   - isSelected: カードが現在選択中かどうか
     ///   - isHovered: マウスカーソルがカード上にあるかどうか
@@ -48,11 +54,12 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
         reduceMotion: Bool
     ) -> SwitcherStageManagerCardVisualState {
         let fixedRotationDegrees: Double = reduceMotion ? 14 : 22
+        let resolvedScale: CGFloat = isSelected ? selectedScale : defaultScale
         if reduceMotion {
             if isSelected {
                 return SwitcherStageManagerCardVisualState(
                     rotationDegrees: fixedRotationDegrees,
-                    scale: 1.0,
+                    scale: resolvedScale,
                     shadowRadius: 12,
                     shadowYOffset: 4
                 )
@@ -60,14 +67,14 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
             if isHovered {
                 return SwitcherStageManagerCardVisualState(
                     rotationDegrees: fixedRotationDegrees,
-                    scale: 1.0,
+                    scale: resolvedScale,
                     shadowRadius: 9,
                     shadowYOffset: 4
                 )
             }
             return SwitcherStageManagerCardVisualState(
                 rotationDegrees: fixedRotationDegrees,
-                scale: 1.0,
+                scale: resolvedScale,
                 shadowRadius: 8,
                 shadowYOffset: 4
             )
@@ -76,7 +83,7 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
         if isSelected {
             return SwitcherStageManagerCardVisualState(
                 rotationDegrees: fixedRotationDegrees,
-                scale: 1.0,
+                scale: resolvedScale,
                 shadowRadius: 14,
                 shadowYOffset: 6
             )
@@ -84,14 +91,14 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
         if isHovered {
             return SwitcherStageManagerCardVisualState(
                 rotationDegrees: fixedRotationDegrees,
-                scale: 1.0,
+                scale: resolvedScale,
                 shadowRadius: 12,
                 shadowYOffset: 5
             )
         }
         return SwitcherStageManagerCardVisualState(
             rotationDegrees: fixedRotationDegrees,
-            scale: 1.0,
+            scale: resolvedScale,
             shadowRadius: 10,
             shadowYOffset: 5
         )
@@ -778,6 +785,28 @@ public enum SwitcherStageManagerLayout {
     /// 3D 射影によって下方向へ突き出したグループ枠・カードに対して枠線・影・角丸クリップを回避するための安全余裕マージン（ポイント）
     public static let bottomPerspectiveSafetyMargin: CGFloat = 8
 
+    /// 背面キャプチャ層（`.captureOnly`）において非選択のセクションおよびカードへ割り当てる既定の Z 順
+    public static let defaultCaptureZIndex: Double = 0
+
+    /// 背面キャプチャ層（`.captureOnly`）において選択中カードおよびその所属セクションへ割り当てる手前描画用の Z 順
+    public static let selectedCaptureZIndex: Double = 1
+
+    /// 背面キャプチャ層（`.captureOnly`）でセクションへ適用する Z 順を返す
+    /// 選択中カードを含むセクションを非選択セクションより手前に描画し、拡大したキャプチャや影が隣接カードの裏に隠れるのを防ぐ
+    /// - Parameter containsSelected: セクション内に現在選択中のウィンドウカードが含まれる場合は true
+    /// - Returns: 適用すべき Z 順
+    public static func captureSectionZIndex(containsSelected: Bool) -> Double {
+        containsSelected ? selectedCaptureZIndex : defaultCaptureZIndex
+    }
+
+    /// 背面キャプチャ層（`.captureOnly`）で複数ウィンドウグループ内の個別カードへ適用する Z 順を返す
+    /// 選択中の個別カード 1 枚のみを同一グループ内の非選択カードおよびグループ背面枠より手前に描画する
+    /// - Parameter isSelected: 対象カードが現在選択中である場合は true
+    /// - Returns: 適用すべき Z 順
+    public static func captureCardZIndex(isSelected: Bool) -> Double {
+        isSelected ? selectedCaptureZIndex : defaultCaptureZIndex
+    }
+
     /// アクティブディスプレイ有効領域の縦中央（画面中央）を、スクロール領域上端を 0 とした座標系の消失点 Y 座標へ変換する
     /// 検索ランチャー（左端・上寄せ上端固定）では、上端余白・検索バー・権限未許可バナー・候補件数に伴うパネル高さ変化を考慮し、
     /// 常に画面全体の縦中央へ 3D パースを収束させるために使用する
@@ -951,6 +980,7 @@ public enum SwitcherStageManagerLayout {
 
     /// ステージマネージャ型一覧のウィンドウセクション群が共通消失点 3D 射影によって
     /// 2D レイアウト下端より下方向へ突き出す最大距離（ポイント）を算出する
+    /// 選択切替時にパネル高さが伸縮しないよう、どのカードが選択されても安全に収まる最悪ケース（`maxCardScale` 適用時）を含めて算出する
     /// - Parameters:
     ///   - sections: 表示対象のウィンドウセクション配列
     ///   - panelWidth: ステージマネージャ型パネルの横幅（ポイント）
@@ -958,6 +988,7 @@ public enum SwitcherStageManagerLayout {
     ///   - viewportHeight: 共通消失点の既定基準およびクランプ基準となる高さ（ポイント）
     ///   - vanishingPointY: 任意の共通消失点 Y 座標（ビューポート上端基準・nil の場合は `viewportHeight / 2.0`）
     ///   - rotationDegrees: Y 軸まわりの 3D 回転角度（度）
+    ///   - maxCardScale: 選択中キャプチャの最大拡大率（既定は `SwitcherStageManagerCardVisualState.selectedScale`）
     /// - Returns: 2D コンテンツ下端から下方向への最大突き出し距離（0 以上の整数ポイント・切り上げ）
     public static func projectedBottomOverhang(
         sections: [SwitcherStageManagerSection],
@@ -965,7 +996,8 @@ public enum SwitcherStageManagerLayout {
         contentOriginY: CGFloat,
         viewportHeight: CGFloat,
         vanishingPointY: CGFloat?,
-        rotationDegrees: Double
+        rotationDegrees: Double,
+        maxCardScale: CGFloat = SwitcherStageManagerCardVisualState.selectedScale
     ) -> CGFloat {
         guard !sections.isEmpty,
               panelWidth.isFinite, panelWidth > 0,
@@ -978,9 +1010,15 @@ public enum SwitcherStageManagerLayout {
         let metrics = contentLayoutMetrics(for: sections)
         guard metrics.totalHeight > 0 else { return 0 }
 
+        let safeCardScale: CGFloat = (maxCardScale.isFinite && maxCardScale > 0)
+            ? maxCardScale
+            : SwitcherStageManagerCardVisualState.defaultScale
+        // 左辺アンカー（anchor: .leading = (0, previewHeight / 2)）で拡大したときのローカル下端 Y 座標
+        let scaledPreviewBottomY = previewHeight * (1.0 + safeCardScale) / 2.0
         let listBottomY = contentOriginY + metrics.totalHeight
         let contentWidth = max(panelWidth - scrollLeadingPadding - scrollTrailingPadding, 80)
         let standaloneThumbMaxWidth = maxPreviewWidth(panelWidth: panelWidth, isMultiWindowGroup: false)
+        let groupedThumbMaxWidth = maxPreviewWidth(panelWidth: panelWidth, isMultiWindowGroup: true)
 
         var maxOverhang: CGFloat = 0
 
@@ -989,7 +1027,7 @@ public enum SwitcherStageManagerLayout {
             let elementTopY = contentOriginY + frame.minY
 
             if section.isMultiWindowGroup {
-                // 複数ウィンドウグループの透過背面枠（全幅・回転軸 = groupInnerPadding）の下端 2 頂点を射影する
+                // 複数ウィンドウグループの透過背面枠（等倍・全幅・回転軸 = groupInnerPadding）の下端 2 頂点を射影する
                 let transform = sharedVanishingPointTransform3D(
                     elementHeight: frame.height,
                     elementCenterY: elementTopY + frame.height / 2.0,
@@ -1004,8 +1042,31 @@ public enum SwitcherStageManagerLayout {
                 if projectedMaxY.isFinite {
                     maxOverhang = max(maxOverhang, projectedMaxY - listBottomY)
                 }
+
+                // グループ内の個別カードが選択中拡大された場合の下端 2 頂点も射影して見切れを防ぐ
+                for item in section.items {
+                    guard let thumbnailBottomY = metrics.thumbnailBottomYByCardID[item.id] else { continue }
+                    let cardTopY = contentOriginY + thumbnailBottomY - previewHeight
+                    let cardTransform = sharedVanishingPointTransform3D(
+                        elementHeight: previewHeight,
+                        elementCenterY: cardTopY + previewHeight / 2.0,
+                        viewportHeight: viewportHeight,
+                        rotationDegrees: rotationDegrees,
+                        rotationAxisOffsetX: 0,
+                        vanishingPointY: vanishingPointY
+                    )
+                    let projectedCardBL = projectPoint(CGPoint(x: 0, y: scaledPreviewBottomY), using: cardTransform)
+                    let projectedCardBR = projectPoint(
+                        CGPoint(x: groupedThumbMaxWidth * safeCardScale, y: scaledPreviewBottomY),
+                        using: cardTransform
+                    )
+                    let projectedCardMaxY = cardTopY + max(projectedCardBL.y, projectedCardBR.y)
+                    if projectedCardMaxY.isFinite {
+                        maxOverhang = max(maxOverhang, projectedCardMaxY - listBottomY)
+                    }
+                }
             } else {
-                // 単体カードはプレビュー領域（高さ previewHeight、最大幅 standaloneThumbMaxWidth）の下端 2 頂点を射影する
+                // 単体カードは拡大時のプレビュー領域下端 2 頂点を射影する
                 let transform = sharedVanishingPointTransform3D(
                     elementHeight: previewHeight,
                     elementCenterY: elementTopY + previewHeight / 2.0,
@@ -1014,8 +1075,11 @@ public enum SwitcherStageManagerLayout {
                     rotationAxisOffsetX: 0,
                     vanishingPointY: vanishingPointY
                 )
-                let projectedBL = projectPoint(CGPoint(x: 0, y: previewHeight), using: transform)
-                let projectedBR = projectPoint(CGPoint(x: standaloneThumbMaxWidth, y: previewHeight), using: transform)
+                let projectedBL = projectPoint(CGPoint(x: 0, y: scaledPreviewBottomY), using: transform)
+                let projectedBR = projectPoint(
+                    CGPoint(x: standaloneThumbMaxWidth * safeCardScale, y: scaledPreviewBottomY),
+                    using: transform
+                )
                 let projectedMaxY = elementTopY + max(projectedBL.y, projectedBR.y)
                 if projectedMaxY.isFinite {
                     maxOverhang = max(maxOverhang, projectedMaxY - listBottomY)
@@ -1034,6 +1098,7 @@ public enum SwitcherStageManagerLayout {
     ///   - viewportHeight: 共通消失点の既定基準およびクランプ基準となる高さ（ポイント）
     ///   - vanishingPointY: 任意の共通消失点 Y 座標（ビューポート上端基準・nil の場合は `viewportHeight / 2.0`）
     ///   - rotationDegrees: Y 軸まわりの 3D 回転角度（度）
+    ///   - maxCardScale: 選択中キャプチャの最大拡大率（既定は `SwitcherStageManagerCardVisualState.selectedScale`）
     /// - Returns: 突き出しが発生する場合は突き出し量＋安全余裕マージン、発生しない場合は 0
     public static func launcherWindowSectionsExtraBottomPadding(
         sections: [SwitcherStageManagerSection],
@@ -1041,7 +1106,8 @@ public enum SwitcherStageManagerLayout {
         contentOriginY: CGFloat,
         viewportHeight: CGFloat,
         vanishingPointY: CGFloat?,
-        rotationDegrees: Double
+        rotationDegrees: Double,
+        maxCardScale: CGFloat = SwitcherStageManagerCardVisualState.selectedScale
     ) -> CGFloat {
         let overhang = projectedBottomOverhang(
             sections: sections,
@@ -1049,7 +1115,8 @@ public enum SwitcherStageManagerLayout {
             contentOriginY: contentOriginY,
             viewportHeight: viewportHeight,
             vanishingPointY: vanishingPointY,
-            rotationDegrees: rotationDegrees
+            rotationDegrees: rotationDegrees,
+            maxCardScale: maxCardScale
         )
         guard overhang > 0 else { return 0 }
         return overhang + bottomPerspectiveSafetyMargin
