@@ -179,7 +179,7 @@ struct SwitcherStageManagerTests {
     /// 3D 傾き状態・セクション構築（グルーピング ON/OFF）・スクロール先・固定最大高さ判定の純粋ロジックを検証する
     @Test("ステージマネージャの 3D 視覚状態・セクション構築・スクロール先・固定高さ閾値が仕様通り動作する")
     func stageManagerLayoutPureLogic() {
-        // 3D 傾き・拡大率は状態間で一定に保ち、影の強さで選択・ホバーを区別する（Reduce Motion 時は控えめな固定角度）
+        // 3D 傾きは状態間で一定に保ちつつ、選択中キャプチャのみ 1.10 倍へ拡大し、非選択（ホバー含む）は等倍 1.0 を維持する
         let normalState = SwitcherStageManagerCardVisualState.resolve(
             isSelected: false,
             isHovered: false,
@@ -195,9 +195,19 @@ struct SwitcherStageManagerTests {
             isHovered: false,
             reduceMotion: false
         )
+        let selectedHoveredState = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: true,
+            isHovered: true,
+            reduceMotion: false
+        )
         let reducedSelectedState = SwitcherStageManagerCardVisualState.resolve(
             isSelected: true,
             isHovered: false,
+            reduceMotion: true
+        )
+        let reducedSelectedHoveredState = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: true,
+            isHovered: true,
             reduceMotion: true
         )
         let reducedNormalState = SwitcherStageManagerCardVisualState.resolve(
@@ -205,19 +215,30 @@ struct SwitcherStageManagerTests {
             isHovered: false,
             reduceMotion: true
         )
+        let reducedHoveredState = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: true,
+            reduceMotion: true
+        )
 
         #expect(normalState.rotationDegrees == 22)
         #expect(hoveredState.rotationDegrees == 22)
         #expect(selectedState.rotationDegrees == 22)
-        #expect(normalState.scale == 1.0)
-        #expect(hoveredState.scale == 1.0)
-        #expect(selectedState.scale == 1.0)
+        #expect(selectedHoveredState.rotationDegrees == 22)
+        #expect(normalState.scale == SwitcherStageManagerCardVisualState.defaultScale)
+        #expect(hoveredState.scale == SwitcherStageManagerCardVisualState.defaultScale)
+        #expect(selectedState.scale == SwitcherStageManagerCardVisualState.selectedScale)
+        #expect(selectedHoveredState.scale == SwitcherStageManagerCardVisualState.selectedScale)
         #expect(selectedState.shadowRadius > hoveredState.shadowRadius)
         #expect(hoveredState.shadowRadius > normalState.shadowRadius)
         #expect(reducedSelectedState.rotationDegrees == 14)
+        #expect(reducedSelectedHoveredState.rotationDegrees == 14)
         #expect(reducedNormalState.rotationDegrees == 14)
-        #expect(reducedSelectedState.scale == 1.0)
-        #expect(reducedNormalState.scale == 1.0)
+        #expect(reducedHoveredState.rotationDegrees == 14)
+        #expect(reducedSelectedState.scale == SwitcherStageManagerCardVisualState.selectedScale)
+        #expect(reducedSelectedHoveredState.scale == SwitcherStageManagerCardVisualState.selectedScale)
+        #expect(reducedNormalState.scale == SwitcherStageManagerCardVisualState.defaultScale)
+        #expect(reducedHoveredState.scale == SwitcherStageManagerCardVisualState.defaultScale)
         #expect(reducedNormalState.rotationDegrees < normalState.rotationDegrees)
 
         // グルーピング ON/OFF のセクション構築
@@ -2036,14 +2057,21 @@ struct SwitcherStageManagerTests {
         #expect(viewModel.drumRollSlideOffsetY == 0)
         #expect(viewModel.drumRollTransition == nil)
 
-        // 8. 対象外の既存挙動（Reduce Motion ON 時の 3D パース角度 14° 維持）が変わっていないこと
+        // 8. 対象外の既存挙動（Reduce Motion ON 時の 3D パース角度 14° 維持・選択中 1.10 倍 / 非選択 1.0 倍のサイズ差維持）が正しいこと
         let reducedVisual = SwitcherStageManagerCardVisualState.resolve(
             isSelected: true,
             isHovered: false,
             reduceMotion: true
         )
+        let reducedUnselectedVisual = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: false,
+            isHovered: true,
+            reduceMotion: true
+        )
         #expect(reducedVisual.rotationDegrees == 14)
-        #expect(reducedVisual.scale == 1.0)
+        #expect(reducedVisual.scale == SwitcherStageManagerCardVisualState.selectedScale)
+        #expect(reducedUnselectedVisual.rotationDegrees == 14)
+        #expect(reducedUnselectedVisual.scale == SwitcherStageManagerCardVisualState.defaultScale)
     }
 
     /// 検索ランチャー向けの画面中央基準消失点 Y 座標算出が通常サイズ・縮小パネル・権限バナー・極小画面クランプ・異常入力を正しく処理することを検証する
@@ -4186,6 +4214,364 @@ struct SwitcherStageManagerTests {
         #expect(launcherView.usesDrumRollLayout == false)
         #expect(viewModel.drumRollTransition == nil)
         #expect(viewModel.drumRollSlideStartOffsetY == 0)
+    }
+
+    /// 選択中キャプチャ拡大（1.10 倍）の定数・Z 順判定・左右上下非クリッピング・3D 下端突き出し補償の純粋ロジックを検証する
+    @Test("選択中キャプチャ拡大（1.10 倍）の Z 順・右端／上下端非クリップ・3D 下端突き出し計算が仕様通り動作する")
+    func stageManagerSelectedCaptureScaleZOrderAndProjectionBounds() {
+        // 1. 拡大率定数と全状態組み合わせ
+        #expect(SwitcherStageManagerCardVisualState.defaultScale == 1.0)
+        #expect(SwitcherStageManagerCardVisualState.selectedScale == 1.10)
+
+        for isSelected in [false, true] {
+            for isHovered in [false, true] {
+                for reduceMotion in [false, true] {
+                    let state = SwitcherStageManagerCardVisualState.resolve(
+                        isSelected: isSelected,
+                        isHovered: isHovered,
+                        reduceMotion: reduceMotion
+                    )
+                    let expectedScale: CGFloat = isSelected ? 1.10 : 1.0
+                    let expectedAngle: Double = reduceMotion ? 14 : 22
+                    #expect(state.scale == expectedScale)
+                    #expect(state.rotationDegrees == expectedAngle)
+                }
+            }
+        }
+
+        // 2. 背面キャプチャ層（.captureOnly）の Z 順優先制御
+        #expect(
+            SwitcherStageManagerLayout.captureSectionZIndex(containsSelected: true)
+                > SwitcherStageManagerLayout.captureSectionZIndex(containsSelected: false)
+        )
+        #expect(
+            SwitcherStageManagerLayout.captureCardZIndex(isSelected: true)
+                > SwitcherStageManagerLayout.captureCardZIndex(isSelected: false)
+        )
+
+        // 3. 標準幅（248pt）・狭幅（200pt）・極小幅（180pt）および通常 22° / Reduce Motion 14° の全条件で
+        //    左辺基準 1.10 倍に拡大したキャプチャおよびドロップシャドウがパネル右端・ビューポート上端で見切れないこと
+        let previewHeight = SwitcherStageManagerLayout.previewHeight
+        let scaledTopInset = SwitcherStageManagerLayout.scrollVerticalPadding
+            - previewHeight * (SwitcherStageManagerCardVisualState.selectedScale - 1.0) / 2.0
+        #expect(scaledTopInset > SwitcherStageManagerLayout.launcherScrollEdgeFadeHeight)
+
+        for panelWidth in [SwitcherPanelLayout.stageManagerPanelWidth, 200, 180] as [CGFloat] {
+            for isMultiWindowGroup in [false, true] {
+                let maxWidth = SwitcherStageManagerLayout.maxPreviewWidth(
+                    panelWidth: panelWidth,
+                    isMultiWindowGroup: isMultiWindowGroup
+                )
+                let leadingOffset = SwitcherStageManagerLayout.scrollLeadingPadding
+                    + (isMultiWindowGroup
+                        ? SwitcherStageManagerLayout.groupInnerPadding
+                        : SwitcherStageManagerLayout.standaloneThumbnailLeadingPadding)
+
+                for reduceMotion in [false, true] {
+                    let state = SwitcherStageManagerCardVisualState.resolve(
+                        isSelected: true,
+                        isHovered: false,
+                        reduceMotion: reduceMotion
+                    )
+                    let transform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+                        elementHeight: previewHeight,
+                        elementCenterY: 300,
+                        viewportHeight: 600,
+                        rotationDegrees: state.rotationDegrees,
+                        rotationAxisOffsetX: 0
+                    )
+                    let scaledRightPoint = CGPoint(
+                        x: maxWidth * state.scale,
+                        y: previewHeight * (1.0 + state.scale) / 2.0
+                    )
+                    let projectedRight = SwitcherStageManagerLayout.projectPoint(
+                        scaledRightPoint,
+                        using: transform
+                    )
+                    let panelRightEdgeX = leadingOffset + projectedRight.x
+                    // キャプチャ本体だけでなくドロップシャドウ（x = 2 + shadowRadius）も含めてパネル幅内に収まること
+                    #expect(panelRightEdgeX + 2 + state.shadowRadius < panelWidth)
+                }
+            }
+        }
+
+        // 4. 検索ランチャーで上部に残った単体カード・複数グループカードが 1.10 倍拡大されても 3D 下端突き出し補償で切れないこと
+        let safari1 = WindowSearchResult(
+            entry: Self.makeEntry(
+                id: "scale-saf-1",
+                cgWindowID: 9101,
+                pid: 910,
+                bundleIdentifier: "com.apple.Safari",
+                appName: "Safari",
+                title: "Tab A"
+            )
+        )
+        let safari2 = WindowSearchResult(
+            entry: Self.makeEntry(
+                id: "scale-saf-2",
+                cgWindowID: 9102,
+                pid: 910,
+                bundleIdentifier: "com.apple.Safari",
+                appName: "Safari",
+                title: "Tab B"
+            )
+        )
+        let singleSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: [safari1],
+            windowGroups: nil
+        )
+        let groupedSections = SwitcherStageManagerLayout.buildSections(
+            windowResults: [safari1, safari2],
+            windowGroups: WindowAppGrouping.group([safari1, safari2])
+        )
+        let panelWidth = SwitcherPanelLayout.stageManagerPanelWidth
+        let screenHeight: CGFloat = 1080
+        let contentOriginY = SwitcherStageManagerLayout.scrollVerticalPadding
+        guard let vanishingPointY = SwitcherStageManagerLayout.screenCenteredVanishingPointY(
+            availableScreenHeight: screenHeight,
+            panelHeight: 300,
+            scrollViewportMinYInPanel: 58
+        ) else {
+            Issue.record("画面中央消失点の算出に失敗")
+            return
+        }
+        let normalAngle = SwitcherStageManagerCardVisualState.resolve(
+            isSelected: true,
+            isHovered: false,
+            reduceMotion: false
+        ).rotationDegrees
+
+        let unscaledSingleOverhang = SwitcherStageManagerLayout.projectedBottomOverhang(
+            sections: singleSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle,
+            maxCardScale: SwitcherStageManagerCardVisualState.defaultScale
+        )
+        let scaledSingleOverhang = SwitcherStageManagerLayout.projectedBottomOverhang(
+            sections: singleSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle
+        )
+        #expect(scaledSingleOverhang > unscaledSingleOverhang)
+
+        // 実際に 1.10 倍拡大した単体カード右下角の 3D 射影 Y 座標が追加下余白＋下パディング内に収まること
+        let singleExtraBottom = SwitcherStageManagerLayout.launcherWindowSectionsExtraBottomPadding(
+            sections: singleSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle
+        )
+        let singleMetrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: singleSections)
+        let singleTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+            elementHeight: previewHeight,
+            elementCenterY: contentOriginY + previewHeight / 2.0,
+            viewportHeight: screenHeight,
+            rotationDegrees: normalAngle,
+            rotationAxisOffsetX: 0,
+            vanishingPointY: vanishingPointY
+        )
+        let singleMaxW = SwitcherStageManagerLayout.maxPreviewWidth(panelWidth: panelWidth, isMultiWindowGroup: false)
+        let scaledBottomY = previewHeight * (1.0 + SwitcherStageManagerCardVisualState.selectedScale) / 2.0
+        let projectedSingleBR = SwitcherStageManagerLayout.projectPoint(
+            CGPoint(x: singleMaxW * SwitcherStageManagerCardVisualState.selectedScale, y: scaledBottomY),
+            using: singleTransform
+        )
+        let singleViewportBottom = contentOriginY + singleMetrics.totalHeight + singleExtraBottom
+            + SwitcherStageManagerLayout.scrollVerticalPadding
+        #expect(
+            contentOriginY + projectedSingleBR.y + SwitcherStageManagerLayout.bottomPerspectiveSafetyMargin
+                <= singleViewportBottom
+        )
+
+        // 複数ウィンドウグループ末尾カードが 1.10 倍拡大された場合も追加下余白内に収まること
+        let groupedExtraBottom = SwitcherStageManagerLayout.launcherWindowSectionsExtraBottomPadding(
+            sections: groupedSections,
+            panelWidth: panelWidth,
+            contentOriginY: contentOriginY,
+            viewportHeight: screenHeight,
+            vanishingPointY: vanishingPointY,
+            rotationDegrees: normalAngle
+        )
+        let groupedMetrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: groupedSections)
+        if let tailCardID = groupedSections.first?.items.last?.id,
+           let tailThumbBottomY = groupedMetrics.thumbnailBottomYByCardID[tailCardID] {
+            let tailCardTopY = contentOriginY + tailThumbBottomY - previewHeight
+            let tailTransform = SwitcherStageManagerLayout.sharedVanishingPointTransform3D(
+                elementHeight: previewHeight,
+                elementCenterY: tailCardTopY + previewHeight / 2.0,
+                viewportHeight: screenHeight,
+                rotationDegrees: normalAngle,
+                rotationAxisOffsetX: 0,
+                vanishingPointY: vanishingPointY
+            )
+            let groupedMaxW = SwitcherStageManagerLayout.maxPreviewWidth(panelWidth: panelWidth, isMultiWindowGroup: true)
+            let projectedTailBR = SwitcherStageManagerLayout.projectPoint(
+                CGPoint(x: groupedMaxW * SwitcherStageManagerCardVisualState.selectedScale, y: scaledBottomY),
+                using: tailTransform
+            )
+            let groupedViewportBottom = contentOriginY + groupedMetrics.totalHeight + groupedExtraBottom
+                + SwitcherStageManagerLayout.scrollVerticalPadding
+            #expect(
+                tailCardTopY + projectedTailBR.y + SwitcherStageManagerLayout.bottomPerspectiveSafetyMargin
+                    <= groupedViewportBottom
+            )
+        } else {
+            Issue.record("グループ末尾カードのレイアウト座標取得に失敗")
+        }
+    }
+
+    /// 選択中キャプチャ拡大時に通常・ドラッグ・ランチャー・グルーピング・スケルトン・終了中・アプリ起動候補選択で枠寸法が変化せず安全に描画されることを検証する
+    @Test("選択中キャプチャ拡大が全モード・全状態でカード高さ・パネル寸法を揺らさず安全に描画される")
+    @MainActor
+    func stageManagerSelectedCaptureScaleLayoutStabilityAcrossAllModes() async {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "sc1", cgWindowID: 9201, pid: 921, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Alpha", lastActivatedAt: now),
+            RawWindowCandidate(id: "sc2", cgWindowID: 9202, pid: 921, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Beta", lastActivatedAt: now.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "sc3", cgWindowID: 9203, pid: 922, bundleIdentifier: "com.apple.dt.Xcode", applicationName: "Xcode", title: "Gamma", lastActivatedAt: now.addingTimeInterval(-2))
+        ]
+        let installedAppService = MockInstalledAppService()
+        installedAppService.stubbedApps = [
+            LaunchableApp(
+                id: "/Applications/SafariTech.app",
+                displayName: "SafariTech",
+                alternateName: "",
+                bundleIdentifier: "com.example.SafariTech",
+                bundleURL: URL(fileURLWithPath: "/Applications/SafariTech.app")
+            )
+        ]
+
+        let screenRecording = MockScreenRecordingPermissionService()
+        screenRecording.stubbedStatus = .denied
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            installedAppService: installedAppService,
+            screenRecordingPermissionService: screenRecording,
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: true,
+            isLauncherGroupedByApp: true
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+
+        // 1. 個別カード単位: 選択中／非選択・サムネイルあり／スケルトン・終了処理中スピナーいずれでもカード配置枠高さが 114pt 固定であること
+        let sampleResult = WindowSearchResult(
+            entry: Self.makeEntry(id: "card-1", cgWindowID: 9299, pid: 929, bundleIdentifier: "com.apple.Safari", appName: "Safari", title: "Sample")
+        )
+        let sampleThumbnail = NSImage(size: NSSize(width: 640, height: 400))
+        let sampleIcon = NSImage(size: NSSize(width: 32, height: 32))
+        for isSelected in [false, true] {
+            for thumbnail in [nil, sampleThumbnail] as [NSImage?] {
+                for isClosing in [false, true] {
+                    let cardView = StageManagerWindowCardView(
+                        result: sampleResult,
+                        thumbnail: thumbnail,
+                        icon: sampleIcon,
+                        badgeLabel: "2",
+                        presentation: .standalone,
+                        renderLayer: .all,
+                        isSelected: isSelected,
+                        isHovered: false,
+                        isClosing: isClosing,
+                        showsAppNameHighlight: false,
+                        titleTruncationMode: .middle,
+                        language: .japanese,
+                        onHoverChanged: { _ in }
+                    )
+                    #expect(
+                        cardView.visualState.scale
+                            == (isSelected
+                                ? SwitcherStageManagerCardVisualState.selectedScale
+                                : SwitcherStageManagerCardVisualState.defaultScale)
+                    )
+                    let host = NSHostingView(rootView: cardView.frame(width: 204))
+                    host.layoutSubtreeIfNeeded()
+                    #expect(host.fittingSize.height.rounded() == SwitcherStageManagerLayout.cardBodyHeight.rounded())
+                }
+            }
+        }
+
+        // 2. 通常スイッチャー（グルーピング OFF・権限未許可スケルトン表示）: 選択切替時にパネル幅・高さが変化しないこと
+        viewModel.updateNormalSwitcherGrouping(false)
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        let normalHost = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
+        normalHost.layoutSubtreeIfNeeded()
+        let initialNormalSize = CGSize(
+            width: normalHost.fittingSize.width.rounded(),
+            height: normalHost.fittingSize.height.rounded()
+        )
+        #expect(initialNormalSize.width == SwitcherPanelLayout.stageManagerPanelWidth)
+
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        normalHost.rootView = SwitcherContentView(viewModel: viewModel)
+        normalHost.layoutSubtreeIfNeeded()
+        #expect(normalHost.fittingSize.width.rounded() == initialNormalSize.width)
+        #expect(normalHost.fittingSize.height.rounded() == initialNormalSize.height)
+
+        // 3. ファイルドラッグ中の Tab 起動セッション（グルーピング ON）でも安全に描画・選択切替できること
+        viewModel.cancel()
+        viewModel.updateNormalSwitcherGrouping(true)
+        viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
+        let dragHost = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
+        dragHost.layoutSubtreeIfNeeded()
+        #expect(dragHost.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
+
+        // 4. 検索ランチャー（グルーピング ON・検索一致＋アプリ起動候補併用）:
+        //    選択をウィンドウカード間で動かしてもパネル寸法が揺れず、アプリ起動候補選択時は全ウィンドウセクションが非選択扱いとなること
+        viewModel.cancel()
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        viewModel.updateSearchQuery("Safari")
+        #expect(viewModel.displayedResults.count == 2)
+        #expect(viewModel.displayedAppResults.count == 1)
+        #expect(viewModel.isShowingLaunchCandidates == true)
+
+        let launcherView = SwitcherStageManagerView(viewModel: viewModel)
+        let launcherHost = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
+        launcherHost.layoutSubtreeIfNeeded()
+        let launcherSizeAtCard0 = CGSize(
+            width: launcherHost.fittingSize.width.rounded(),
+            height: launcherHost.fittingSize.height.rounded()
+        )
+        #expect(launcherSizeAtCard0.width == SwitcherPanelLayout.stageManagerPanelWidth)
+        #expect(launcherView.sections.first?.containsSelectedIndex(viewModel.selectedIndex) == true)
+
+        // 同グループ内 2 枚目へ移動してもパネル寸法が完全一致すること
+        viewModel.moveSelection(.down)
+        #expect(viewModel.selectedIndex == 1)
+        launcherHost.rootView = SwitcherContentView(viewModel: viewModel)
+        launcherHost.layoutSubtreeIfNeeded()
+        #expect(launcherHost.fittingSize.width.rounded() == launcherSizeAtCard0.width)
+        #expect(launcherHost.fittingSize.height.rounded() == launcherSizeAtCard0.height)
+
+        // 下部のアプリ起動候補行へ移動すると、すべてのウィンドウセクションが非選択（zIndex 0・等倍 1.0）になりパネル寸法も維持されること
+        viewModel.moveSelection(.down)
+        #expect(viewModel.selectedIndex == 2)
+        #expect(launcherView.sections.allSatisfy { !$0.containsSelectedIndex(viewModel.selectedIndex) })
+        launcherHost.rootView = SwitcherContentView(viewModel: viewModel)
+        launcherHost.layoutSubtreeIfNeeded()
+        #expect(launcherHost.fittingSize.width.rounded() == launcherSizeAtCard0.width)
+        #expect(launcherHost.fittingSize.height.rounded() == launcherSizeAtCard0.height)
+
+        // 空状態でも安全に描画されること
+        viewModel.updateSearchQuery("no-match-anywhere-xyz")
+        #expect(viewModel.emptyState != nil)
+        launcherHost.rootView = SwitcherContentView(viewModel: viewModel)
+        launcherHost.layoutSubtreeIfNeeded()
+        #expect(launcherHost.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
     }
 }
 

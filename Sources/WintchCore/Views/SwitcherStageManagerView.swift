@@ -354,6 +354,11 @@ public struct SwitcherStageManagerView: View {
                                 drumRollFadeGeometry: fadeGeometry,
                                 drumRollStartSlideOffset: startSlideOffset
                             )
+                            .zIndex(
+                                SwitcherStageManagerLayout.captureSectionZIndex(
+                                    containsSelected: section.containsSelectedIndex(viewModel.selectedIndex)
+                                )
+                            )
                         }
                     }
                     .padding(.leading, SwitcherStageManagerLayout.scrollLeadingPadding)
@@ -858,6 +863,11 @@ public struct SwitcherStageManagerView: View {
                                 perspectiveContext: perspectiveContext,
                                 renderLayer: .captureOnly
                             )
+                            .zIndex(
+                                SwitcherStageManagerLayout.captureSectionZIndex(
+                                    containsSelected: section.containsSelectedIndex(viewModel.selectedIndex)
+                                )
+                            )
                         }
                     }
                 } else {
@@ -867,6 +877,11 @@ public struct SwitcherStageManagerView: View {
                                 for: section,
                                 perspectiveContext: perspectiveContext,
                                 renderLayer: .captureOnly
+                            )
+                            .zIndex(
+                                SwitcherStageManagerLayout.captureSectionZIndex(
+                                    containsSelected: section.containsSelectedIndex(viewModel.selectedIndex)
+                                )
                             )
                         }
                     }
@@ -977,6 +992,13 @@ public struct SwitcherStageManagerView: View {
                             renderLayer: renderLayer,
                             edgeEffect: edgeEffect,
                             isHiddenForCompositeLayer: hidesForCompositeEntering
+                        )
+                        .zIndex(
+                            renderLayer == .captureOnly
+                                ? SwitcherStageManagerLayout.captureCardZIndex(
+                                    isSelected: item.index == viewModel.selectedIndex
+                                )
+                                : SwitcherStageManagerLayout.defaultCaptureZIndex
                         )
                     }
                 }
@@ -1872,7 +1894,7 @@ internal struct StageManagerWindowCardView: View {
     }
 
     /// 現在の状態に応じた 3D 傾き・拡大率・影パラメータ
-    private var visualState: SwitcherStageManagerCardVisualState {
+    internal var visualState: SwitcherStageManagerCardVisualState {
         SwitcherStageManagerCardVisualState.resolve(
             isSelected: isSelected,
             isHovered: isHovered,
@@ -1880,8 +1902,8 @@ internal struct StageManagerWindowCardView: View {
         )
     }
 
-    /// 選択状態の視覚強調（枠線・スケルトン・タイトルカプセル）へ限定適用するアニメーション（視差効果を減らす設定時は無効）
-    private var selectionHighlightAnimation: Animation? {
+    /// 選択状態の視覚強調（キャプチャ拡大縮小・枠線・スケルトン・タイトルカプセル）へ限定適用するアニメーション（視差効果を減らす設定時は無効）
+    internal var selectionHighlightAnimation: Animation? {
         reduceMotion ? nil : .easeOut(duration: 0.14)
     }
 
@@ -1946,7 +1968,10 @@ internal struct StageManagerWindowCardView: View {
     /// 共通消失点 3D パースおよび選択強調枠を適用したウィンドウキャプチャ本体
     private var perspectiveThumbnailLayer: some View {
         previewContent
-            .scaleEffect(visualState.scale, anchor: .leading)
+            .animation(selectionHighlightAnimation) { content in
+                // スコープ限定アニメーションにより外側の 3D 射影エフェクトへ干渉せず、選択中キャプチャの拡大縮小のみを補間する
+                content.scaleEffect(visualState.scale, anchor: .leading)
+            }
             .modifier(
                 StageManagerSharedPerspectiveEffect(
                     anchorMode: .bottomY,
