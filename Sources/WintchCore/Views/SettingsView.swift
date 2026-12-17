@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 左サイドバー付きの 4 メニュー構成（一般・スイッチャー・ランチャー・システム）を提供する設定画面
+/// 左サイドバー付きの 5 メニュー構成（一般・スイッチャー・ランチャー・キャプチャ・システム）を提供する設定画面
 public struct SettingsView: View {
     /// 設定ウィンドウの初期横幅（AppCoordinator と共通参照）
     public static let preferredWidth: CGFloat = 680
@@ -89,7 +89,7 @@ public struct SettingsSidebarView: View {
         )
     }
 
-    /// 左ペインの 4 メニューリストを構築する
+    /// 左ペインの 5 メニューリストを構築する
     public var body: some View {
         List(SettingsTab.allCases, selection: selectedTabBinding) { tab in
             Label(tab.title(in: viewModel.resolvedLanguage), systemImage: tab.systemImage)
@@ -206,6 +206,22 @@ public struct SettingsDetailView: View {
         )
     }
 
+    /// キャプチャ除外ルール入力欄のアプリ名パターン用双方向バインディング
+    private var draftCaptureExclusionAppNameBinding: Binding<String> {
+        Binding(
+            get: { viewModel.draftCaptureExclusionAppNamePattern },
+            set: { viewModel.updateDraftCaptureExclusionAppNamePattern($0) }
+        )
+    }
+
+    /// キャプチャ除外ルール入力欄のウィンドウ名パターン用双方向バインディング
+    private var draftCaptureExclusionWindowTitleBinding: Binding<String> {
+        Binding(
+            get: { viewModel.draftCaptureExclusionWindowTitlePattern },
+            set: { viewModel.updateDraftCaptureExclusionWindowTitlePattern($0) }
+        )
+    }
+
     /// 現在の解決済み言語に対応するローカライズ文言テーブル
     private var strings: AppStrings {
         viewModel.strings
@@ -221,6 +237,8 @@ public struct SettingsDetailView: View {
                 switcherSection
             case .launcher:
                 launcherSection
+            case .capture:
+                captureSection
             case .system:
                 systemPermissionsSection
                 appInfoSection
@@ -427,6 +445,176 @@ public struct SettingsDetailView: View {
                 }
             }
         }
+    }
+
+    /// 「キャプチャ」メニューの設定セクション（キャプチャ除外ルールの追加・編集・有効/無効切替・削除）
+    @ViewBuilder
+    private var captureSection: some View {
+        Section(strings.settingsCaptureExclusionSectionTitle) {
+            Text(strings.settingsCaptureExclusionDescription)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !viewModel.usesCaptureDisplayStyle {
+                Label(
+                    strings.settingsCaptureNonCaptureModeNotice,
+                    systemImage: "info.circle.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(
+                    viewModel.isEditingCaptureExclusionRule
+                        ? strings.settingsCaptureEditRuleSectionTitle
+                        : strings.settingsCaptureAddRuleSectionTitle
+                )
+                .font(.subheadline.weight(.medium))
+
+                TextField(
+                    strings.settingsCaptureAppNamePatternLabel,
+                    text: draftCaptureExclusionAppNameBinding,
+                    prompt: Text(strings.settingsCaptureAppNamePatternPlaceholder)
+                )
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    viewModel.submitCaptureExclusionRuleDraft()
+                }
+
+                TextField(
+                    strings.settingsCaptureWindowTitlePatternLabel,
+                    text: draftCaptureExclusionWindowTitleBinding,
+                    prompt: Text(strings.settingsCaptureWindowTitlePatternPlaceholder)
+                )
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    viewModel.submitCaptureExclusionRuleDraft()
+                }
+
+                if let validationError = viewModel.captureExclusionValidationError {
+                    Label(validationError, systemImage: "xmark.octagon.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(strings.settingsCapturePatternHint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack(spacing: 8) {
+                    Spacer()
+
+                    if viewModel.isEditingCaptureExclusionRule {
+                        Button(strings.settingsCaptureCancelEditButton) {
+                            viewModel.cancelEditingCaptureExclusionRule()
+                        }
+                        .controlSize(.small)
+                    }
+
+                    Button(
+                        viewModel.isEditingCaptureExclusionRule
+                            ? strings.settingsCaptureSaveRuleButton
+                            : strings.settingsCaptureAddRuleButton
+                    ) {
+                        viewModel.submitCaptureExclusionRuleDraft()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+
+        Section {
+            if viewModel.captureExclusionRules.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(strings.settingsCaptureRulesEmptyMessage)
+                        .foregroundStyle(.secondary)
+                    Text(strings.settingsCaptureRulesEmptyExamples)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 4)
+            } else {
+                ForEach(viewModel.captureExclusionRules) { rule in
+                    captureExclusionRuleRow(rule)
+                }
+            }
+        }
+    }
+
+    /// 登録済みキャプチャ除外ルール 1 件分の表示・有効切替・編集・削除行を構築する
+    /// - Parameter rule: 表示対象のキャプチャ除外ルール
+    /// - Returns: ルール行ビュー
+    private func captureExclusionRuleRow(_ rule: CaptureExclusionRule) -> some View {
+        let isBeingEdited = viewModel.editingCaptureExclusionRuleID == rule.id
+        let enabledBinding = Binding(
+            get: { rule.isEnabled },
+            set: { viewModel.setCaptureExclusionRuleEnabled(id: rule.id, isEnabled: $0) }
+        )
+
+        return HStack(alignment: .center, spacing: 10) {
+            Toggle("", isOn: enabledBinding)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+            VStack(alignment: .leading, spacing: 3) {
+                if !rule.normalizedAppNamePattern.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(strings.settingsCaptureRuleAppBadgeLabel)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text(rule.normalizedAppNamePattern)
+                            .font(.system(.callout, design: .monospaced))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+                }
+
+                if !rule.normalizedWindowTitlePattern.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(strings.settingsCaptureRuleTitleBadgeLabel)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text(rule.normalizedWindowTitlePattern)
+                            .font(.system(.callout, design: .monospaced))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .foregroundStyle(rule.isEnabled ? .primary : .secondary)
+            .opacity(rule.isEnabled ? 1.0 : 0.7)
+
+            Spacer(minLength: 8)
+
+            Button(strings.settingsCaptureEditRuleButton) {
+                viewModel.beginEditingCaptureExclusionRule(id: rule.id)
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .disabled(isBeingEdited)
+
+            Button(role: .destructive) {
+                viewModel.deleteCaptureExclusionRule(id: rule.id)
+            } label: {
+                Image(systemName: "trash")
+                    .accessibilityLabel(strings.settingsCaptureDeleteRuleButton)
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .help(strings.settingsCaptureDeleteRuleButton)
+        }
+        .padding(.vertical, 2)
     }
 
     /// 「システム」メニュー内のシステム権限セクション

@@ -141,6 +141,28 @@ public final class SettingsViewModel {
     /// スイッチャー・ランチャー共通の通知バッジ表示設定（初期値: true）
     public private(set) var isShowNotificationBadgesEnabled: Bool
 
+    /// キャプチャ除外ルール一覧（初期値: 空配列）
+    public private(set) var captureExclusionRules: [CaptureExclusionRule]
+
+    /// キャプチャ除外ルール入力欄のアプリ名パターン下書き
+    public var draftCaptureExclusionAppNamePattern: String = ""
+
+    /// キャプチャ除外ルール入力欄のウィンドウ名パターン下書き
+    public var draftCaptureExclusionWindowTitlePattern: String = ""
+
+    /// 現在編集中のキャプチャ除外ルール ID（新規追加モード時は nil）
+    public private(set) var editingCaptureExclusionRuleID: UUID?
+
+    /// 既存キャプチャ除外ルールを編集中かどうか
+    public var isEditingCaptureExclusionRule: Bool {
+        editingCaptureExclusionRuleID != nil
+    }
+
+    /// キャプチャ除外ルール入力の検証エラーメッセージ（現在の表示言語で動的に生成）
+    public var captureExclusionValidationError: String? {
+        captureExclusionValidationFailure?.message(in: resolvedLanguage)
+    }
+
     /// 画面収録権限状態（通常スイッチャーまたは検索ランチャーのいずれかでキャプチャ表示型が選択されている場合のみ確認対象となる）
     public private(set) var screenRecordingStatus: ScreenRecordingPermissionStatus = .denied
 
@@ -169,6 +191,9 @@ public final class SettingsViewModel {
 
     /// 通知バッジ表示設定が変更された際に上位コーディネーターへ通知するコールバック
     public var onShowNotificationBadgesChanged: ((Bool) -> Void)?
+
+    /// キャプチャ除外ルール一覧が変更された際に上位コーディネーターへ通知するコールバック
+    public var onCaptureExclusionRulesChanged: (([CaptureExclusionRule]) -> Void)?
 
     /// アプリ表示言語設定が変更された際に上位コーディネーターへ通知するコールバック
     public var onAppLanguageChanged: ((AppLanguage, ResolvedAppLanguage) -> Void)?
@@ -202,6 +227,8 @@ public final class SettingsViewModel {
     private let preferredLanguagesProvider: @Sendable () -> [String]
     /// 現在のショートカット検証失敗理由（言語切替時に現在言語へ再評価するため構造化保持する）
     private var shortcutValidationFailure: ShortcutValidationFailure?
+    /// 現在のキャプチャ除外ルール検証失敗理由（言語切替時に現在言語へ再評価するため構造化保持する）
+    private var captureExclusionValidationFailure: CaptureExclusionRuleValidationError?
     /// 自動起動設定更新失敗時の OS エラー詳細文言（言語切替時に現在言語へ再評価するため保持する）
     private var launchAtLoginErrorDetail: String?
     /// 進行中の手動アップデート確認タスク
@@ -252,6 +279,7 @@ public final class SettingsViewModel {
         self.isLauncherGroupedByApp = preferencesStore.loadGroupLauncherByApp()
         self.windowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
         self.isShowNotificationBadgesEnabled = preferencesStore.loadShowNotificationBadges()
+        self.captureExclusionRules = preferencesStore.loadCaptureExclusionRules()
         self.isLaunchAtLoginEnabled = launchAtLoginService.isEnabled
         self.isAutoCheckForUpdatesEnabled = preferencesStore.loadAutoCheckForUpdates()
         self.permissionStatus = permissionService.currentStatus()
@@ -346,13 +374,17 @@ public final class SettingsViewModel {
     }
 
     /// サイドバーの選択中メニューを切り替える
-    /// 別メニューへの遷移時は、進行中のショートカット記録待機を自動キャンセルし、未解消の検証エラーをクリアする
+    /// 別メニューへの遷移時は、進行中のショートカット記録待機・除外ルール編集を自動キャンセルし、未解消の検証エラーをクリアする
     /// - Parameter tab: 切り替え先のメニュー種別
     public func selectTab(_ tab: SettingsTab) {
         guard selectedTab != tab else { return }
         cancelAllRecordings()
         shortcutValidationFailure = nil
         shortcutValidationTarget = nil
+        captureExclusionValidationFailure = nil
+        if editingCaptureExclusionRuleID != nil {
+            cancelEditingCaptureExclusionRule()
+        }
         selectedTab = tab
         onSelectedTabChanged?(tab)
     }
@@ -523,6 +555,168 @@ public final class SettingsViewModel {
         isShowNotificationBadgesEnabled = enabled
         preferencesStore.saveShowNotificationBadges(enabled)
         onShowNotificationBadgesChanged?(enabled)
+    }
+
+    // MARK: - キャプチャ除外ルール管理
+
+    /// キャプチャ除外ルール入力欄のアプリ名パターン下書きを更新し、表示中の検証エラーをクリアする
+    /// - Parameter pattern: 入力されたアプリ名正規表現パターン
+    public func updateDraftCaptureExclusionAppNamePattern(_ pattern: String) {
+        draftCaptureExclusionAppNamePattern = pattern
+        captureExclusionValidationFailure = nil
+    }
+
+    /// キャプチャ除外ルール入力欄のウィンドウ名パターン下書きを更新し、表示中の検証エラーをクリアする
+    /// - Parameter pattern: 入力されたウィンドウ名正規表現パターン
+    public func updateDraftCaptureExclusionWindowTitlePattern(_ pattern: String) {
+        draftCaptureExclusionWindowTitlePattern = pattern
+        captureExclusionValidationFailure = nil
+    }
+
+    /// 現在の入力欄下書きを検証し、新規追加または編集中ルールの更新を実行する
+    /// - Returns: 検証を通過して保存された場合は true
+    @discardableResult
+    public func submitCaptureExclusionRuleDraft() -> Bool {
+        if let editingID = editingCaptureExclusionRuleID {
+            let updated = updateCaptureExclusionRule(
+                id: editingID,
+                appNamePattern: draftCaptureExclusionAppNamePattern,
+                windowTitlePattern: draftCaptureExclusionWindowTitlePattern
+            )
+            if updated {
+                editingCaptureExclusionRuleID = nil
+                draftCaptureExclusionAppNamePattern = ""
+                draftCaptureExclusionWindowTitlePattern = ""
+            }
+            return updated
+        }
+
+        let added = addCaptureExclusionRule(
+            appNamePattern: draftCaptureExclusionAppNamePattern,
+            windowTitlePattern: draftCaptureExclusionWindowTitlePattern
+        )
+        if added {
+            draftCaptureExclusionAppNamePattern = ""
+            draftCaptureExclusionWindowTitlePattern = ""
+        }
+        return added
+    }
+
+    /// 新しいキャプチャ除外ルールを検証して追加・永続化し、上位へ即時通知する
+    /// - Parameters:
+    ///   - appNamePattern: アプリ名に対する正規表現パターン（任意）
+    ///   - windowTitlePattern: ウィンドウ名に対する正規表現パターン（任意）
+    /// - Returns: 検証を通過して追加された場合は true
+    @discardableResult
+    public func addCaptureExclusionRule(
+        appNamePattern: String,
+        windowTitlePattern: String
+    ) -> Bool {
+        if let error = CaptureExclusionRuleValidator.validate(
+            appNamePattern: appNamePattern,
+            windowTitlePattern: windowTitlePattern,
+            existingRules: captureExclusionRules
+        ) {
+            captureExclusionValidationFailure = error
+            return false
+        }
+
+        let newRule = CaptureExclusionRule(
+            appNamePattern: appNamePattern,
+            windowTitlePattern: windowTitlePattern,
+            isEnabled: true
+        ).normalized()
+        captureExclusionValidationFailure = nil
+        captureExclusionRules.append(newRule)
+        preferencesStore.saveCaptureExclusionRules(captureExclusionRules)
+        onCaptureExclusionRulesChanged?(captureExclusionRules)
+        return true
+    }
+
+    /// 指定した既存キャプチャ除外ルールの編集モードを開始し、入力欄へ現在値を読み込む
+    /// - Parameter id: 編集対象のルール ID
+    public func beginEditingCaptureExclusionRule(id: UUID) {
+        guard let rule = captureExclusionRules.first(where: { $0.id == id }) else { return }
+        editingCaptureExclusionRuleID = rule.id
+        draftCaptureExclusionAppNamePattern = rule.appNamePattern
+        draftCaptureExclusionWindowTitlePattern = rule.windowTitlePattern
+        captureExclusionValidationFailure = nil
+    }
+
+    /// キャプチャ除外ルールの編集モードをキャンセルし、入力欄とエラーをクリアする
+    public func cancelEditingCaptureExclusionRule() {
+        editingCaptureExclusionRuleID = nil
+        draftCaptureExclusionAppNamePattern = ""
+        draftCaptureExclusionWindowTitlePattern = ""
+        captureExclusionValidationFailure = nil
+    }
+
+    /// 指定した既存キャプチャ除外ルールのパターンを検証・更新し、永続化と即時通知を行う
+    /// - Parameters:
+    ///   - id: 更新対象のルール ID
+    ///   - appNamePattern: 更新後のアプリ名正規表現パターン（任意）
+    ///   - windowTitlePattern: 更新後のウィンドウ名正規表現パターン（任意）
+    /// - Returns: 検証を通過して更新された場合は true
+    @discardableResult
+    public func updateCaptureExclusionRule(
+        id: UUID,
+        appNamePattern: String,
+        windowTitlePattern: String
+    ) -> Bool {
+        guard let index = captureExclusionRules.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+
+        if let error = CaptureExclusionRuleValidator.validate(
+            appNamePattern: appNamePattern,
+            windowTitlePattern: windowTitlePattern,
+            existingRules: captureExclusionRules,
+            excludingRuleID: id
+        ) {
+            captureExclusionValidationFailure = error
+            return false
+        }
+
+        let existing = captureExclusionRules[index]
+        let updatedRule = CaptureExclusionRule(
+            id: existing.id,
+            appNamePattern: appNamePattern,
+            windowTitlePattern: windowTitlePattern,
+            isEnabled: existing.isEnabled
+        ).normalized()
+        captureExclusionValidationFailure = nil
+        captureExclusionRules[index] = updatedRule
+        preferencesStore.saveCaptureExclusionRules(captureExclusionRules)
+        onCaptureExclusionRulesChanged?(captureExclusionRules)
+        return true
+    }
+
+    /// 指定したキャプチャ除外ルールの有効／無効状態を切り替え、永続化と即時通知を行う
+    /// - Parameters:
+    ///   - id: 対象のルール ID
+    ///   - isEnabled: 有効にする場合は true
+    public func setCaptureExclusionRuleEnabled(id: UUID, isEnabled: Bool) {
+        guard let index = captureExclusionRules.firstIndex(where: { $0.id == id }),
+              captureExclusionRules[index].isEnabled != isEnabled else {
+            return
+        }
+        captureExclusionRules[index].isEnabled = isEnabled
+        preferencesStore.saveCaptureExclusionRules(captureExclusionRules)
+        onCaptureExclusionRulesChanged?(captureExclusionRules)
+    }
+
+    /// 指定したキャプチャ除外ルールを削除し、永続化と即時通知を行う
+    /// - Parameter id: 削除対象のルール ID
+    public func deleteCaptureExclusionRule(id: UUID) {
+        guard let index = captureExclusionRules.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        captureExclusionRules.remove(at: index)
+        if editingCaptureExclusionRuleID == id {
+            cancelEditingCaptureExclusionRule()
+        }
+        preferencesStore.saveCaptureExclusionRules(captureExclusionRules)
+        onCaptureExclusionRulesChanged?(captureExclusionRules)
     }
 
     /// いずれかのモードでキャプチャ表示型が選択されている場合のみ、OS の画面収録権限許可をリクエストする

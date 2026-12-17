@@ -38,6 +38,9 @@ public final class PreferencesStore: PreferencesStoring {
     /// スキップ済みアップデートバージョンの永続化に使用する UserDefaults キー
     private static let skippedUpdateVersionKey = "dev.wintch.skippedUpdateVersion"
 
+    /// キャプチャ除外ルール一覧の永続化に使用する UserDefaults キー
+    private static let captureExclusionRulesKey = "dev.wintch.captureExclusionRules"
+
     /// 使用する UserDefaults スイート名（nil の場合は standard）
     private let suiteName: String?
 
@@ -247,6 +250,24 @@ public final class PreferencesStore: PreferencesStoring {
         } else {
             defaults.set(trimmed, forKey: Self.skippedUpdateVersionKey)
         }
+    }
+
+    /// 保存されているキャプチャ除外ルール一覧を読み込む
+    /// - Returns: 保存されたキャプチャ除外ルール一覧（未保存または破損データ時は空配列）
+    public func loadCaptureExclusionRules() -> [CaptureExclusionRule] {
+        let defaults = resolveDefaults()
+        guard let data = defaults.data(forKey: Self.captureExclusionRulesKey),
+              let decoded = try? JSONDecoder().decode([CaptureExclusionRule].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    /// キャプチャ除外ルール一覧を保存する
+    /// - Parameter rules: 保存するキャプチャ除外ルール一覧
+    public func saveCaptureExclusionRules(_ rules: [CaptureExclusionRule]) {
+        guard let data = try? JSONEncoder().encode(rules) else { return }
+        resolveDefaults().set(data, forKey: Self.captureExclusionRulesKey)
     }
 
     /// 設定用の UserDefaults インスタンスを解決する

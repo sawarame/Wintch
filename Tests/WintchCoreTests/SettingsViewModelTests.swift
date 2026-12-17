@@ -390,11 +390,11 @@ struct SettingsViewModelTests {
         #expect(hotKeyMonitor.isSuspendedForRecording == false)
     }
 
-    /// サイドバーの4メニュー定義の並び順・タイトル・SF Symbols アイコン名を検証する
+    /// サイドバーの5メニュー定義の並び順・タイトル・SF Symbols アイコン名を検証する
     @Test("SettingsTab のメニュー順序と表示タイトル・アイコン名が規定どおりである")
     func settingsTabOrderAndMetadata() {
-        #expect(SettingsTab.allCases == [.general, .switcher, .launcher, .system])
-        #expect(SettingsTab.allCases.map(\.title) == ["一般", "スイッチャー", "ランチャー", "システム"])
+        #expect(SettingsTab.allCases == [.general, .switcher, .launcher, .capture, .system])
+        #expect(SettingsTab.allCases.map(\.title) == ["一般", "スイッチャー", "ランチャー", "キャプチャ", "システム"])
         #expect(SettingsTab.allCases.allSatisfy { !$0.systemImage.isEmpty })
     }
 

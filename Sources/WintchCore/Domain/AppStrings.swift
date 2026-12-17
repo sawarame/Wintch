@@ -45,6 +45,8 @@ public enum AppStringKey: String, CaseIterable, Equatable, Sendable {
     case settingsTabSwitcher
     /// 設定サイドバー: ランチャー
     case settingsTabLauncher
+    /// 設定サイドバー: キャプチャ
+    case settingsTabCapture
     /// 設定サイドバー: システム
     case settingsTabSystem
 
@@ -189,6 +191,53 @@ public enum AppStringKey: String, CaseIterable, Equatable, Sendable {
     case updateStatusVerifying
     /// 更新ダイアログ: 適用・再起動中ステータス
     case updateStatusInstalling
+
+    /// 設定キャプチャ: セクション見出し
+    case settingsCaptureExclusionSectionTitle
+    /// 設定キャプチャ: 機能説明
+    case settingsCaptureExclusionDescription
+    /// 設定キャプチャ: 双方非キャプチャ時の補足案内
+    case settingsCaptureNonCaptureModeNotice
+    /// 設定キャプチャ: 新規ルール追加見出し
+    case settingsCaptureAddRuleSectionTitle
+    /// 設定キャプチャ: 既存ルール編集見出し
+    case settingsCaptureEditRuleSectionTitle
+    /// 設定キャプチャ: アプリ名パターンラベル
+    case settingsCaptureAppNamePatternLabel
+    /// 設定キャプチャ: ウィンドウ名パターンラベル
+    case settingsCaptureWindowTitlePatternLabel
+    /// 設定キャプチャ: アプリ名パターンプレースホルダー
+    case settingsCaptureAppNamePatternPlaceholder
+    /// 設定キャプチャ: ウィンドウ名パターンプレースホルダー
+    case settingsCaptureWindowTitlePatternPlaceholder
+    /// 設定キャプチャ: 正規表現照合ヒント
+    case settingsCapturePatternHint
+    /// 設定キャプチャ: ルール追加ボタン
+    case settingsCaptureAddRuleButton
+    /// 設定キャプチャ: ルール保存ボタン
+    case settingsCaptureSaveRuleButton
+    /// 設定キャプチャ: 編集キャンセルボタン
+    case settingsCaptureCancelEditButton
+    /// 設定キャプチャ: ルール編集ボタン
+    case settingsCaptureEditRuleButton
+    /// 設定キャプチャ: ルール削除ボタン
+    case settingsCaptureDeleteRuleButton
+    /// 設定キャプチャ: 0 件時メッセージ
+    case settingsCaptureRulesEmptyMessage
+    /// 設定キャプチャ: 0 件時の記述例案内
+    case settingsCaptureRulesEmptyExamples
+    /// 設定キャプチャ: 一覧のアプリ名条件バッジラベル
+    case settingsCaptureRuleAppBadgeLabel
+    /// 設定キャプチャ: 一覧のウィンドウ名条件バッジラベル
+    case settingsCaptureRuleTitleBadgeLabel
+    /// 設定キャプチャ検証エラー: 双方空欄
+    case settingsCaptureRuleErrorBothEmpty
+    /// 設定キャプチャ検証エラー: アプリ名正規表現不正
+    case settingsCaptureRuleErrorInvalidAppNameRegex
+    /// 設定キャプチャ検証エラー: ウィンドウ名正規表現不正
+    case settingsCaptureRuleErrorInvalidWindowTitleRegex
+    /// 設定キャプチャ検証エラー: ルール重複
+    case settingsCaptureRuleErrorDuplicate
 }
 
 /// 5 言語の翻訳セットを 1 項目としてまとめる内部値型（コンパイル時に翻訳漏れを検出する）
@@ -413,6 +462,14 @@ public struct AppStrings: Equatable, Sendable {
                 zhHans: "启动器",
                 zhHant: "啟動器",
                 ko: "런처"
+            )
+        case .settingsTabCapture:
+            LocalizedEntry(
+                ja: "キャプチャ",
+                en: "Capture",
+                zhHans: "捕获",
+                zhHant: "擷取",
+                ko: "캡처"
             )
         case .settingsTabSystem:
             LocalizedEntry(
@@ -976,6 +1033,190 @@ public struct AppStrings: Equatable, Sendable {
                 zhHant: "正在套用更新並重新啟動...",
                 ko: "업데이트를 적용하고 재시작하는 중..."
             )
+        case .settingsCaptureExclusionSectionTitle:
+            LocalizedEntry(
+                ja: "キャプチャ除外ルール",
+                en: "Capture Exclusion Rules",
+                zhHans: "捕获排除规则",
+                zhHant: "擷取排除規則",
+                ko: "캡처 제외 규칙"
+            )
+        case .settingsCaptureExclusionDescription:
+            LocalizedEntry(
+                ja: "アプリ名やウィンドウ名が正規表現に一致するウィンドウは、画面キャプチャおよびメモリキャッシュから除外されます（ウィンドウ一覧の表示や切り替えは通常どおり行えます）。",
+                en: "Windows whose app name or window title matches a regular expression are excluded from screen capture and memory caching (they remain listed and switchable as usual).",
+                zhHans: "应用名称或窗口标题匹配正则表达式的窗口将从屏幕捕获和内存缓存中排除（窗口列表显示与切换不受影响）。",
+                zhHant: "應用程式名稱或視窗標題符合正規表示式的視窗將從畫面擷取與記憶體快取中排除（視窗清單顯示與切換不受影響）。",
+                ko: "앱 이름이나 창 제목이 정규식과 일치하는 창은 화면 캡처 및 메모리 캐시에서 제외됩니다(창 목록 표시와 전환은 정상적으로 동작합니다)."
+            )
+        case .settingsCaptureNonCaptureModeNotice:
+            LocalizedEntry(
+                ja: "現在の表示形式では画面キャプチャを使用していません。登録したルールは「キャプチャ表示型」または「ステージマネージャ型」を選択したときに適用されます。",
+                en: "Screen capture is not used by the current display styles. Registered rules apply when Thumbnails or Stage Manager is selected.",
+                zhHans: "当前显示样式未使用屏幕捕获。注册的规则将在选择“缩略图”或“台前调度”时生效。",
+                zhHant: "目前的顯示樣式未使用畫面擷取。已登錄的規則將在選擇「縮圖」或「幕前調度」時套用。",
+                ko: "현재 표시 형식에서는 화면 캡처를 사용하지 않습니다. 등록한 규칙은 '미리보기' 또는 '스테이지 매니저'를 선택할 때 적용됩니다."
+            )
+        case .settingsCaptureAddRuleSectionTitle:
+            LocalizedEntry(
+                ja: "新しいルールを追加",
+                en: "Add Exclusion Rule",
+                zhHans: "添加排除规则",
+                zhHant: "新增排除規則",
+                ko: "제외 규칙 추가"
+            )
+        case .settingsCaptureEditRuleSectionTitle:
+            LocalizedEntry(
+                ja: "ルールを編集",
+                en: "Edit Exclusion Rule",
+                zhHans: "编辑排除规则",
+                zhHant: "編輯排除規則",
+                ko: "제외 규칙 편집"
+            )
+        case .settingsCaptureAppNamePatternLabel:
+            LocalizedEntry(
+                ja: "アプリ名（正規表現・任意）",
+                en: "App Name (Regex, Optional)",
+                zhHans: "应用名称（正则・可选）",
+                zhHant: "應用程式名稱（正規・選填）",
+                ko: "앱 이름 (정규식・선택)"
+            )
+        case .settingsCaptureWindowTitlePatternLabel:
+            LocalizedEntry(
+                ja: "ウィンドウ名（正規表現・任意）",
+                en: "Window Title (Regex, Optional)",
+                zhHans: "窗口标题（正则・可选）",
+                zhHant: "視窗標題（正規・選填）",
+                ko: "창 제목 (정규식・선택)"
+            )
+        case .settingsCaptureAppNamePatternPlaceholder:
+            LocalizedEntry(
+                ja: "例: 1Password|Keychain",
+                en: "e.g. 1Password|Keychain",
+                zhHans: "例如: 1Password|Keychain",
+                zhHant: "例如: 1Password|Keychain",
+                ko: "예: 1Password|Keychain"
+            )
+        case .settingsCaptureWindowTitlePatternPlaceholder:
+            LocalizedEntry(
+                ja: "例: Private|シークレット",
+                en: "e.g. Private|Incognito",
+                zhHans: "例如: Private|无痕",
+                zhHant: "例如: Private|無痕",
+                ko: "예: Private|시크릿"
+            )
+        case .settingsCapturePatternHint:
+            LocalizedEntry(
+                ja: "部分一致・大文字小文字を区別せずに判定します。両方入力した場合は AND 条件になります。",
+                en: "Matches partially and case-insensitively by default. Filling both fields applies an AND condition.",
+                zhHans: "默认执行不区分大小写的部分匹配。同时填写两项时按 AND 条件匹配。",
+                zhHant: "預設執行不區分大小寫的部分比對。同時填寫兩項時以 AND 條件比對。",
+                ko: "기본적으로 대소문자를 구분하지 않는 부분 일치로 판정합니다. 둘 다 입력하면 AND 조건으로 적용됩니다."
+            )
+        case .settingsCaptureAddRuleButton:
+            LocalizedEntry(
+                ja: "追加",
+                en: "Add",
+                zhHans: "添加",
+                zhHant: "新增",
+                ko: "추가"
+            )
+        case .settingsCaptureSaveRuleButton:
+            LocalizedEntry(
+                ja: "保存",
+                en: "Save",
+                zhHans: "保存",
+                zhHant: "儲存",
+                ko: "저장"
+            )
+        case .settingsCaptureCancelEditButton:
+            LocalizedEntry(
+                ja: "キャンセル",
+                en: "Cancel",
+                zhHans: "取消",
+                zhHant: "取消",
+                ko: "취소"
+            )
+        case .settingsCaptureEditRuleButton:
+            LocalizedEntry(
+                ja: "編集",
+                en: "Edit",
+                zhHans: "编辑",
+                zhHant: "編輯",
+                ko: "편집"
+            )
+        case .settingsCaptureDeleteRuleButton:
+            LocalizedEntry(
+                ja: "削除",
+                en: "Delete",
+                zhHans: "删除",
+                zhHant: "刪除",
+                ko: "삭제"
+            )
+        case .settingsCaptureRulesEmptyMessage:
+            LocalizedEntry(
+                ja: "除外ルールはまだ登録されていません。",
+                en: "No exclusion rules registered yet.",
+                zhHans: "尚未注册任何排除规则。",
+                zhHant: "尚未登錄任何排除規則。",
+                ko: "등록된 제외 규칙이 아직 없습니다."
+            )
+        case .settingsCaptureRulesEmptyExamples:
+            LocalizedEntry(
+                ja: "記述例: アプリ名に「1Password」、ウィンドウ名に「Private|シークレット」などを指定できます。",
+                en: "Examples: set App Name to \"1Password\", or Window Title to \"Private|Incognito\".",
+                zhHans: "示例：可将应用名称设为“1Password”，或将窗口标题设为“Private|无痕”。",
+                zhHant: "範例：可將應用程式名稱設為「1Password」，或將視窗標題設為「Private|無痕」。",
+                ko: "예시: 앱 이름에 \"1Password\", 창 제목에 \"Private|시크릿\" 등을 지정할 수 있습니다."
+            )
+        case .settingsCaptureRuleAppBadgeLabel:
+            LocalizedEntry(
+                ja: "アプリ",
+                en: "App",
+                zhHans: "应用",
+                zhHant: "應用程式",
+                ko: "앱"
+            )
+        case .settingsCaptureRuleTitleBadgeLabel:
+            LocalizedEntry(
+                ja: "ウィンドウ",
+                en: "Window",
+                zhHans: "窗口",
+                zhHant: "視窗",
+                ko: "창"
+            )
+        case .settingsCaptureRuleErrorBothEmpty:
+            LocalizedEntry(
+                ja: "アプリ名またはウィンドウ名のいずれか 1 つ以上を入力してください。",
+                en: "Enter at least one pattern for App Name or Window Title.",
+                zhHans: "请至少输入应用名称或窗口标题中的一项匹配模式。",
+                zhHant: "請至少輸入應用程式名稱或視窗標題中的一項比對樣式。",
+                ko: "앱 이름 또는 창 제목 패턴 중 하나 이상을 입력해 주세요."
+            )
+        case .settingsCaptureRuleErrorInvalidAppNameRegex:
+            LocalizedEntry(
+                ja: "アプリ名の正規表現に構文エラーがあります。括弧や記号の記述を確認してください。",
+                en: "The App Name regular expression has a syntax error. Please check brackets and special characters.",
+                zhHans: "应用名称的正则表达式存在语法错误，请检查括号和特殊符号。",
+                zhHant: "應用程式名稱的正規表示式有語法錯誤，請檢查括號與特殊符號。",
+                ko: "앱 이름 정규식에 구문 오류가 있습니다. 괄호나 특수 문자를 확인해 주세요."
+            )
+        case .settingsCaptureRuleErrorInvalidWindowTitleRegex:
+            LocalizedEntry(
+                ja: "ウィンドウ名の正規表現に構文エラーがあります。括弧や記号の記述を確認してください。",
+                en: "The Window Title regular expression has a syntax error. Please check brackets and special characters.",
+                zhHans: "窗口标题的正则表达式存在语法错误，请检查括号和特殊符号。",
+                zhHant: "視窗標題的正規表示式有語法錯誤，請檢查括號與特殊符號。",
+                ko: "창 제목 정규식에 구문 오류가 있습니다. 괄호나 특수 문자를 확인해 주세요."
+            )
+        case .settingsCaptureRuleErrorDuplicate:
+            LocalizedEntry(
+                ja: "同じ条件の除外ルールがすでに登録されています。",
+                en: "An exclusion rule with the same patterns is already registered.",
+                zhHans: "已存在相同条件的排除规则。",
+                zhHant: "已存在相同條件的排除規則。",
+                ko: "동일한 조건의 제외 규칙이 이미 등록되어 있습니다."
+            )
         }
     }
 
@@ -1129,6 +1370,52 @@ public struct AppStrings: Equatable, Sendable {
     public var updateStatusVerifying: String { text(for: .updateStatusVerifying) }
     /// 更新ダイアログ: 適用・再起動中
     public var updateStatusInstalling: String { text(for: .updateStatusInstalling) }
+    /// 設定キャプチャ: セクション見出し
+    public var settingsCaptureExclusionSectionTitle: String { text(for: .settingsCaptureExclusionSectionTitle) }
+    /// 設定キャプチャ: 機能説明
+    public var settingsCaptureExclusionDescription: String { text(for: .settingsCaptureExclusionDescription) }
+    /// 設定キャプチャ: 双方非キャプチャ時の補足案内
+    public var settingsCaptureNonCaptureModeNotice: String { text(for: .settingsCaptureNonCaptureModeNotice) }
+    /// 設定キャプチャ: 新規ルール追加見出し
+    public var settingsCaptureAddRuleSectionTitle: String { text(for: .settingsCaptureAddRuleSectionTitle) }
+    /// 設定キャプチャ: 既存ルール編集見出し
+    public var settingsCaptureEditRuleSectionTitle: String { text(for: .settingsCaptureEditRuleSectionTitle) }
+    /// 設定キャプチャ: アプリ名パターンラベル
+    public var settingsCaptureAppNamePatternLabel: String { text(for: .settingsCaptureAppNamePatternLabel) }
+    /// 設定キャプチャ: ウィンドウ名パターンラベル
+    public var settingsCaptureWindowTitlePatternLabel: String { text(for: .settingsCaptureWindowTitlePatternLabel) }
+    /// 設定キャプチャ: アプリ名パターンプレースホルダー
+    public var settingsCaptureAppNamePatternPlaceholder: String { text(for: .settingsCaptureAppNamePatternPlaceholder) }
+    /// 設定キャプチャ: ウィンドウ名パターンプレースホルダー
+    public var settingsCaptureWindowTitlePatternPlaceholder: String { text(for: .settingsCaptureWindowTitlePatternPlaceholder) }
+    /// 設定キャプチャ: 正規表現照合ヒント
+    public var settingsCapturePatternHint: String { text(for: .settingsCapturePatternHint) }
+    /// 設定キャプチャ: ルール追加ボタン
+    public var settingsCaptureAddRuleButton: String { text(for: .settingsCaptureAddRuleButton) }
+    /// 設定キャプチャ: ルール保存ボタン
+    public var settingsCaptureSaveRuleButton: String { text(for: .settingsCaptureSaveRuleButton) }
+    /// 設定キャプチャ: 編集キャンセルボタン
+    public var settingsCaptureCancelEditButton: String { text(for: .settingsCaptureCancelEditButton) }
+    /// 設定キャプチャ: ルール編集ボタン
+    public var settingsCaptureEditRuleButton: String { text(for: .settingsCaptureEditRuleButton) }
+    /// 設定キャプチャ: ルール削除ボタン
+    public var settingsCaptureDeleteRuleButton: String { text(for: .settingsCaptureDeleteRuleButton) }
+    /// 設定キャプチャ: 0 件時メッセージ
+    public var settingsCaptureRulesEmptyMessage: String { text(for: .settingsCaptureRulesEmptyMessage) }
+    /// 設定キャプチャ: 0 件時の記述例案内
+    public var settingsCaptureRulesEmptyExamples: String { text(for: .settingsCaptureRulesEmptyExamples) }
+    /// 設定キャプチャ: 一覧のアプリ名条件バッジラベル
+    public var settingsCaptureRuleAppBadgeLabel: String { text(for: .settingsCaptureRuleAppBadgeLabel) }
+    /// 設定キャプチャ: 一覧のウィンドウ名条件バッジラベル
+    public var settingsCaptureRuleTitleBadgeLabel: String { text(for: .settingsCaptureRuleTitleBadgeLabel) }
+    /// 設定キャプチャ検証エラー: 双方空欄
+    public var settingsCaptureRuleErrorBothEmpty: String { text(for: .settingsCaptureRuleErrorBothEmpty) }
+    /// 設定キャプチャ検証エラー: アプリ名正規表現不正
+    public var settingsCaptureRuleErrorInvalidAppNameRegex: String { text(for: .settingsCaptureRuleErrorInvalidAppNameRegex) }
+    /// 設定キャプチャ検証エラー: ウィンドウ名正規表現不正
+    public var settingsCaptureRuleErrorInvalidWindowTitleRegex: String { text(for: .settingsCaptureRuleErrorInvalidWindowTitleRegex) }
+    /// 設定キャプチャ検証エラー: ルール重複
+    public var settingsCaptureRuleErrorDuplicate: String { text(for: .settingsCaptureRuleErrorDuplicate) }
 
     // MARK: - 動的パラメータ付き文言
 

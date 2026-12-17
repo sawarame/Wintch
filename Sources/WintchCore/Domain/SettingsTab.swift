@@ -8,6 +8,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Sendable
     case switcher
     /// 検索ランチャー設定
     case launcher
+    /// キャプチャ除外ルール設定
+    case capture
     /// システム権限およびアプリ情報
     case system
 
@@ -31,6 +33,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Sendable
             return strings.text(for: .settingsTabSwitcher)
         case .launcher:
             return strings.text(for: .settingsTabLauncher)
+        case .capture:
+            return strings.text(for: .settingsTabCapture)
         case .system:
             return strings.text(for: .settingsTabSystem)
         }
@@ -45,6 +49,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Equatable, Sendable
             return "macwindow.on.rectangle"
         case .launcher:
             return "magnifyingglass"
+        case .capture:
+            return "camera"
         case .system:
             return "desktopcomputer"
         }
