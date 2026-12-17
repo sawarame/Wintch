@@ -73,6 +73,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       ├── App/
 │       │   └── AppCoordinator.swift     # DI・権限監視・ホットキー連携・パネル/ウィンドウ管理
 │       ├── Domain/
+│       │   ├── AccessibilityPermissionGuidePolicy.swift # macOS バージョンに応じた権限誘導手順方式・ステップ一覧解決ロジック
 │       │   ├── AccessibilityStatus.swift        # アクセシビリティ権限状態
 │       │   ├── AppIdentity.swift                # 配布版(Wintch) / 開発版(Wintch_dev) 識別情報解決
 │       │   ├── AppLanguage.swift                # 対応言語定義（5言語 + system）・システム優先言語解決ロジック

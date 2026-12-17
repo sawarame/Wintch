@@ -102,6 +102,22 @@ struct AppLocalizationTests {
             #expect(strings.settingsWindowTitle(appName: "Wintch").contains("Wintch"))
             #expect(strings.permissionGuideWindowTitle(appName: "Wintch_dev").contains("Wintch_dev"))
             #expect(strings.permissionGuideStep2(appName: "Wintch_dev").contains("Wintch_dev"))
+            #expect(strings.permissionGuideSystemProtectionStep2(appName: "Wintch_dev").contains("Wintch_dev"))
+            let legacySteps = AccessibilityPermissionGuidePolicy.steps(
+                style: .legacySwitch,
+                appName: "Wintch_dev",
+                language: language
+            )
+            #expect(legacySteps.count == 3)
+            #expect(legacySteps.allSatisfy { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+            let overrideSteps = AccessibilityPermissionGuidePolicy.steps(
+                style: .systemProtectionOverride,
+                appName: "Wintch_dev",
+                language: language
+            )
+            #expect(overrideSteps.count == 4)
+            #expect(overrideSteps[1].text.contains("Wintch_dev"))
+            #expect(overrideSteps.allSatisfy { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
             #expect(strings.versionText(shortVersion: "0.2.6", buildNumber: "42").contains("0.2.6"))
             #expect(strings.versionText(shortVersion: "0.2.6", buildNumber: "42").contains("42"))
             #expect(strings.controlsNext("⌥ + ⇥").contains("⌥ + ⇥"))
@@ -375,7 +391,18 @@ struct AppLocalizationTests {
         settingsVM.updateNormalDisplayStyle(.capture)
         settingsVM.updateLauncherDisplayStyle(.capture)
 
-        let permissionVM = PermissionGuideViewModel(permissionService: MockAccessibilityPermissionService())
+        let legacyPermissionVM = PermissionGuideViewModel(
+            permissionService: MockAccessibilityPermissionService(),
+            osVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)
+        )
+        let overridePermissionVM = PermissionGuideViewModel(
+            permissionService: MockAccessibilityPermissionService(),
+            osVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)
+        )
+        let releaseIdentity = AppIdentity(infoDictionary: [
+            "CFBundleDisplayName": "Wintch",
+            "CFBundleIdentifier": "dev.wintch.Wintch"
+        ])
         let identity = AppIdentity(infoDictionary: [
             "CFBundleDisplayName": "Wintch_dev",
             "CFBundleIdentifier": "dev.wintch.Wintch.dev"
@@ -385,7 +412,7 @@ struct AppLocalizationTests {
             rootView: SettingsView(viewModel: settingsVM, appIdentity: identity)
         )
         let guideHosting = NSHostingView(
-            rootView: PermissionGuideView(viewModel: permissionVM, appIdentity: identity)
+            rootView: PermissionGuideView(viewModel: legacyPermissionVM, appIdentity: identity)
         )
         // 最小ウィンドウ幅（640pt）時に右ペイン内側へ収まる利用可能幅を基準にする
         let availableDetailContentWidth = SettingsView.minimumWidth - SettingsView.sidebarWidth - 48
@@ -393,7 +420,8 @@ struct AppLocalizationTests {
         for language in ResolvedAppLanguage.allCases {
             let appLanguage = AppLanguage(rawValue: language.rawValue) ?? .system
             settingsVM.updateAppLanguage(appLanguage)
-            permissionVM.updateLanguage(language)
+            legacyPermissionVM.updateLanguage(language)
+            overridePermissionVM.updateLanguage(language)
 
             // 両権限未許可状態での全 4 タブ（システムタブの権限リクエストボタン展開時を含む）レイアウトを検証
             permissionService.stubbedStatus = .denied
@@ -449,12 +477,16 @@ struct AppLocalizationTests {
             actionRowHosting.layoutSubtreeIfNeeded()
             #expect(actionRowHosting.fittingSize.width <= availableDetailContentWidth)
 
-            guideHosting.rootView = PermissionGuideView(viewModel: permissionVM, appIdentity: identity)
-            guideHosting.layoutSubtreeIfNeeded()
-            #expect(guideHosting.fittingSize.width >= PermissionGuideView.preferredWidth)
-            // 言語ごとのテキスト行数差により 280pt 未満のコンパクトな高さになる場合もあるため正の有効高さかつ過度な膨張がないことを検証する
-            #expect(guideHosting.fittingSize.height > 200)
-            #expect(guideHosting.fittingSize.height < 600)
+            for guideViewModel in [legacyPermissionVM, overridePermissionVM] {
+                for guideIdentity in [releaseIdentity, identity] {
+                    guideHosting.rootView = PermissionGuideView(viewModel: guideViewModel, appIdentity: guideIdentity)
+                    guideHosting.layoutSubtreeIfNeeded()
+                    #expect(guideHosting.fittingSize.width >= PermissionGuideView.preferredWidth)
+                    // 言語・OS バージョン方式ごとのテキスト行数差により 280pt 未満または 400pt 前後になるため、正の有効高さかつ過度な膨張がないことを検証する
+                    #expect(guideHosting.fittingSize.height > 200)
+                    #expect(guideHosting.fittingSize.height < 600)
+                }
+            }
         }
     }
 }
