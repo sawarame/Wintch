@@ -80,6 +80,10 @@ public protocol WindowCaptureServicing: AnyObject {
 
     /// 保持している全サムネイルキャッシュをメモリから破棄する（リスト型への復帰時など）
     func clearCache()
+
+    /// キャプチャ除外ルール一覧を更新する（更新時は既存キャッシュも破棄して残留を防ぐ）
+    /// - Parameter rules: 適用するキャプチャ除外ルール一覧
+    func updateExclusionRules(_ rules: [CaptureExclusionRule])
 }
 
 public extension WindowCaptureServicing {
@@ -164,4 +168,8 @@ public extension WindowCaptureServicing {
             onAttemptFinished: onAttemptFinished
         )
     }
+
+    /// デフォルト実装として除外ルール更新を何もしない（テストモック互換用）
+    /// - Parameter rules: 適用するキャプチャ除外ルール一覧
+    func updateExclusionRules(_ rules: [CaptureExclusionRule]) {}
 }

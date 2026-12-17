@@ -67,6 +67,11 @@ public final class AppCoordinator {
         settingsViewModel.isShowNotificationBadgesEnabled
     }
 
+    /// 現在のキャプチャ除外ルール一覧
+    public var captureExclusionRules: [CaptureExclusionRule] {
+        settingsViewModel.captureExclusionRules
+    }
+
     /// 現在のアプリ表示言語設定
     public var appLanguage: AppLanguage {
         settingsViewModel.appLanguage
@@ -213,6 +218,7 @@ public final class AppCoordinator {
         let initialLauncherGrouping = preferencesStore.loadGroupLauncherByApp()
         let initialWindowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
         let initialShowNotificationBadges = preferencesStore.loadShowNotificationBadges()
+        let initialCaptureExclusionRules = preferencesStore.loadCaptureExclusionRules()
         let settingsViewModel = SettingsViewModel(
             preferencesStore: preferencesStore,
             hotKeyMonitor: hotKeyMonitor,
@@ -241,6 +247,7 @@ public final class AppCoordinator {
             isLauncherGroupedByApp: initialLauncherGrouping,
             windowTitleTruncationMode: initialWindowTitleTruncationMode,
             isShowNotificationBadgesEnabled: initialShowNotificationBadges,
+            captureExclusionRules: initialCaptureExclusionRules,
             resolvedLanguage: initialResolvedLanguage
         )
         self.permissionGuideViewModel = PermissionGuideViewModel(
@@ -273,6 +280,7 @@ public final class AppCoordinator {
         let savedLauncherGrouping = preferencesStore.loadGroupLauncherByApp()
         let savedWindowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
         let savedShowNotificationBadges = preferencesStore.loadShowNotificationBadges()
+        let savedCaptureExclusionRules = preferencesStore.loadCaptureExclusionRules()
         let savedAppLanguage = preferencesStore.loadAppLanguage()
         hotKeyMonitor.updateShortcut(savedShortcut)
         hotKeyMonitor.updateLauncherShortcut(savedLauncherShortcut)
@@ -283,6 +291,7 @@ public final class AppCoordinator {
         switcherViewModel.updateLauncherGrouping(savedLauncherGrouping)
         switcherViewModel.updateWindowTitleTruncationMode(savedWindowTitleTruncationMode)
         switcherViewModel.updateShowNotificationBadges(savedShowNotificationBadges)
+        switcherViewModel.updateCaptureExclusionRules(savedCaptureExclusionRules)
         settingsViewModel.updateAppLanguage(savedAppLanguage)
         applyResolvedLanguage(settingsViewModel.resolvedLanguage)
 
@@ -611,6 +620,10 @@ public final class AppCoordinator {
 
         settingsViewModel.onShowNotificationBadgesChanged = { [weak self] isEnabled in
             self?.switcherViewModel.updateShowNotificationBadges(isEnabled)
+        }
+
+        settingsViewModel.onCaptureExclusionRulesChanged = { [weak self] rules in
+            self?.switcherViewModel.updateCaptureExclusionRules(rules)
         }
 
         settingsViewModel.onAppLanguageChanged = { [weak self] _, newResolvedLanguage in

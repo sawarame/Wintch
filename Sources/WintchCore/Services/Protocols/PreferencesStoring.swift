@@ -97,4 +97,12 @@ public protocol PreferencesStoring: Sendable {
     /// スキップ対象バージョン文字列を保存する（nil または空文字で解除）
     /// - Parameter version: スキップするバージョン文字列
     func saveSkippedUpdateVersion(_ version: String?)
+
+    /// 保存されているキャプチャ除外ルール一覧を読み込む
+    /// - Returns: 保存されたキャプチャ除外ルール一覧（未保存または破損時は空配列）
+    func loadCaptureExclusionRules() -> [CaptureExclusionRule]
+
+    /// キャプチャ除外ルール一覧を保存する
+    /// - Parameter rules: 保存するキャプチャ除外ルール一覧
+    func saveCaptureExclusionRules(_ rules: [CaptureExclusionRule])
 }

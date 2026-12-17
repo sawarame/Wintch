@@ -470,6 +470,8 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     var storedAutoCheckForUpdates: Bool = false
     /// メモリ上に保持しているスキップ対象バージョン
     var storedSkippedUpdateVersion: String? = nil
+    /// メモリ上に保持しているキャプチャ除外ルール一覧
+    var storedCaptureExclusionRules: [CaptureExclusionRule] = []
     /// saveShortcut が呼ばれた回数
     var saveCallCount = 0
     /// saveLauncherShortcut が呼ばれた回数
@@ -494,6 +496,8 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     var saveAutoCheckForUpdatesCallCount = 0
     /// saveSkippedUpdateVersion が呼ばれた回数
     var saveSkippedUpdateVersionCallCount = 0
+    /// saveCaptureExclusionRules が呼ばれた回数
+    var saveCaptureExclusionRulesCallCount = 0
 
     /// メモリ上の通常ショートカット設定を読み込む
     /// - Returns: 保持している設定
@@ -651,6 +655,19 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
         storedSkippedUpdateVersion = trimmed.isEmpty ? nil : trimmed
         saveSkippedUpdateVersionCallCount += 1
     }
+
+    /// メモリ上のキャプチャ除外ルール一覧を読み込む
+    /// - Returns: 保持しているキャプチャ除外ルール一覧
+    func loadCaptureExclusionRules() -> [CaptureExclusionRule] {
+        storedCaptureExclusionRules
+    }
+
+    /// メモリ上のキャプチャ除外ルール一覧を保存する
+    /// - Parameter rules: 保存するキャプチャ除外ルール一覧
+    func saveCaptureExclusionRules(_ rules: [CaptureExclusionRule]) {
+        storedCaptureExclusionRules = rules
+        saveCaptureExclusionRulesCallCount += 1
+    }
 }
 
 /// テスト用のアプリ通知バッジ取得サービスモック
@@ -760,6 +777,10 @@ final class MockWindowCaptureService: WindowCaptureServicing {
     var cachedThumbnailLookupOrder: [UInt32] = []
     /// clearCache が呼ばれた回数
     var clearCacheCallCount = 0
+    /// updateExclusionRules が呼ばれた際のルール履歴
+    var updatedExclusionRulesHistory: [[CaptureExclusionRule]] = []
+    /// 現在設定されているキャプチャ除外ルール一覧
+    var currentExclusionRules: [CaptureExclusionRule] = []
 
     /// キャッシュ済みサムネイルを返す
     /// - Parameter cgWindowID: CoreGraphics ウィンドウ ID
@@ -930,6 +951,13 @@ final class MockWindowCaptureService: WindowCaptureServicing {
     func clearCache() {
         clearCacheCallCount += 1
         cachedThumbnails.removeAll()
+    }
+
+    /// キャプチャ除外ルール更新を記録する
+    /// - Parameter rules: 適用するキャプチャ除外ルール一覧
+    func updateExclusionRules(_ rules: [CaptureExclusionRule]) {
+        currentExclusionRules = rules
+        updatedExclusionRulesHistory.append(rules)
     }
 }
 

@@ -9,7 +9,7 @@ Wintch プロジェクトで使用されている技術スタック、アーキ�
 - **言語 / パッケージ管理**: Swift 6.0（Strict Concurrency 対応） / Swift Package Manager（`Package.swift`）
 - **対象 OS**: macOS 14.0 (Sonoma) 以降
 - **UI フレームワーク**:
-  - **SwiftUI**: 設定画面（OS 標準分割ウィンドウ・左サイドバー付き 4 メニュー構成）、権限誘導画面、スイッチャーリスト、アイコングリッド、キャプチャグリッド、ステージマネージャ型サイドパネル、メニューバー常駐メニュー（`MenuBarExtra`）の構築
+  - **SwiftUI**: 設定画面（OS 標準分割ウィンドウ・左サイドバー付き 5 メニュー構成）、権限誘導画面、スイッチャーリスト、アイコングリッド、キャプチャグリッド、ステージマネージャ型サイドパネル、メニューバー常駐メニュー（`MenuBarExtra`）の構築
   - **AppKit**: 最前面フローティングパネル制御（`NSPanel`）、設定画面の OS 標準分割ウィンドウ・統合タイトルバー制御（`NSSplitViewController`, `NSToolbar`）、IME 対応検索入力欄（`NSTextField`）、ショートカット記録フィールド（`NSView`）、ウィンドウ最前面化およびアプリ起動（`NSWorkspace`, `NSRunningApplication`）
 - **状態管理**: Swift 標準 Observation フレームワーク（`@Observable` + `@MainActor`）
 - **OS 低レイヤー・システム API**:
@@ -84,6 +84,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       │   ├── AppUpdateModels.swift            # リリースモデル・GitHub API 解析・URL検証・更新/差し替え可否判定
 │       │   ├── AppVersionInfo.swift             # バンドル情報からのバージョン・著作権抽出
 │       │   ├── AppWindowProfile.swift           # バックキングウィンドウ除外・アプリ別ウィンドウプロファイル
+│       │   ├── CaptureExclusionRule.swift       # キャプチャ除外ルールモデル・バリデータ・コンパイル済み正規表現マッチャー
 │       │   ├── FileDragDetection.swift          # ファイルドラッグペーストボード状態からの純粋ファイルドラッグ判定ロジック
 │       │   ├── FuzzySearchMatcher.swift         # スペース区切り AND ファジー検索・ハイライト範囲算出
 │       │   ├── HotKeyFallbackSupport.swift      # Carbon 代替ホットキー計画・重複発火防止・解放ウォッチドッグ判定
@@ -94,7 +95,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       │   ├── RawWindowCandidate.swift         # フィルタリング前の生ウィンドウ候補モデル
 │       │   ├── ScreenRecordingPermissionStatus.swift # 画面収録権限状態
 │       │   ├── SemanticVersion.swift            # SemVer 2.0 解析・優先順位比較ロジック
-│       │   ├── SettingsTab.swift                # 設定画面左サイドバーの4メニュー定義
+│       │   ├── SettingsTab.swift                # 設定画面左サイドバーの5メニュー定義
 │       │   ├── ShortcutConflictValidator.swift  # 通常スイッチャー・ランチャー間の双方向競合検証
 │       │   ├── ShortcutPreference.swift         # 通常スイッチャーショートカット設定（旧形式マイグレーション含む）
 │       │   ├── SwitcherDisplayStyle.swift       # 表示形式（リスト型 / アイコン型 / キャプチャ表示型 / ステージマネージャ型）
@@ -140,7 +141,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │           ├── NotificationBadgeView.swift      # macOS 標準風の赤い丸／カプセル通知バッジ共通ビュー
 │           ├── PermissionGuideView.swift        # アクセシビリティ権限誘導画面
 │           ├── SettingsSplitViewController.swift # 設定画面用 OS 標準分割ウィンドウ・統合タイトルバーコントローラ
-│           ├── SettingsView.swift               # 設定画面 SwiftUI ビュー（サイドバー・4 メニュー設定フォーム・バージョン情報・手動更新統合）
+│           ├── SettingsView.swift               # 設定画面 SwiftUI ビュー（サイドバー・5 メニュー設定フォーム・バージョン情報・手動更新統合）
 │           ├── ShortcutRecorderView.swift       # ショートカットキー入力キャプチャビュー
 │           ├── SwitcherCaptureGridView.swift    # キャプチャ表示型グリッドビュー
 │           ├── SwitcherClosingIndicatorView.swift # ウィンドウ／アプリ終了処理中の円形スピナービュー

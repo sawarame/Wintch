@@ -70,6 +70,8 @@ public final class WindowCaptureService: WindowCaptureServicing {
         let skippedUncachedOffScreenCount: Int
         /// macOS ステージマネージャ左側サムネイル列への退避・縮小を撮影前に検知しスキップした件数
         let skippedStageManagerShelfCount: Int
+        /// キャプチャ除外ルールに一致したため撮影前にスキップした件数
+        let skippedExcludedCount: Int
     }
 
     /// 実質的な可視ピクセルが存在するとみなす最小アルファ値（0〜7 は全面透明・微細ノイズとみなして除外）
@@ -135,18 +137,28 @@ public final class WindowCaptureService: WindowCaptureServicing {
     /// 進行中の非同期キャプチャセッション中に明示無効化されたウィンドウ ID 集合
     private var invalidatedWindowIDsDuringCapture: Set<UInt32> = []
 
+    /// 撮影前の二段構え判定に使用する現在のキャプチャ除外ルール一覧
+    private var exclusionRules: [CaptureExclusionRule]
+
+    /// 撮影前の二段構え判定に使用するコンパイル済みキャプチャ除外マッチャー
+    private var exclusionMatcher: CaptureExclusionMatcher
+
     /// サービスを初期化する
     /// - Parameters:
     ///   - screenRecordingPermissionService: 画面収録権限状態を共有するサービス
     ///   - maxCacheCount: メモリ内サムネイルキャッシュの最大保持件数（1 未満は 1 に正規化）
+    ///   - exclusionRules: 初期適用するキャプチャ除外ルール一覧（既定値は空配列）
     ///   - isSystemStageManagerEnabledProvider: macOS のステージマネージャ有効状態を返すプロバイダ（省略時は公開 API `UserDefaults` を参照）
     public init(
         screenRecordingPermissionService: (any ScreenRecordingPermissionServicing)? = nil,
         maxCacheCount: Int = defaultMaxCacheCount,
+        exclusionRules: [CaptureExclusionRule] = [],
         isSystemStageManagerEnabledProvider: (@MainActor () -> Bool)? = nil
     ) {
         self.screenRecordingPermissionService = screenRecordingPermissionService
         self.maxCacheCount = max(maxCacheCount, 1)
+        self.exclusionRules = exclusionRules
+        self.exclusionMatcher = CaptureExclusionMatcher(rules: exclusionRules)
         self.isSystemStageManagerEnabledProvider = isSystemStageManagerEnabledProvider ?? {
             Self.readSystemStageManagerEnabled()
         }
@@ -284,6 +296,30 @@ public final class WindowCaptureService: WindowCaptureServicing {
         guard !Task.isCancelled else { return }
 
         let shareableWindowsByID = snapshot.windowsByID
+        // 二段構えの除外判定: SCShareableContent から得たアプリ名・生ウィンドウタイトルに除外ルールを適用し、
+        // フォーカス遷移キャプチャ等の cgWindowID 指定経路でも撮影前に漏れなく抑止する
+        let currentExclusionMatcher = exclusionMatcher
+        let excludedWindowIDs: Set<UInt32>
+        if currentExclusionMatcher.hasActiveRules {
+            let metadataByID: [UInt32: (applicationName: String, windowTitle: String)] = shareableWindowsByID.mapValues { wrapped in
+                (
+                    applicationName: wrapped.value.owningApplication?.applicationName ?? "",
+                    windowTitle: wrapped.value.title ?? ""
+                )
+            }
+            excludedWindowIDs = Self.excludedWindowIDs(
+                from: metadataByID,
+                matcher: currentExclusionMatcher
+            )
+            if !excludedWindowIDs.isEmpty {
+                Self.logger.debug(
+                    "除外ルールに一致したウィンドウを撮影前に除外: excludedCount=\(excludedWindowIDs.count)"
+                )
+            }
+        } else {
+            excludedWindowIDs = []
+        }
+
         // macOS のステージマネージャ ON 時は起動中の切り替えにも即時追従しつつ、
         // 左側サムネイル列へ退避したウィンドウを WindowManager 枠照合・画面外判定・極端縮小判定で撮影前に除外し、
         // 撮影後も影除外ベースの 3D 傾きサムネイル検知を有効化する
@@ -309,14 +345,15 @@ public final class WindowCaptureService: WindowCaptureServicing {
         }
 
         // 画面表示中（isOnScreen）のウィンドウを優先し、SCShareableContent 取得時点でオフスクリーン化済みの
-        // 既キャッシュウィンドウ（および effectiveOnScreenOnly 指定時は未キャッシュオフスクリーン・ステージマネージャ左列枠も）はスキップする
+        // 既キャッシュウィンドウ（および effectiveOnScreenOnly 指定時は未キャッシュオフスクリーン・ステージマネージャ左列枠・除外対象も）はスキップする
         let isOnScreenByID = shareableWindowsByID.mapValues(\.value.isOnScreen)
         let selection = Self.selectShareableCaptureTargets(
             requestedWindowIDs: cgWindowIDs,
             isOnScreenByID: isOnScreenByID,
             isCached: { hasCachedThumbnail(for: $0) },
             onScreenOnly: effectiveOnScreenOnly,
-            stageManagerShelfWindowIDs: stageManagerShelfWindowIDs
+            stageManagerShelfWindowIDs: stageManagerShelfWindowIDs,
+            excludedWindowIDs: excludedWindowIDs
         )
         let selectedIDSet = Set(selection.orderedWindowIDs)
         if let onAttemptFinished {
@@ -328,7 +365,7 @@ public final class WindowCaptureService: WindowCaptureServicing {
         }
         let orderedTargets = selection.orderedWindowIDs.compactMap { shareableWindowsByID[$0] }
         Self.logger.debug(
-            "キャプチャ開始: requested=\(cgWindowIDs.count) matched=\(orderedTargets.count) onScreen=\(selection.onScreenCount) offScreen=\(selection.offScreenCount) onScreenOnly=\(effectiveOnScreenOnly) stageManager=\(isStageManagerEnabled) skippedShelf=\(selection.skippedStageManagerShelfCount) skippedCachedOffScreen=\(selection.skippedCachedOffScreenCount) skippedUncachedOffScreen=\(selection.skippedUncachedOffScreenCount) missing=\(selection.missingCount)"
+            "キャプチャ開始: requested=\(cgWindowIDs.count) matched=\(orderedTargets.count) onScreen=\(selection.onScreenCount) offScreen=\(selection.offScreenCount) onScreenOnly=\(effectiveOnScreenOnly) stageManager=\(isStageManagerEnabled) skippedExcluded=\(selection.skippedExcludedCount) skippedShelf=\(selection.skippedStageManagerShelfCount) skippedCachedOffScreen=\(selection.skippedCachedOffScreenCount) skippedUncachedOffScreen=\(selection.skippedUncachedOffScreenCount) missing=\(selection.missingCount)"
         )
         guard !orderedTargets.isEmpty else { return }
 
@@ -442,6 +479,41 @@ public final class WindowCaptureService: WindowCaptureServicing {
         if previousCount > 0 {
             Self.logger.info("キャッシュ全破棄: cleared=\(previousCount)")
         }
+    }
+
+    /// キャプチャ除外ルール一覧を更新し、過去に取得済みの対象ウィンドウ画像が残留しないようメモリキャッシュを破棄する
+    /// - Parameter rules: 適用するキャプチャ除外ルール一覧
+    public func updateExclusionRules(_ rules: [CaptureExclusionRule]) {
+        guard exclusionRules != rules else { return }
+        exclusionRules = rules
+        exclusionMatcher = CaptureExclusionMatcher(rules: rules)
+        clearCache()
+        let enabledCount = rules.filter(\.isEnabled).count
+        Self.logger.info(
+            "キャプチャ除外ルール更新: totalRules=\(rules.count) enabledRules=\(enabledCount)"
+        )
+    }
+
+    /// ウィンドウのメタデータ辞書（アプリ名・生ウィンドウタイトル）に対して除外マッチャーを適用し、除外すべき CGWindow ID 集合を返す
+    /// - Parameters:
+    ///   - windowMetadataByID: CGWindow ID をキーとするアプリ名・生ウィンドウタイトル辞書
+    ///   - matcher: 評価に使用するコンパイル済みキャプチャ除外マッチャー
+    /// - Returns: 除外ルールに一致した CGWindow ID 集合
+    nonisolated static func excludedWindowIDs(
+        from windowMetadataByID: [UInt32: (applicationName: String, windowTitle: String)],
+        matcher: CaptureExclusionMatcher
+    ) -> Set<UInt32> {
+        guard matcher.hasActiveRules else { return [] }
+        var excluded: Set<UInt32> = []
+        for (windowID, metadata) in windowMetadataByID {
+            if matcher.isExcluded(
+                applicationName: metadata.applicationName,
+                windowTitle: metadata.windowTitle
+            ) {
+                excluded.insert(windowID)
+            }
+        }
+        return excluded
     }
 
     /// 指定されたウィンドウ ID 集合に該当する SCWindow と、ステージマネージャ左側サムネイル判定用の
@@ -851,7 +923,8 @@ public final class WindowCaptureService: WindowCaptureServicing {
     /// リクエストされた CGWindow ID 配列と SCShareableContent 上の可視状態・キャッシュ保持状況から、
     /// 再キャプチャすべき対象を優先順で選定する
     ///
-    /// - macOS ステージマネージャの左側サムネイル列に退避中のウィンドウ（`stageManagerShelfWindowIDs`）は最優先で除外する
+    /// - キャプチャ除外ルールに一致したウィンドウ（`excludedWindowIDs`）は最優先で除外する
+    /// - macOS ステージマネージャの左側サムネイル列に退避中のウィンドウ（`stageManagerShelfWindowIDs`）を次に除外する
     /// - 画面表示中（`isOnScreen == true`）のウィンドウを最優先し、未キャッシュの画面外ウィンドウを後続に配置する
     /// - `SCShareableContent` 取得時点で既に画面外（`isOnScreen == false`）へ退避しており、かつ有効キャッシュを
     ///   保持済みのウィンドウは、スペース切替レースによる既存キャッシュ上書きを防ぐためスキップする
@@ -862,13 +935,15 @@ public final class WindowCaptureService: WindowCaptureServicing {
     ///   - isCached: 指定ウィンドウ ID の有効サムネイルがメモリキャッシュ済みかを返すクロージャ
     ///   - onScreenOnly: 画面表示中（`isOnScreen == true`）のウィンドウのみに限定する場合は true（既定値は false）
     ///   - stageManagerShelfWindowIDs: ステージマネージャ左側サムネイル列へ退避中と判定された CGWindow ID 集合（既定値は空）
+    ///   - excludedWindowIDs: キャプチャ除外ルールに一致した CGWindow ID 集合（既定値は空）
     /// - Returns: 選定済み対象 ID 配列および診断用カウント情報
     nonisolated static func selectShareableCaptureTargets(
         requestedWindowIDs: [UInt32],
         isOnScreenByID: [UInt32: Bool],
         isCached: (UInt32) -> Bool,
         onScreenOnly: Bool = false,
-        stageManagerShelfWindowIDs: Set<UInt32> = []
+        stageManagerShelfWindowIDs: Set<UInt32> = [],
+        excludedWindowIDs: Set<UInt32> = []
     ) -> ShareableCaptureTargetSelection {
         var seen: Set<UInt32> = []
         var onScreenIDs: [UInt32] = []
@@ -877,6 +952,7 @@ public final class WindowCaptureService: WindowCaptureServicing {
         var skippedCachedOffScreenCount = 0
         var skippedUncachedOffScreenCount = 0
         var skippedStageManagerShelfCount = 0
+        var skippedExcludedCount = 0
 
         for windowID in requestedWindowIDs {
             guard seen.insert(windowID).inserted else { continue }
@@ -885,7 +961,9 @@ public final class WindowCaptureService: WindowCaptureServicing {
                 continue
             }
 
-            if stageManagerShelfWindowIDs.contains(windowID) {
+            if excludedWindowIDs.contains(windowID) {
+                skippedExcludedCount += 1
+            } else if stageManagerShelfWindowIDs.contains(windowID) {
                 skippedStageManagerShelfCount += 1
             } else if isOnScreen {
                 onScreenIDs.append(windowID)
@@ -905,7 +983,8 @@ public final class WindowCaptureService: WindowCaptureServicing {
             missingCount: missingCount,
             skippedCachedOffScreenCount: skippedCachedOffScreenCount,
             skippedUncachedOffScreenCount: skippedUncachedOffScreenCount,
-            skippedStageManagerShelfCount: skippedStageManagerShelfCount
+            skippedStageManagerShelfCount: skippedStageManagerShelfCount,
+            skippedExcludedCount: skippedExcludedCount
         )
     }
 

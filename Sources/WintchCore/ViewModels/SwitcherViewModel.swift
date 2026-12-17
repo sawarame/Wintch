@@ -65,6 +65,12 @@ public final class SwitcherViewModel {
     /// スイッチャー・ランチャー共通の通知バッジ表示設定（初期値: true）
     public private(set) var isShowNotificationBadgesEnabled: Bool
 
+    /// 現在適用中のキャプチャ除外ルール一覧（初期値: 空配列）
+    public private(set) var captureExclusionRules: [CaptureExclusionRule]
+
+    /// キャプチャ除外ルールのコンパイル済みマッチャー
+    @ObservationIgnored private var captureExclusionMatcher: CaptureExclusionMatcher
+
     /// 現在の表示セッションで Dock から非同期取得された通知バッジスナップショット
     public private(set) var notificationBadges: AppNotificationBadgeSnapshot = .empty
 
@@ -392,6 +398,7 @@ public final class SwitcherViewModel {
     ///   - isLauncherGroupedByApp: 検索ランチャーの初期アプリグルーピング設定（既定値は true）
     ///   - windowTitleTruncationMode: ウィンドウタイトルの初期省略位置設定（既定値は .middle）
     ///   - isShowNotificationBadgesEnabled: 通知バッジ表示の初期設定（既定値は true）
+    ///   - captureExclusionRules: 初期適用するキャプチャ除外ルール一覧（既定値は空配列）
     ///   - resolvedLanguage: パネル表示に使用する解決済み言語（既定値は日本語）
     ///   - closeLoadingTimeout: 1 項目あたりのローディングスピナー表示上限時間（既定値は 5 秒）
     ///   - closePollInterval: スピナー表示中のフォールバック生存確認間隔（既定値は 80ms）
@@ -416,6 +423,7 @@ public final class SwitcherViewModel {
         isLauncherGroupedByApp: Bool = true,
         windowTitleTruncationMode: WindowTitleTruncationMode = .default,
         isShowNotificationBadgesEnabled: Bool = true,
+        captureExclusionRules: [CaptureExclusionRule] = [],
         resolvedLanguage: ResolvedAppLanguage = .japanese,
         closeLoadingTimeout: Duration = .seconds(5),
         closePollInterval: Duration = .milliseconds(80),
@@ -440,6 +448,8 @@ public final class SwitcherViewModel {
         self.isLauncherGroupedByApp = isLauncherGroupedByApp
         self.windowTitleTruncationMode = windowTitleTruncationMode
         self.isShowNotificationBadgesEnabled = isShowNotificationBadgesEnabled
+        self.captureExclusionRules = captureExclusionRules
+        self.captureExclusionMatcher = CaptureExclusionMatcher(rules: captureExclusionRules)
         self.resolvedLanguage = resolvedLanguage
         self.closeLoadingTimeout = closeLoadingTimeout
         self.closePollInterval = closePollInterval
@@ -449,6 +459,11 @@ public final class SwitcherViewModel {
         self.spaceChangeCaptureCooldownDuration = spaceChangeCaptureCooldownDuration
         self.partialClipRetryDelay = partialClipRetryDelay
         self.stageManagerPreviewDebounceDuration = stageManagerPreviewDebounceDuration
+
+        // 初期除外ルールが 1 件以上登録されている場合はキャプチャサービスへ即時同期する
+        if !captureExclusionRules.isEmpty {
+            self.windowCaptureService?.updateExclusionRules(captureExclusionRules)
+        }
 
         // OS 通知で検知したウィンドウ破棄・アプリ終了・アクティブウィンドウ遷移を処理する
         self.windowService.onWindowLifecycleEvent = { [weak self] event in
@@ -486,6 +501,25 @@ public final class SwitcherViewModel {
             cancelNotificationBadgesRefreshTask()
             notificationBadges = .empty
         }
+    }
+
+    /// キャプチャ除外ルール一覧を即時更新し、進行中のキャプチャタスクをキャンセルしたうえでメモリ上のサムネイルキャッシュを破棄する
+    /// - Note: 最小権限原則を維持するため、本メソッドでは画面収録権限の確認・要求や新規キャプチャ実行は一切行わない
+    /// - Parameter rules: 新しく適用するキャプチャ除外ルール一覧
+    public func updateCaptureExclusionRules(_ rules: [CaptureExclusionRule]) {
+        guard captureExclusionRules != rules else { return }
+        captureExclusionRules = rules
+        captureExclusionMatcher = CaptureExclusionMatcher(rules: rules)
+        windowCaptureService?.updateExclusionRules(rules)
+        cancelPendingActivation()
+        clearCaptureState(clearServiceCache: true)
+    }
+
+    /// 指定されたウィンドウ項目が現在のキャプチャ除外ルールに一致するかを返す
+    /// - Parameter entry: 判定対象のウィンドウ項目
+    /// - Returns: キャプチャ除外対象に一致する場合は true
+    public func isCaptureExcluded(_ entry: WindowEntry) -> Bool {
+        captureExclusionMatcher.isExcluded(entry)
     }
 
     /// 指定ウィンドウに対応するアプリケーションの通知バッジ文字列を返す
@@ -962,10 +996,11 @@ public final class SwitcherViewModel {
         }
     }
 
-    /// 指定ウィンドウに対応するサムネイル画像（未取得時は nil）を返す
+    /// 指定ウィンドウに対応するサムネイル画像（未取得・除外対象時は nil）を返す
     /// - Parameter entry: 対象のウィンドウ項目
-    /// - Returns: メモリ上に保持しているキャプチャサムネイル（未取得・対象外時は nil）
+    /// - Returns: メモリ上に保持しているキャプチャサムネイル（未取得・除外対象時は nil）
     public func thumbnail(for entry: WindowEntry) -> NSImage? {
+        guard !captureExclusionMatcher.isExcluded(entry) else { return nil }
         guard let cgWindowID = entry.cgWindowID else { return nil }
         return capturedThumbnails[cgWindowID]
     }
@@ -1754,6 +1789,7 @@ public final class SwitcherViewModel {
                     context: "present"
                 )
                 for entry in sorted.reversed() {
+                    guard !captureExclusionMatcher.isExcluded(entry) else { continue }
                     if let windowID = entry.cgWindowID,
                        let cached = windowCaptureService.cachedThumbnail(for: windowID) {
                         initialThumbnails[windowID] = cached
@@ -1788,7 +1824,10 @@ public final class SwitcherViewModel {
         }
 
         if shouldUseCapture && isScreenRecordingGranted {
-            let prioritySourceWindowID = Self.sourceWindowIDForCapture(from: sorted)
+            let prioritySourceWindowID = Self.sourceWindowIDForCapture(
+                from: sorted,
+                excluding: captureExclusionMatcher
+            )
             scheduleWindowCaptureRefresh(
                 for: sorted,
                 prioritySourceWindowID: prioritySourceWindowID
@@ -1900,10 +1939,15 @@ public final class SwitcherViewModel {
         cancelCaptureRefreshTask()
         guard let windowCaptureService else { return }
 
+        let excludedWindowIDs = Self.excludedCaptureWindowIDs(
+            from: entries,
+            matcher: captureExclusionMatcher
+        )
         let targetIDs = Self.prioritizedCaptureWindowIDs(
             from: entries,
             cachedThumbnails: capturedThumbnails,
-            prioritySourceWindowID: prioritySourceWindowID
+            prioritySourceWindowID: prioritySourceWindowID,
+            excludedWindowIDs: excludedWindowIDs
         )
         guard !targetIDs.isEmpty else {
             isSourceWindowCaptureFinishedInSession = true
@@ -1953,7 +1997,8 @@ public final class SwitcherViewModel {
                     guard self.mode == capturedMode,
                           self.isCaptureActiveForCurrentMode,
                           self.presentationGeneration == capturedGeneration,
-                          self.allEntries.contains(where: { $0.cgWindowID == windowID }) else {
+                          let matchedEntry = self.allEntries.first(where: { $0.cgWindowID == windowID }),
+                          !self.captureExclusionMatcher.isExcluded(matchedEntry) else {
                         return
                     }
                     self.capturedThumbnails[windowID] = image
@@ -2023,7 +2068,8 @@ public final class SwitcherViewModel {
               presentationGeneration == capturedGeneration,
               isCaptureActiveForCurrentMode,
               isScreenRecordingGranted,
-              allEntries.contains(where: { $0.cgWindowID == windowID }) else {
+              let matchedEntry = allEntries.first(where: { $0.cgWindowID == windowID }),
+              !captureExclusionMatcher.isExcluded(matchedEntry) else {
             return
         }
         // 無限リトライを防ぐため、同一表示セッション内で 1 ウィンドウあたり最大 1 回のみ予約する
@@ -2082,7 +2128,10 @@ public final class SwitcherViewModel {
             }
 
             let retryIDs = self.pendingPartialClipRetryWindowIDs.filter { windowID in
-                self.allEntries.contains(where: { $0.cgWindowID == windowID })
+                guard let matchedEntry = self.allEntries.first(where: { $0.cgWindowID == windowID }) else {
+                    return false
+                }
+                return !self.captureExclusionMatcher.isExcluded(matchedEntry)
             }
             self.pendingPartialClipRetryWindowIDs.removeAll()
             guard !retryIDs.isEmpty else { return }
@@ -2101,7 +2150,8 @@ public final class SwitcherViewModel {
                           self.mode == capturedMode,
                           self.isCaptureActiveForCurrentMode,
                           self.presentationGeneration == capturedGeneration,
-                          self.allEntries.contains(where: { $0.cgWindowID == windowID }) else {
+                          let matchedEntry = self.allEntries.first(where: { $0.cgWindowID == windowID }),
+                          !self.captureExclusionMatcher.isExcluded(matchedEntry) else {
                         return
                     }
                     self.capturedThumbnails[windowID] = image
@@ -2237,10 +2287,16 @@ public final class SwitcherViewModel {
     }
 
     /// MRU 順のウィンドウ一覧から、切り替え元として最優先キャプチャすべき現在画面表示中の最前面ウィンドウ ID を返す
-    /// - Parameter entries: MRU 順に並んだ表示対象ウィンドウ項目一覧
-    /// - Returns: 先頭ウィンドウが現在画面表示中かつ最小化されておらず CGWindow ID を持つ場合はその ID、それ以外は nil
-    static func sourceWindowIDForCapture(from entries: [WindowEntry]) -> UInt32? {
+    /// - Parameters:
+    ///   - entries: MRU 順に並んだ表示対象ウィンドウ項目一覧
+    ///   - matcher: キャプチャ除外判定に使用するマッチャー（既定値は空マッチャー）
+    /// - Returns: 先頭ウィンドウが現在画面表示中かつ最小化されておらず除外対象外で CGWindow ID を持つ場合はその ID、それ以外は nil
+    static func sourceWindowIDForCapture(
+        from entries: [WindowEntry],
+        excluding matcher: CaptureExclusionMatcher = .empty
+    ) -> UInt32? {
         guard let frontmost = entries.first,
+              !matcher.isExcluded(frontmost),
               let windowID = frontmost.cgWindowID,
               frontmost.isOnScreen != false,
               !frontmost.isMinimized else {
@@ -2249,16 +2305,37 @@ public final class SwitcherViewModel {
         return windowID
     }
 
-    /// 切り替え元ウィンドウおよび画面表示中かつ未キャッシュのウィンドウを最優先し、取得不要な別スペース/最小化キャッシュ済みを省いたキャプチャ対象 ID 順を返す
+    /// ウィンドウ一覧から除外ルールに一致するウィンドウの CGWindow ID 集合を抽出する
+    /// - Parameters:
+    ///   - entries: 判定対象のウィンドウ項目一覧
+    ///   - matcher: キャプチャ除外判定に使用するマッチャー
+    /// - Returns: 除外ルールに一致した CGWindow ID 集合
+    static func excludedCaptureWindowIDs(
+        from entries: [WindowEntry],
+        matcher: CaptureExclusionMatcher
+    ) -> Set<UInt32> {
+        guard matcher.hasActiveRules else { return [] }
+        var excluded: Set<UInt32> = []
+        for entry in entries {
+            if let windowID = entry.cgWindowID, matcher.isExcluded(entry) {
+                excluded.insert(windowID)
+            }
+        }
+        return excluded
+    }
+
+    /// 切り替え元ウィンドウおよび画面表示中かつ未キャッシュのウィンドウを最優先し、取得不要な別スペース/最小化キャッシュ済みおよび除外対象を省いたキャプチャ対象 ID 順を返す
     /// - Parameters:
     ///   - entries: 表示対象ウィンドウ項目一覧（MRU 順）
     ///   - cachedThumbnails: 既にメモリ上に保持しているサムネイルマップ
     ///   - prioritySourceWindowID: 既キャッシュであっても先頭（最優先）に配置する切り替え元ウィンドウの CGWindow ID（任意）
+    ///   - excludedWindowIDs: キャプチャ除外ルールに一致した CGWindow ID 集合（既定値は空集合）
     /// - Returns: キャプチャ優先度順に並べた CGWindow ID 配列
     static func prioritizedCaptureWindowIDs(
         from entries: [WindowEntry],
         cachedThumbnails: [UInt32: NSImage],
-        prioritySourceWindowID: UInt32? = nil
+        prioritySourceWindowID: UInt32? = nil,
+        excludedWindowIDs: Set<UInt32> = []
     ) -> [UInt32] {
         var prioritySource: [UInt32] = []
         var uncachedOnScreen: [UInt32] = []
@@ -2269,6 +2346,7 @@ public final class SwitcherViewModel {
 
         for entry in entries {
             guard let windowID = entry.cgWindowID else { continue }
+            guard !excludedWindowIDs.contains(windowID) else { continue }
             guard seen.insert(windowID).inserted else { continue }
             let isCached = cachedThumbnails[windowID] != nil
             let isOnScreen = (entry.isOnScreen != false) && !entry.isMinimized
