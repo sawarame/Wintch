@@ -5,8 +5,8 @@ import SwiftUI
 import Testing
 @testable import WintchCore
 
-/// ステージマネージャ型のライブ前面表示・右側大きめキャプチャプレビュー・解像度切替を検証するテストスイート
-@Suite("ステージマネージャ型ライブ前面表示・右側プレビューテスト")
+/// ステージマネージャ型のライブ前面表示・リアルタイム再検証・標準キャプチャ解像度統一を検証するテストスイート
+@Suite("ステージマネージャ型ライブ前面表示・解像度ポリシーテスト")
 struct SwitcherStageManagerPreviewTests {
     /// テスト用のダミーウィンドウ項目を生成するヘルパー
     /// - Parameters:
@@ -159,7 +159,7 @@ struct SwitcherStageManagerPreviewTests {
         let unknownResult = WindowSearchResult(entry: unknownOnScreen)
         let minimizedResult = WindowSearchResult(entry: minimized)
 
-        // 通常スイッチャー（ステージマネージャ型・通常起動）
+        // 通常スイッチャー（ステージマネージャ型・通常起動）: 現在スペースの実表示中ウィンドウのみライブ前面表示
         #expect(
             StageManagerPreviewPolicy.resolveAction(
                 mode: .normal,
@@ -176,7 +176,7 @@ struct SwitcherStageManagerPreviewTests {
                 launcherDisplayStyle: .list,
                 isDragSession: false,
                 selectedWindowResult: otherSpaceResult
-            ) == .sideCapture(otherSpaceResult, badge: .otherSpace)
+            ) == .none
         )
         #expect(
             StageManagerPreviewPolicy.resolveAction(
@@ -185,7 +185,7 @@ struct SwitcherStageManagerPreviewTests {
                 launcherDisplayStyle: .list,
                 isDragSession: false,
                 selectedWindowResult: unknownResult
-            ) == .sideCapture(unknownResult, badge: .otherSpace)
+            ) == .none
         )
         #expect(
             StageManagerPreviewPolicy.resolveAction(
@@ -194,10 +194,10 @@ struct SwitcherStageManagerPreviewTests {
                 launcherDisplayStyle: .list,
                 isDragSession: false,
                 selectedWindowResult: minimizedResult
-            ) == .sideCapture(minimizedResult, badge: .minimized)
+            ) == .none
         )
 
-        // 通常スイッチャー（ステージマネージャ型・ファイルドラッグ起動）: ドラッグ保護のため常に右側プレビュー
+        // 通常スイッチャー（ステージマネージャ型・ファイルドラッグ起動）: ドラッグ保護のため常に .none
         #expect(
             StageManagerPreviewPolicy.resolveAction(
                 mode: .normal,
@@ -205,7 +205,7 @@ struct SwitcherStageManagerPreviewTests {
                 launcherDisplayStyle: .list,
                 isDragSession: true,
                 selectedWindowResult: onScreenResult
-            ) == .sideCapture(onScreenResult, badge: nil)
+            ) == .none
         )
         #expect(
             StageManagerPreviewPolicy.resolveAction(
@@ -214,10 +214,10 @@ struct SwitcherStageManagerPreviewTests {
                 launcherDisplayStyle: .list,
                 isDragSession: true,
                 selectedWindowResult: otherSpaceResult
-            ) == .sideCapture(otherSpaceResult, badge: .otherSpace)
+            ) == .none
         )
 
-        // 検索ランチャー（ステージマネージャ型）: 入力フォーカス・IME 保護のため同スペースも右側プレビュー
+        // 検索ランチャー（ステージマネージャ型）: 入力フォーカス・IME 保護のためウィンドウ候補・空状態いずれも常に .none
         #expect(
             StageManagerPreviewPolicy.resolveAction(
                 mode: .launcher,
@@ -225,7 +225,7 @@ struct SwitcherStageManagerPreviewTests {
                 launcherDisplayStyle: .stageManager,
                 isDragSession: false,
                 selectedWindowResult: onScreenResult
-            ) == .sideCapture(onScreenResult, badge: nil)
+            ) == .none
         )
         #expect(
             StageManagerPreviewPolicy.resolveAction(
@@ -234,9 +234,8 @@ struct SwitcherStageManagerPreviewTests {
                 launcherDisplayStyle: .stageManager,
                 isDragSession: false,
                 selectedWindowResult: minimizedResult
-            ) == .sideCapture(minimizedResult, badge: .minimized)
+            ) == .none
         )
-        // アプリ起動候補選択中または空状態（selectedWindowResult == nil）は非表示
         #expect(
             StageManagerPreviewPolicy.resolveAction(
                 mode: .launcher,
@@ -281,126 +280,23 @@ struct SwitcherStageManagerPreviewTests {
         )
     }
 
-    /// ステージマネージャ型有効時のキャプチャ解像度引き上げポリシーを検証する
-    @Test("StageManagerPreviewPolicy.captureMaxPixelSize がステージマネージャ型有効時のみ高解像度上限を返す")
+    /// 全キャプチャ使用表示形式でキャプチャ上限解像度が標準サイズ（432×270px）に統一されていることを検証する
+    @Test("StageManagerPreviewPolicy.captureMaxPixelSize がステージマネージャ型を含め常に標準サイズ 432×270px を返す")
     func captureMaxPixelSizePolicy() {
-        #expect(
-            StageManagerPreviewPolicy.captureMaxPixelSize(
-                normalDisplayStyle: .capture,
-                launcherDisplayStyle: .list
-            ) == CGSize(width: 432, height: 270)
-        )
-        #expect(
-            StageManagerPreviewPolicy.captureMaxPixelSize(
-                normalDisplayStyle: .list,
-                launcherDisplayStyle: .capture
-            ) == CGSize(width: 432, height: 270)
-        )
-        #expect(
-            StageManagerPreviewPolicy.captureMaxPixelSize(
-                normalDisplayStyle: .stageManager,
-                launcherDisplayStyle: .list
-            ) == CGSize(width: 1200, height: 800)
-        )
-        #expect(
-            StageManagerPreviewPolicy.captureMaxPixelSize(
-                normalDisplayStyle: .list,
-                launcherDisplayStyle: .stageManager
-            ) == CGSize(width: 1200, height: 800)
-        )
-        #expect(
-            StageManagerPreviewPolicy.captureMaxPixelSize(
-                normalDisplayStyle: .stageManager,
-                launcherDisplayStyle: .stageManager
-            ) == CGSize(width: 1200, height: 800)
-        )
-    }
-
-    /// 状態ラベル（「別スペース」「最小化」）の 5 言語ローカライズを検証する
-    @Test("StageManagerPreviewWindowStatusBadge の 5 言語ローカライズが正しく解決される")
-    func statusBadgeLocalizationInAllLanguages() {
-        let expectedOtherSpace: [ResolvedAppLanguage: String] = [
-            .japanese: "別スペース",
-            .english: "Other Space",
-            .simplifiedChinese: "其他空间",
-            .traditionalChinese: "其他空間",
-            .korean: "다른 스페이스"
-        ]
-        let expectedMinimized: [ResolvedAppLanguage: String] = [
-            .japanese: "最小化",
-            .english: "Minimized",
-            .simplifiedChinese: "已最小化",
-            .traditionalChinese: "已最小化",
-            .korean: "최소화됨"
-        ]
-
-        for language in ResolvedAppLanguage.allCases {
-            #expect(StageManagerPreviewWindowStatusBadge.otherSpace.label(in: language) == expectedOtherSpace[language])
-            #expect(StageManagerPreviewWindowStatusBadge.minimized.label(in: language) == expectedMinimized[language])
+        let expected = CGSize(width: 432, height: 270)
+        for normalStyle in SwitcherDisplayStyle.allCases {
+            for launcherStyle in LauncherDisplayStyle.allCases {
+                #expect(
+                    StageManagerPreviewPolicy.captureMaxPixelSize(
+                        normalDisplayStyle: normalStyle,
+                        launcherDisplayStyle: launcherStyle
+                    ) == expected
+                )
+            }
         }
     }
 
-    /// 右側大きめキャプチャプレビューの座標・寸法・クランプ・マルチディスプレイ計算を検証する
-    @Test("StageManagerSidePreviewLayout.calculateMetrics が画面幅約 50% 基準で左パネルと重ならず画面内に収まる配置を算出する")
-    func sidePreviewLayoutCalculations() throws {
-        // 標準ディスプレイ（1440 × 900）＋ 16:10 相当
-        let standardFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let leftWidth: CGFloat = 296
-        let metrics = try #require(
-            StageManagerSidePreviewLayout.calculateMetrics(
-                in: standardFrame,
-                leftPanelWidth: leftWidth,
-                contentAspectRatio: 16.0 / 10.0
-            )
-        )
-        // 画面幅の 45%〜55% に収まること
-        #expect(metrics.imageBoxSize.width >= standardFrame.width * 0.45)
-        #expect(metrics.imageBoxSize.width <= standardFrame.width * 0.55)
-        // コンテンツ本体左端が左パネル右端＋最小間隔以上であること
-        let contentMinX = metrics.panelFrame.minX + metrics.shadowPadding
-        let contentMaxX = metrics.panelFrame.maxX - metrics.shadowPadding
-        let contentMinY = metrics.panelFrame.minY + metrics.shadowPadding
-        let contentMaxY = metrics.panelFrame.maxY - metrics.shadowPadding
-        #expect(contentMinX >= standardFrame.minX + leftWidth + StageManagerSidePreviewLayout.leadingGapFromLeftPanel)
-        #expect(contentMaxX <= standardFrame.maxX - StageManagerSidePreviewLayout.trailingScreenMargin)
-        #expect(contentMinY >= standardFrame.minY + StageManagerSidePreviewLayout.verticalScreenMargin)
-        #expect(contentMaxY <= standardFrame.maxY - StageManagerSidePreviewLayout.verticalScreenMargin)
-
-        // 縦長ウィンドウでも高さ上限内に収まりアスペクト比を維持すること
-        let portraitMetrics = try #require(
-            StageManagerSidePreviewLayout.calculateMetrics(
-                in: standardFrame,
-                leftPanelWidth: leftWidth,
-                contentAspectRatio: 0.7
-            )
-        )
-        #expect(portraitMetrics.imageBoxSize.height > portraitMetrics.imageBoxSize.width)
-        #expect(portraitMetrics.panelFrame.height - portraitMetrics.shadowPadding * 2 <= standardFrame.height * StageManagerSidePreviewLayout.maxScreenHeightRatio + 1)
-
-        // マルチディスプレイ（オフセットあり）でも該当ディスプレイの座標空間に正しく配置されること
-        let secondaryFrame = CGRect(x: 1920, y: 120, width: 1600, height: 960)
-        let secondaryMetrics = try #require(
-            StageManagerSidePreviewLayout.calculateMetrics(
-                in: secondaryFrame,
-                leftPanelWidth: leftWidth,
-                contentAspectRatio: nil
-            )
-        )
-        #expect(secondaryMetrics.panelFrame.minX + secondaryMetrics.shadowPadding >= secondaryFrame.minX + leftWidth)
-        #expect(secondaryMetrics.panelFrame.maxX - secondaryMetrics.shadowPadding <= secondaryFrame.maxX)
-
-        // 右側スペースが不足する極小画面では nil を返し画面外はみ出しを防ぐこと
-        let tinyFrame = CGRect(x: 0, y: 0, width: 320, height: 480)
-        #expect(
-            StageManagerSidePreviewLayout.calculateMetrics(
-                in: tinyFrame,
-                leftPanelWidth: 272,
-                contentAspectRatio: 16.0 / 10.0
-            ) == nil
-        )
-    }
-
-    /// 通常スイッチャー（ステージマネージャ型）のデバウンス発動・ライブ前面化・resignKey 抑止・Esc 復元・瞬時キャンセルを検証する
+    /// 通常スイッチャー（ステージマネージャ型）のデバウンス発動・ライブ前面化・resignKey 抑止・別スペース無操作・Esc 復元・瞬時キャンセルを検証する
     @Test("通常スイッチャー（ステージマネージャ型）でデバウンス後にライブ前面化し、resignKey 抑止と Esc 復元が機能する")
     @MainActor
     func normalStageManagerLivePreviewDebounceResignGuardAndCancelRestore() async throws {
@@ -456,7 +352,6 @@ struct SwitcherStageManagerPreviewTests {
         )
 
         var keyRestoreCount = 0
-        var sidePreviewTransitions: [Bool] = []
         var didVerifyResignSuppressionImmediately = false
         viewModel.onPanelKeyRestoreWithoutActivationNeeded = {
             keyRestoreCount += 1
@@ -465,9 +360,6 @@ struct SwitcherStageManagerPreviewTests {
                 didVerifyResignSuppressionImmediately = true
                 viewModel.cancel(reason: .resignedActive)
             }
-        }
-        viewModel.onStageManagerSidePreviewChanged = { visible in
-            sidePreviewTransitions.append(visible)
         }
 
         // 1. 瞬時起動 → デバウンス前に即キャンセルした場合はライブ前面化も復元も起きないこと
@@ -486,22 +378,18 @@ struct SwitcherStageManagerPreviewTests {
         #expect(windowService.previewedWindows.map(\.id) == ["w-second"])
         #expect(didVerifyResignSuppressionImmediately == true)
         #expect(viewModel.mode == .normal)
-        #expect(keyRestoreCount >= 2)
-        #expect(viewModel.stageManagerSidePreviewResult == nil)
+        #expect(keyRestoreCount >= 1)
 
-        // 3. 別スペースウィンドウ（w-other-space）へ移動するとデバウンス後に右側プレビューが表示されること
+        // 3. 別スペースウィンドウ（w-other-space）へ移動してもライブ前面化は追加実行されず、安全に選択継続できること
         viewModel.moveSelection(.down)
-        await Self.waitUntil { viewModel.stageManagerSidePreviewResult?.entry.id == "w-other-space" }
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-other-space")
-        #expect(viewModel.stageManagerSidePreviewBadge == .otherSpace)
-        #expect(sidePreviewTransitions.last == true)
+        #expect(viewModel.selectedIndex == 2)
+        try? await Task.sleep(for: .milliseconds(70))
+        #expect(windowService.previewedWindows.map(\.id) == ["w-second"])
+        #expect(viewModel.mode == .normal)
 
-        // 5. 同スペースウィンドウへ戻ると右側プレビューは即座に閉じること
+        // 4. 同スペースウィンドウ（w-second）へ戻って Esc キャンセルすると起動時の元ウィンドウ（w-orig）へ復元されること
         viewModel.moveSelection(.up)
-        #expect(viewModel.stageManagerSidePreviewResult == nil)
-        #expect(sidePreviewTransitions.last == false)
-
-        // 6. Esc キャンセル時は起動時の元ウィンドウ（w-orig）へ復元されること
+        #expect(viewModel.selectedIndex == 1)
         viewModel.handleHotKeyEvent(.escapePressed)
         #expect(viewModel.mode == .inactive)
         #expect(windowService.restoredAfterPreviewWindows.map(\.id) == ["w-orig"])
@@ -559,10 +447,10 @@ struct SwitcherStageManagerPreviewTests {
         #expect(windowService.activatedWindows.map(\.id) == ["w-2"])
     }
 
-    /// 検索ランチャーおよびファイルドラッグ起動（ステージマネージャ型）ではライブ前面化せず右側プレビューを表示することを検証する
-    @Test("検索ランチャーおよびファイルドラッグ起動（ステージマネージャ型）ではライブ前面化せず右側プレビューを表示する")
+    /// 検索ランチャーおよびファイルドラッグ起動（ステージマネージャ型）ではライブ前面化を一切行わず安全に操作継続できることを検証する
+    @Test("検索ランチャーおよびファイルドラッグ起動（ステージマネージャ型）ではライブ前面化を行わず左サイド表示のみで操作継続する")
     @MainActor
-    func launcherAndDragSessionUseSidePreviewWithoutLiveBringToFront() async throws {
+    func launcherAndDragSessionDoNotLiveBringToFront() async throws {
         let now = Date()
         let windowService = MockWindowService()
         windowService.stubbedCandidates = [
@@ -612,46 +500,42 @@ struct SwitcherStageManagerPreviewTests {
             stageManagerPreviewDebounceDuration: .zero
         )
 
-        // 1. 検索ランチャー起動: 同スペースウィンドウでもライブ前面化せず右側プレビューを表示（バッジなし）
+        // 1. 検索ランチャー起動: 同スペースウィンドウ・最小化ウィンドウ・アプリ起動候補・空状態のいずれもライブ前面化しないこと
         viewModel.handleHotKeyEvent(.launcherTriggerPressed)
         #expect(viewModel.mode == .launcher)
         #expect(windowService.previewedWindows.isEmpty)
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-on")
-        #expect(viewModel.stageManagerSidePreviewBadge == nil)
 
-        // 2. 最小化ウィンドウへ移動すると即座に差し替わり、最小化バッジが付くこと
         viewModel.moveSelection(.down)
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-min")
-        #expect(viewModel.stageManagerSidePreviewBadge == .minimized)
+        #expect(viewModel.selectedIndex == 1)
+        #expect(windowService.previewedWindows.isEmpty)
 
-        // 3. アプリ起動候補へ絞り込むと右側プレビューが非表示になること
         viewModel.updateSearchQuery("Gamma")
         #expect(viewModel.displayedResults.isEmpty)
         #expect(viewModel.displayedAppResults.count == 1)
-        #expect(viewModel.stageManagerSidePreviewResult == nil)
-        #expect(viewModel.stageManagerSidePreviewBadge == nil)
+        #expect(windowService.previewedWindows.isEmpty)
+
+        viewModel.updateSearchQuery("NoMatchKeyword")
+        #expect(viewModel.displayedResults.isEmpty)
+        #expect(viewModel.displayedAppResults.isEmpty)
+        #expect(windowService.previewedWindows.isEmpty)
 
         viewModel.cancel()
 
-        // 4. ファイルドラッグ起動セッション: 同スペースウィンドウでもライブ前面化せず右側プレビューを表示
+        // 2. ファイルドラッグ起動セッション: 最小化・同スペースウィンドウのいずれを選択してもライブ前面化しないこと
         viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
         #expect(viewModel.mode == .normal)
         #expect(viewModel.isDragSessionForCurrentPresentation == true)
         #expect(windowService.previewedWindows.isEmpty)
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-min")
-        #expect(viewModel.stageManagerSidePreviewBadge == .minimized)
 
-        // 同スペースウィンドウへ移動してもライブ前面化せず右側プレビューへ差し替わること
         viewModel.moveSelection(.up)
+        #expect(viewModel.selectedIndex == 0)
         #expect(windowService.previewedWindows.isEmpty)
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-on")
-        #expect(viewModel.stageManagerSidePreviewBadge == nil)
     }
 
-    /// ステージマネージャ型有効時に高解像度上限（1200×800）でキャプチャ要求されることを検証する
-    @Test("ステージマネージャ型選択時は 1200×800px、通常キャプチャ表示型選択時は 432×270px でキャプチャ要求される")
+    /// キャプチャ表示型・ステージマネージャ型のすべてで標準解像度上限（432×270px）でキャプチャ要求されることを検証する
+    @Test("キャプチャ表示型・ステージマネージャ型のいずれでも標準サイズ 432×270px でキャプチャ要求される")
     @MainActor
-    func captureRequestsUseHigherResolutionForStageManager() async throws {
+    func captureRequestsUseStandardResolutionForStageManager() async throws {
         let now = Date()
         let windowService = MockWindowService()
         windowService.stubbedCandidates = [
@@ -667,6 +551,7 @@ struct SwitcherStageManagerPreviewTests {
             )
         ]
         let captureService = MockWindowCaptureService()
+        let expectedSize = CGSize(width: 432, height: 270)
 
         let viewModel = SwitcherViewModel(
             windowService: windowService,
@@ -680,17 +565,24 @@ struct SwitcherStageManagerPreviewTests {
             stageManagerPreviewDebounceDuration: .zero
         )
 
-        // 従来のキャプチャ表示型では 432×270
+        // 1. 従来のキャプチャ表示型では 432×270
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         await Self.waitUntil { captureService.capturedRequestMaxPixelSizes.count == 1 }
-        #expect(captureService.capturedRequestMaxPixelSizes.last == CGSize(width: 432, height: 270))
+        #expect(captureService.capturedRequestMaxPixelSizes.last == expectedSize)
         viewModel.cancel()
 
-        // ステージマネージャ型へ切り替えると 1200×800
+        // 2. 通常スイッチャーをステージマネージャ型へ切り替えても 432×270 に統一
         viewModel.updateNormalDisplayStyle(.stageManager)
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         await Self.waitUntil { captureService.capturedRequestMaxPixelSizes.count == 2 }
-        #expect(captureService.capturedRequestMaxPixelSizes.last == CGSize(width: 1200, height: 800))
+        #expect(captureService.capturedRequestMaxPixelSizes.last == expectedSize)
+        viewModel.cancel()
+
+        // 3. 検索ランチャーをステージマネージャ型へ切り替えても 432×270 に統一
+        viewModel.updateLauncherDisplayStyle(.stageManager)
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        await Self.waitUntil { captureService.capturedRequestMaxPixelSizes.count == 3 }
+        #expect(captureService.capturedRequestMaxPixelSizes.last == expectedSize)
         viewModel.cancel()
     }
 
@@ -744,75 +636,10 @@ struct SwitcherStageManagerPreviewTests {
         #expect(service.isLivePreviewMRUSuppressionActive() == false)
     }
 
-    /// StageManagerPreviewPanel および StageManagerPreviewView が非キー・安全描画・未取得スケルトンに対応することを検証する
-    @Test("StageManagerPreviewPanel は非キー設定を維持し、画像あり・未取得スケルトン双方で安全に配置・描画できる")
+    /// ステージマネージャ型で選択中ウィンドウがリアルタイム除外された際に次の候補へ安全に追従することを検証する
+    @Test("ステージマネージャ型で選択中ウィンドウがリアルタイム除外された際に次の候補へ安全に追従する")
     @MainActor
-    func stageManagerPreviewPanelAndViewRendering() {
-        let now = Date()
-        let windowService = MockWindowService()
-        windowService.stubbedCandidates = [
-            Self.makeCandidate(
-                id: "w-remote",
-                cgWindowID: 701,
-                pid: 40,
-                bundleIdentifier: "com.example.remote",
-                appName: "RemoteApp",
-                title: "Remote Document",
-                isOnScreen: false,
-                date: now
-            )
-        ]
-        let screenRecordingPermission = MockScreenRecordingPermissionService()
-        screenRecordingPermission.stubbedStatus = .denied
-        let captureService = MockWindowCaptureService()
-        let viewModel = SwitcherViewModel(
-            windowService: windowService,
-            hotKeyMonitor: MockHotKeyMonitor(),
-            permissionService: MockAccessibilityPermissionService(),
-            iconProvider: MockIconProvider(),
-            screenRecordingPermissionService: screenRecordingPermission,
-            windowCaptureService: captureService,
-            normalDisplayStyle: .stageManager,
-            launcherDisplayStyle: .stageManager,
-            stageManagerPreviewDebounceDuration: .zero
-        )
-
-        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-remote")
-        #expect(viewModel.stageManagerSidePreviewBadge == .otherSpace)
-
-        var confirmCount = 0
-        let panel = StageManagerPreviewPanel(
-            viewModel: viewModel,
-            onConfirm: { confirmCount += 1 }
-        )
-        defer { panel.hidePreview() }
-
-        #expect(panel.canBecomeKey == false)
-        #expect(panel.canBecomeMain == false)
-
-        // 未取得・権限未許可状態（スケルトン）での配置・レイアウト検証
-        let screenFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        panel.showPreview(
-            in: screenFrame,
-            leftPanelWidth: 296,
-            contentAspectRatio: nil
-        )
-        panel.contentView?.layoutSubtreeIfNeeded()
-        #expect(panel.frame.width > 400)
-        #expect(panel.frame.height > 250)
-
-        // 実画像がある場合のアスペクト比算出ヘルパーも確認
-        let wideImage = Self.makeDummyImage(size: CGSize(width: 1200, height: 600))
-        #expect(StageManagerPreviewView.aspectRatio(for: wideImage) == 2.0)
-        #expect(StageManagerPreviewView.aspectRatio(for: nil) == nil)
-        #expect(confirmCount == 0)
-    }
-
-    /// 選択中ウィンドウがリアルタイム除外された際に右側プレビューが次の候補へ安全に追従・解除されることを検証する
-    @Test("選択中ウィンドウのリアルタイム除外時に右側プレビューが次の選択候補へ追従・解除される")
-    @MainActor
-    func sidePreviewUpdatesOnRealtimeWindowRemoval() {
+    func livePreviewAndSelectionUpdateOnRealtimeWindowRemoval() {
         let now = Date()
         let windowService = MockWindowService()
         windowService.stubbedCandidates = [
@@ -822,9 +649,9 @@ struct SwitcherStageManagerPreviewTests {
                 pid: 50,
                 bundleIdentifier: "com.example.one",
                 appName: "One",
-                title: "First Remote",
-                isOnScreen: false,
-                date: now.addingTimeInterval(20)
+                title: "First OnScreen",
+                isOnScreen: true,
+                date: now.addingTimeInterval(30)
             ),
             Self.makeCandidate(
                 id: "w-2",
@@ -832,9 +659,18 @@ struct SwitcherStageManagerPreviewTests {
                 pid: 51,
                 bundleIdentifier: "com.example.two",
                 appName: "Two",
-                title: "Second Minimized",
-                isMinimized: true,
+                title: "Second Remote",
                 isOnScreen: false,
+                date: now.addingTimeInterval(20)
+            ),
+            Self.makeCandidate(
+                id: "w-3",
+                cgWindowID: 803,
+                pid: 52,
+                bundleIdentifier: "com.example.three",
+                appName: "Three",
+                title: "Third OnScreen",
+                isOnScreen: true,
                 date: now.addingTimeInterval(10)
             )
         ]
@@ -848,24 +684,35 @@ struct SwitcherStageManagerPreviewTests {
             windowCaptureService: MockWindowCaptureService(),
             normalDisplayStyle: .stageManager,
             launcherDisplayStyle: .stageManager,
+            isNormalSwitcherGroupedByApp: false,
             isLauncherGroupedByApp: false,
             stageManagerPreviewDebounceDuration: .zero
         )
 
-        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-1")
-        #expect(viewModel.stageManagerSidePreviewBadge == .otherSpace)
+        // 通常スイッチャー: 初期選択は別スペースの w-2（ライブ前面化なし）
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.selectedIndex == 1)
+        #expect(windowService.previewedWindows.isEmpty)
 
-        // 先頭ウィンドウが外部から閉じられると 2 番目のウィンドウへ右側プレビューが追従すること
-        windowService.simulateWindowClosed(windowID: "w-1", cgWindowID: 801, pid: 50)
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-2")
-        #expect(viewModel.stageManagerSidePreviewBadge == .minimized)
-
-        // 最後の 1 件も閉じられるとランチャー 0 件状態となり右側プレビューが解除されること
+        // 選択中の w-2 が外部から閉じられると次の現在スペース実表示中ウィンドウ w-3 へ追従してライブ前面化されること
         windowService.simulateWindowClosed(windowID: "w-2", cgWindowID: 802, pid: 51)
+        #expect(viewModel.displayedResults.map(\.entry.id) == ["w-1", "w-3"])
+        #expect(viewModel.selectedIndex == 1)
+        #expect(windowService.previewedWindows.map(\.id) == ["w-3"])
+        viewModel.cancel()
+
+        // 検索ランチャー: 全ウィンドウが閉じられてもライブ前面化なしで安全に 0 件状態を維持すること
+        windowService.previewedWindows.removeAll()
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
         #expect(viewModel.mode == .launcher)
-        #expect(viewModel.stageManagerSidePreviewResult == nil)
-        #expect(viewModel.stageManagerSidePreviewBadge == nil)
+        #expect(windowService.previewedWindows.isEmpty)
+
+        windowService.simulateWindowClosed(windowID: "w-1", cgWindowID: 801, pid: 50)
+        windowService.simulateWindowClosed(windowID: "w-2", cgWindowID: 802, pid: 51)
+        windowService.simulateWindowClosed(windowID: "w-3", cgWindowID: 803, pid: 52)
+        #expect(viewModel.mode == .launcher)
+        #expect(viewModel.displayedResults.isEmpty)
+        #expect(windowService.previewedWindows.isEmpty)
     }
 
     /// 外周に透明余白（レターボックス・影余白）を含むキャプチャ画像が可視領域へ正確にトリミングされることを検証する
@@ -931,24 +778,6 @@ struct SwitcherStageManagerPreviewTests {
         #expect(pixels[bottomPixelOffset + 0] > 200)
         #expect(pixels[bottomPixelOffset + 2] < 20)
         #expect(pixels[bottomPixelOffset + 3] > 200)
-    }
-
-    /// StageManagerPreviewView.fittedSurfaceSize が極端なアスペクト比でも実画像比率に一致した描画サイズを返すことを検証する
-    @Test("StageManagerPreviewView.fittedSurfaceSize が枠内へ収まりつつ画像のアスペクト比と一致するサイズを返す")
-    @MainActor
-    func fittedSurfaceSizeMatchesImageAspectRatio() {
-        let maxBox = CGSize(width: 720, height: 450)
-
-        // 超横長画像（3:1）: 幅 720 に合わせて高さ 240 になること
-        let ultraWide = Self.makeDummyImage(size: CGSize(width: 1200, height: 400))
-        #expect(StageManagerPreviewView.fittedSurfaceSize(for: ultraWide, within: maxBox) == CGSize(width: 720, height: 240))
-
-        // 超縦長画像（1:2）: 高さ 450 に合わせて幅 225 になること
-        let tall = Self.makeDummyImage(size: CGSize(width: 400, height: 800))
-        #expect(StageManagerPreviewView.fittedSurfaceSize(for: tall, within: maxBox) == CGSize(width: 225, height: 450))
-
-        // 未取得（nil）時は指定枠サイズをそのまま返すこと
-        #expect(StageManagerPreviewView.fittedSurfaceSize(for: nil, within: maxBox) == maxBox)
     }
 
     /// 左サイドの StageManagerWindowCardView.previewContent が縦長サムネイル時に幅いっぱいへ広がらず画像比率に一致することを検証する
@@ -1056,7 +885,7 @@ struct SwitcherStageManagerPreviewTests {
             ) == false
         )
 
-        // 4. resolveAction はスペース切替保護期間中に通常ウィンドウでも右側プレビューへフォールバックする
+        // 4. resolveAction はスペース切替保護期間中に通常ウィンドウでも .none を返しライブ前面表示を抑止する
         let onScreenEntry = Self.makeEntry(
             id: "w-current",
             cgWindowID: 1001,
@@ -1074,7 +903,7 @@ struct SwitcherStageManagerPreviewTests {
                 isDragSession: false,
                 isLivePreviewBlockedBySpaceChange: true,
                 selectedWindowResult: onScreenResult
-            ) == .sideCapture(onScreenResult, badge: nil)
+            ) == .none
         )
 
         // 5. evaluateLivePreviewVerification の純粋条件分岐
@@ -1281,12 +1110,11 @@ struct SwitcherStageManagerPreviewTests {
         #expect(broughtToFrontIDs == ["w-target", "w-target"])
     }
 
-    /// 起動時スナップショットで isOnScreen == true だった別スペースウィンドウを選択しても、
-    /// 実行前再検証によりライブ前面化せず右側プレビュー（別スペース／最小化ラベル付き）へフォールバックし、
-    /// 候補構成・並び順・カーソル位置を変えずにセッション内状態が同期されることを検証する
-    @Test("起動時に一時 isOnScreen == true の別スペースウィンドウは実行前再検証で右側プレビューへフォールバックし状態が同期される")
+    /// 起動時スナップショットで isOnScreen == true だった別スペース・最小化ウィンドウを選択しても、
+    /// 実行前再検証によりライブ前面化せず、候補構成・並び順・カーソル位置を変えずにセッション内状態が同期されることを検証する
+    @Test("起動時に一時 isOnScreen == true の別スペース・最小化ウィンドウは実行前再検証で前面化を抑止し状態が同期される")
     @MainActor
-    func staleOnScreenWindowFallsBackToSidePreviewAndSyncsSessionStateWithoutMovingCursor() {
+    func staleOnScreenWindowBlocksLivePreviewAndSyncsSessionStateWithoutMovingCursor() {
         let now = Date()
         let windowService = MockWindowService()
         windowService.stubbedCandidates = [
@@ -1359,7 +1187,7 @@ struct SwitcherStageManagerPreviewTests {
             keyRestoreCount += 1
         }
 
-        // 起動直後は MRU 2 番目（w-stale-other-space、index == 1）が選択され、ライブ前面化せず右側プレビューへフォールバック
+        // 起動直後は MRU 2 番目（w-stale-other-space、index == 1）が選択され、ライブ前面化が抑止される
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         let initialIDs = viewModel.displayedResults.map(\.entry.id)
         #expect(initialIDs == ["w-current-1", "w-stale-other-space", "w-stale-minimized", "w-current-2"])
@@ -1367,8 +1195,6 @@ struct SwitcherStageManagerPreviewTests {
         #expect(windowService.previewedWindows.isEmpty)
         #expect(windowService.skippedPreviewWindows.map(\.id) == ["w-stale-other-space"])
         #expect(keyRestoreCount == 0)
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-stale-other-space")
-        #expect(viewModel.stageManagerSidePreviewBadge == .otherSpace)
         // セッション内エントリ（displayedResults / displayedGroups）へ最新状態が反映され、順序とカーソルは維持されること
         #expect(viewModel.displayedResults[1].entry.isOnScreen == false)
         #expect(viewModel.displayedGroups[1].results[0].entry.isOnScreen == false)
@@ -1383,15 +1209,13 @@ struct SwitcherStageManagerPreviewTests {
         windowService.skippedPreviewWindows.removeAll()
         windowService.verifyWindowForLivePreviewCallCount = 0
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
-        #expect(viewModel.stageManagerSidePreviewBadge == .otherSpace)
+        #expect(viewModel.displayedResults[1].entry.isOnScreen == false)
 
-        // 3 番目（w-stale-minimized）へ移動すると最小化ラベル付き右側プレビューへフォールバックし状態同期
+        // 3 番目（w-stale-minimized）へ移動すると前面化が抑止され最小化状態が同期される
         viewModel.moveSelection(.down)
         #expect(viewModel.selectedIndex == 2)
         #expect(viewModel.displayedResults.map(\.entry.id) == initialIDs)
         #expect(windowService.previewedWindows.isEmpty)
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-stale-minimized")
-        #expect(viewModel.stageManagerSidePreviewBadge == .minimized)
         #expect(viewModel.displayedResults[2].entry.isMinimized == true)
         #expect(viewModel.displayedGroups[1].results[1].entry.isMinimized == true)
 
@@ -1399,21 +1223,19 @@ struct SwitcherStageManagerPreviewTests {
         viewModel.moveSelection(.down)
         #expect(viewModel.selectedIndex == 3)
         #expect(windowService.previewedWindows.map(\.id) == ["w-current-2"])
-        #expect(viewModel.stageManagerSidePreviewResult == nil)
         #expect(keyRestoreCount == 1)
 
-        // 2 番目（w-stale-other-space）へ戻ると同期済み isOnScreen == false により追加の previewWindow を試みず即座に右側プレビューへ切替
+        // 2 番目（w-stale-other-space）へ戻ると同期済み isOnScreen == false により追加の previewWindow を試みないこと
         let skippedCountBeforeRevisit = windowService.skippedPreviewWindows.count
         viewModel.moveSelection(.up)
         viewModel.moveSelection(.up)
         #expect(viewModel.selectedIndex == 1)
         #expect(windowService.skippedPreviewWindows.count == skippedCountBeforeRevisit)
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-stale-other-space")
-        #expect(viewModel.stageManagerSidePreviewBadge == .otherSpace)
+        #expect(windowService.previewedWindows.map(\.id) == ["w-current-2"])
     }
 
     /// スペース切替直後の不安定期間およびパネル表示中の activeSpaceDidChange 受信時に
-    /// ライブ前面表示が抑止されて右側プレビューへフォールバックし、保護解除後の移動でライブ前面化が再開されることを検証する
+    /// ライブ前面表示が抑止され、保護解除後の移動でライブ前面化が再開されることを検証する
     @Test("スペース切替直後の不安定期間とパネル表示中切替でライブ前面化が抑止され、安定後に再開される")
     @MainActor
     func spaceChangeProtectionBlocksLivePreviewAndResumesAfterStabilization() async {
@@ -1470,11 +1292,11 @@ struct SwitcherStageManagerPreviewTests {
             stageManagerPreviewDebounceDuration: .milliseconds(40)
         )
 
-        // 1. スペース切替直後（再走査未完了＋クールダウン中）に起動した場合、ライブ前面化されず右側プレビューへフォールバック
+        // 1. スペース切替直後（再走査未完了＋クールダウン中）に起動した場合、デバウンス経過後もライブ前面化されないこと
         windowService.stubbedHasPendingSpaceChange = true
         windowService.simulateActiveSpaceDidChange()
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
-        await Self.waitUntil { viewModel.stageManagerSidePreviewResult?.entry.id == "w-2" }
+        try? await Task.sleep(for: .milliseconds(70))
         #expect(windowService.previewedWindows.isEmpty)
 
         // 2. 再走査完了・クールダウン経過後に候補移動すると、通常どおりライブ前面化が再開される
@@ -1482,17 +1304,15 @@ struct SwitcherStageManagerPreviewTests {
         try? await Task.sleep(for: .milliseconds(190))
         viewModel.moveSelection(.down)
         await Self.waitUntil { windowService.previewedWindows.map(\.id) == ["w-3"] }
-        #expect(viewModel.stageManagerSidePreviewResult == nil)
 
         // 3. パネル表示中に候補移動してライブ前面化デバウンス待機中の状態で activeSpaceDidChange を受信した場合、
-        //    待機中デバウンスが誤発動せず右側プレビューへ切り替わること
+        //    待機中デバウンスが誤発動せずライブ前面化が抑止されること
         viewModel.moveSelection(.up)
         #expect(viewModel.selectedIndex == 1)
         windowService.stubbedHasPendingSpaceChange = true
         windowService.simulateActiveSpaceDidChange()
-        await Self.waitUntil { viewModel.stageManagerSidePreviewResult?.entry.id == "w-2" }
+        try? await Task.sleep(for: .milliseconds(70))
         #expect(windowService.previewedWindows.map(\.id) == ["w-3"])
-        #expect(viewModel.stageManagerSidePreviewResult?.entry.id == "w-2")
 
         // 4. スペース切替保護期間中の Esc キャンセルでは復元対象を前面化せず抑止解除のみ行うこと
         viewModel.handleHotKeyEvent(.escapePressed)
