@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 
 /// アクセシビリティ権限誘導画面の状態とアクションを管理する ViewModel
@@ -9,6 +10,9 @@ public final class PermissionGuideViewModel {
 
     /// 画面表示に使用する解決済み言語
     public private(set) var resolvedLanguage: ResolvedAppLanguage
+
+    /// 実行環境または注入された macOS バージョンから決定した案内手順方式
+    public let guideStyle: AccessibilityPermissionGuideStyle
 
     /// 現在の表示言語に対応するローカライズ文言テーブル
     public var strings: AppStrings {
@@ -25,13 +29,27 @@ public final class PermissionGuideViewModel {
     /// - Parameters:
     ///   - permissionService: アクセシビリティ権限管理サービス
     ///   - resolvedLanguage: 初期表示に使用する解決済み言語（既定値は日本語）
+    ///   - osVersion: 案内手順方式の判定に用いる macOS バージョン（既定値は実行環境の OS バージョン）
     public init(
         permissionService: any AccessibilityPermissionServicing,
-        resolvedLanguage: ResolvedAppLanguage = .japanese
+        resolvedLanguage: ResolvedAppLanguage = .japanese,
+        osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
     ) {
         self.permissionService = permissionService
         self.status = permissionService.currentStatus()
         self.resolvedLanguage = resolvedLanguage
+        self.guideStyle = AccessibilityPermissionGuidePolicy.style(for: osVersion)
+    }
+
+    /// 現在の案内手順方式・表示言語・アプリ識別情報に対応する手順ステップ一覧を返す
+    /// - Parameter appIdentity: 手順文言に埋め込むアプリ識別情報
+    /// - Returns: 順番通りに並べられた手順ステップ配列
+    public func steps(for appIdentity: AppIdentity) -> [AccessibilityPermissionGuideStep] {
+        AccessibilityPermissionGuidePolicy.steps(
+            style: guideStyle,
+            appName: appIdentity.displayName,
+            language: resolvedLanguage
+        )
     }
 
     /// 表示言語を即時更新する

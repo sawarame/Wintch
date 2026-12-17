@@ -120,8 +120,12 @@ public enum AppStringKey: String, CaseIterable, Equatable, Sendable {
     case permissionGuideSubtitle
     /// 権限誘導画面: 手順 1
     case permissionGuideStep1
-    /// 権限誘導画面: 手順 3
+    /// 権限誘導画面: 手順 3（従来方式）
     case permissionGuideStep3
+    /// 権限誘導画面: 手順 3（macOS 27.3 以降「システムとアプリの保護の上書き」方式）
+    case permissionGuideSystemProtectionStep3
+    /// 権限誘導画面: 手順 4（macOS 27.3 以降「システムとアプリの保護の上書き」方式）
+    case permissionGuideSystemProtectionStep4
     /// 権限誘導画面: 画面収録権限の注記
     case permissionGuideScreenRecordingNote
 
@@ -712,6 +716,22 @@ public struct AppStrings: Equatable, Sendable {
                 zhHant: "3. 偵測到權限後將自動開始使用",
                 ko: "3. 권한이 감지되면 자동으로 사용할 수 있습니다"
             )
+        case .permissionGuideSystemProtectionStep3:
+            LocalizedEntry(
+                ja: "3. 「システム保護を上書き」をクリックし、確認画面で各項目の「OK」を押してから「システムとアプリの保護の上書きを許可」をクリックします",
+                en: "3. Click \"Override System Protection\", confirm each item by clicking \"OK\", and then click \"Allow System and App Protection Override\"",
+                zhHans: "3. 点击「覆盖系统保护」，在确认界面中逐项点击「好」，然后点击「允许覆盖系统和 App 保护」",
+                zhHant: "3. 點擊「覆寫系統保護」，在確認畫面中逐項點擊「好」，然後點擊「允許覆寫系統與 App 保護」",
+                ko: "3. 「시스템 보호 재정의」를 클릭하고 확인 화면에서 각 항목의 「확인」을 누른 다음 「시스템 및 앱 보호 재정의 허용」을 클릭합니다"
+            )
+        case .permissionGuideSystemProtectionStep4:
+            LocalizedEntry(
+                ja: "4. 許可を検知すると自動的に利用可能になります",
+                en: "4. Once granted, Wintch will become ready automatically",
+                zhHans: "4. 检测到权限后将自动开始使用",
+                zhHant: "4. 偵測到權限後將自動開始使用",
+                ko: "4. 권한이 감지되면 자동으로 사용할 수 있습니다"
+            )
         case .permissionGuideScreenRecordingNote:
             LocalizedEntry(
                 ja: "※ リスト型・アイコン型では「画面収録」権限を使用しません（スイッチャーまたは検索ランチャーでキャプチャ表示型を選択した場合のみ任意で使用します）。",
@@ -1049,8 +1069,12 @@ public struct AppStrings: Equatable, Sendable {
     public var permissionGuideSubtitle: String { text(for: .permissionGuideSubtitle) }
     /// 権限誘導画面: 手順 1
     public var permissionGuideStep1: String { text(for: .permissionGuideStep1) }
-    /// 権限誘導画面: 手順 3
+    /// 権限誘導画面: 手順 3（従来方式）
     public var permissionGuideStep3: String { text(for: .permissionGuideStep3) }
+    /// 権限誘導画面: 手順 3（macOS 27.3 以降「システムとアプリの保護の上書き」方式）
+    public var permissionGuideSystemProtectionStep3: String { text(for: .permissionGuideSystemProtectionStep3) }
+    /// 権限誘導画面: 手順 4（macOS 27.3 以降「システムとアプリの保護の上書き」方式）
+    public var permissionGuideSystemProtectionStep4: String { text(for: .permissionGuideSystemProtectionStep4) }
     /// 権限誘導画面: 画面収録権限の注記
     public var permissionGuideScreenRecordingNote: String { text(for: .permissionGuideScreenRecordingNote) }
     /// 検索ランチャー: 検索欄プレースホルダー
@@ -1147,7 +1171,7 @@ public struct AppStrings: Equatable, Sendable {
         }
     }
 
-    /// 権限誘導画面のステップ 2（アプリ名埋め込み）文言を生成する
+    /// 権限誘導画面のステップ 2（従来方式・アプリ名埋め込み）文言を生成する
     /// - Parameter appName: アプリケーション表示名
     /// - Returns: ローカライズ済み手順 2 文言
     public func permissionGuideStep2(appName: String) -> String {
@@ -1157,6 +1181,19 @@ public struct AppStrings: Equatable, Sendable {
         case .simplifiedChinese: "2. 在列表中打开「\(appName)」的开关"
         case .traditionalChinese: "2. 在列表中開啟「\(appName)」的開關"
         case .korean: "2. 목록에서 「\(appName)」 스위치를 켭니다"
+        }
+    }
+
+    /// 権限誘導画面のステップ 2（macOS 27.3 以降「システムとアプリの保護の上書き」方式・アプリ名埋め込み）文言を生成する
+    /// - Parameter appName: アプリケーション表示名
+    /// - Returns: ローカライズ済み手順 2 文言
+    public func permissionGuideSystemProtectionStep2(appName: String) -> String {
+        switch language {
+        case .japanese: "2. 左下の「＋」ボタンをクリックし、「最近の要求」または「アプリを選択...」から「\(appName)」を選択します"
+        case .english: "2. Click the \"+\" button at the bottom left, then select \"\(appName)\" from \"Recent Requests\" or \"Choose App...\""
+        case .simplifiedChinese: "2. 点击左下角的「+」按钮，然后从「最近请求」或「选择 App...」中选择「\(appName)」"
+        case .traditionalChinese: "2. 點擊左下角的「+」按鈕，然後從「最近的要求」或「選擇 App...」中選擇「\(appName)」"
+        case .korean: "2. 왼쪽 하단의 「+」 버튼을 클릭한 다음 「최근 요청」 또는 「앱 선택...」에서 「\(appName)」을(를) 선택합니다"
         }
     }
 

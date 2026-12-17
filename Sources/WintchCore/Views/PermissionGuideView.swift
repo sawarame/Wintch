@@ -48,15 +48,10 @@ public struct PermissionGuideView: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Label(strings.permissionGuideStep1, systemImage: "1.circle.fill")
-                    .fixedSize(horizontal: false, vertical: true)
-                Label(
-                    appIdentity.accessibilitySwitchInstruction(in: viewModel.resolvedLanguage),
-                    systemImage: "2.circle.fill"
-                )
-                    .fixedSize(horizontal: false, vertical: true)
-                Label(strings.permissionGuideStep3, systemImage: "3.circle.fill")
-                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(viewModel.steps(for: appIdentity), id: \.number) { step in
+                    Label(step.text, systemImage: step.systemImage)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .font(.callout)
             .padding(14)
