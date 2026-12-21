@@ -482,26 +482,30 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
     /// 環状リング全体の末尾セクションがオーバースキャン削減されず `sections` 末尾に含まれているかどうか
     public let isLastRingCardIncluded: Bool
 
-    /// ビューポート上端を 0 としたときの `sections` 先頭カードの上端 Y 座標（候補 0 件時は nil）
+    /// ビューポート先頭端（縦は上端、横は左端）を 0 としたときの `sections` 先頭カードの開始座標（候補 0 件時は nil）
     public let firstCardTopY: CGFloat?
 
-    /// ビューポート上端を 0 としたときの `sections` 末尾カードの上端 Y 座標（候補 0 件時は nil）
+    /// ビューポート先頭端（縦は上端、横は左端）を 0 としたときの `sections` 末尾カードの開始座標（候補 0 件時は nil）
     public let lastCardTopY: CGFloat?
+
+    /// このドラムロールレイアウトが対象とするステージマネージャ配置位置（既定値は `.left`）
+    public let position: StageManagerPosition
 
     /// ドラムロールレイアウトモデルを初期化する
     /// - Parameters:
-    ///   - sections: 上から下への表示セクション一覧
-    ///   - totalContentHeight: 描画対象セクション全体の高さ（ポイント）
-    ///   - selectedCardCenterY: コンテンツ上端から選択中カード中心までの距離（ポイント）
-    ///   - viewportHeight: 選択中カード中心を縦中央に保つビューポート高さ（ポイント）
-    ///   - contentTopOffsetY: 選択中カード中心をビューポート縦中央へ合わせる上端オフセット（ポイント）
-    ///   - isOverflowingViewport: コンテンツがビューポート高さを超過している場合は true
+    ///   - sections: 先頭から末尾への表示セクション一覧
+    ///   - totalContentHeight: 描画対象セクション全体の主軸サイズ（縦配置は高さ、横配置は幅・ポイント）
+    ///   - selectedCardCenterY: コンテンツ先頭端から選択中カード中心までの主軸距離（ポイント）
+    ///   - viewportHeight: 選択中カード中心を主軸中央に保つビューポートサイズ（縦配置は高さ、横配置は幅・ポイント）
+    ///   - contentTopOffsetY: 選択中カード中心をビューポート主軸中央へ合わせる先頭オフセット（ポイント）
+    ///   - isOverflowingViewport: コンテンツがビューポートサイズを超過している場合は true
     ///   - forwardStepDistance: 次候補移動時のスライド距離（ポイント）
     ///   - backwardStepDistance: 前候補移動時のスライド距離（ポイント）
     ///   - isFirstRingCardIncluded: リング全体の先頭カードが `sections` に含まれている場合は true
     ///   - isLastRingCardIncluded: リング全体の末尾カードが `sections` に含まれている場合は true
-    ///   - firstCardTopY: ビューポート上端基準の先頭カード上端 Y 座標（ポイント）
-    ///   - lastCardTopY: ビューポート上端基準の末尾カード上端 Y 座標（ポイント）
+    ///   - firstCardTopY: ビューポート先頭端基準の先頭カード開始座標（ポイント）
+    ///   - lastCardTopY: ビューポート先頭端基準の末尾カード開始座標（ポイント）
+    ///   - position: 適用対象のステージマネージャ配置位置（既定値は `.left`）
     public init(
         sections: [SwitcherStageManagerSection],
         totalContentHeight: CGFloat,
@@ -514,7 +518,8 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
         isFirstRingCardIncluded: Bool = true,
         isLastRingCardIncluded: Bool = true,
         firstCardTopY: CGFloat? = nil,
-        lastCardTopY: CGFloat? = nil
+        lastCardTopY: CGFloat? = nil,
+        position: StageManagerPosition = .left
     ) {
         self.sections = sections
         self.totalContentHeight = totalContentHeight
@@ -528,6 +533,7 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
         self.isLastRingCardIncluded = isLastRingCardIncluded
         self.firstCardTopY = firstCardTopY
         self.lastCardTopY = lastCardTopY
+        self.position = position
     }
 
     /// 候補 0 件時の空ドラムロールレイアウト
@@ -543,7 +549,8 @@ public struct SwitcherStageManagerDrumRollLayout: Equatable, Sendable {
         isFirstRingCardIncluded: false,
         isLastRingCardIncluded: false,
         firstCardTopY: nil,
-        lastCardTopY: nil
+        lastCardTopY: nil,
+        position: .left
     )
 }
 
@@ -687,6 +694,62 @@ public struct SwitcherStageManagerContentLayoutMetrics: Equatable, Sendable {
     )
 }
 
+/// AppKit `NSScrollView` へ直接適用するプログラムスクロール要求の軸種別
+public enum StageManagerScrollAxis: Equatable, Sendable {
+    /// 横方向（X 軸）スクロール
+    case horizontal
+    /// 縦方向（Y 軸）スクロール
+    case vertical
+}
+
+/// AppKit `NSScrollView` の表示原点へ直接追従させるためのプログラムスクロール要求モデル
+public struct StageManagerScrollRequest: Equatable, Sendable {
+    /// 同一目標座標への再要求を区別するための単調増加トークン
+    public let token: Int
+    /// スクロール対象軸
+    public let axis: StageManagerScrollAxis
+    /// コンテンツ先頭端（左端または上端）からの正の目標スクロール距離（ポイント）
+    public let offsetFromStart: CGFloat
+    /// 滑らかなイージングアニメーションを適用する場合は true
+    public let animated: Bool
+
+    /// スクロール要求モデルを初期化する
+    /// - Parameters:
+    ///   - token: 要求を識別する単調増加トークン
+    ///   - axis: スクロール対象軸
+    ///   - offsetFromStart: 先頭端からの目標スクロール距離（ポイント）
+    ///   - animated: アニメーション付きでスクロールする場合は true
+    public init(
+        token: Int,
+        axis: StageManagerScrollAxis,
+        offsetFromStart: CGFloat,
+        animated: Bool
+    ) {
+        self.token = token
+        self.axis = axis
+        self.offsetFromStart = offsetFromStart
+        self.animated = animated
+    }
+}
+
+/// ステージマネージャ型検索ランチャーのオーバーレイスクロールインジケーター描画ジオメトリ
+public struct SwitcherStageManagerOverlayScrollIndicatorMetrics: Equatable, Sendable {
+    /// インジケーターのつまみ（サム）の長さ（ポイント）
+    public let thumbLength: CGFloat
+
+    /// トラック先頭端からのつまみ開始オフセット（ポイント）
+    public let thumbOffset: CGFloat
+
+    /// インジケーター描画ジオメトリを初期化する
+    /// - Parameters:
+    ///   - thumbLength: つまみの長さ（ポイント）
+    ///   - thumbOffset: トラック先頭端からのオフセット（ポイント）
+    public init(thumbLength: CGFloat, thumbOffset: CGFloat) {
+        self.thumbLength = thumbLength
+        self.thumbOffset = thumbOffset
+    }
+}
+
 /// ステージマネージャ型表示のセクション構築・スクロール先解決・高さ推定を行う純粋ビジネスロジック群
 public enum SwitcherStageManagerLayout {
     /// カード内プレビュー領域の固定最大高さ（ポイント）
@@ -716,6 +779,190 @@ public enum SwitcherStageManagerLayout {
     /// 1 ウィンドウカードあたりの基本高さ（プレビュー + 下部オーバーハング = 114pt）
     public static var cardBodyHeight: CGFloat {
         previewHeight + cardBottomOverhang
+    }
+
+    /// 横 1 列（上・下配置）における 1 ウィンドウカードあたりの基本横幅（ポイント）
+    public static let horizontalCardBodyWidth: CGFloat = 188
+
+    /// 横 1 列（上・下配置）におけるカード帯の固定高さ（画面端余白 14pt + グループ枠上下パディング 12pt + カード本体 114pt + 内側フェード余白 30pt = 170pt）
+    public static var horizontalStageBandHeight: CGFloat {
+        scrollLeadingPadding + groupInnerPadding * 2 + cardBodyHeight + scrollTrailingPadding
+    }
+
+    /// 横 1 列（上・下配置）の検索ランチャーにおける検索バー直結「アプリを起動」縦リストの最大高さ上限（ポイント・約 5 行分）
+    public static let maxHorizontalAppLaunchListHeight: CGFloat = 200
+
+    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リスト 1 行あたりの固定高さ（ポイント）
+    public static let horizontalAppLaunchRowHeight: CGFloat = 42
+
+    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リストの行間（ポイント）
+    public static let horizontalAppLaunchRowSpacing: CGFloat = 4
+
+    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リスト 1 行あたりの目安高さ（互換用）
+    public static var horizontalAppLaunchRowEstimatedHeight: CGFloat {
+        horizontalAppLaunchRowHeight
+    }
+
+    /// オーバーレイスクロールインジケーターの横幅（ポイント）
+    public static let overlayScrollIndicatorWidth: CGFloat = 3.5
+
+    /// オーバーレイスクロールインジケーターの最小つまみ長さ（ポイント）
+    public static let overlayScrollIndicatorMinThumbLength: CGFloat = 24
+
+    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リストのコンテンツ全高を算出する
+    /// - Parameter appCount: アプリ起動候補の件数
+    /// - Returns: 全行と行間を含むコンテンツ合計高さ（ポイント）
+    public static func horizontalAppLaunchListContentHeight(appCount: Int) -> CGFloat {
+        guard appCount > 0 else { return 0 }
+        return CGFloat(appCount) * horizontalAppLaunchRowHeight
+            + CGFloat(max(appCount - 1, 0)) * horizontalAppLaunchRowSpacing
+    }
+
+    /// 横 1 列（上・下配置）のウィンドウ帯で選択カード中心をビューポート中央へ収めるための目標スクロール X オフセット（正の値）を算出する
+    /// - Parameters:
+    ///   - cardCenterX: コンテンツ左端基準の選択カード中心 X 座標（ポイント）
+    ///   - viewportWidth: 横スクロール領域の可視横幅（ポイント）
+    ///   - contentWidth: 横スクロールコンテンツの全体横幅（ポイント）
+    /// - Returns: `[0, maxScrollX]` へクランプされた目標スクロール位置（ポイント）
+    public static func horizontalScrollTargetOffsetX(
+        cardCenterX: CGFloat,
+        viewportWidth: CGFloat,
+        contentWidth: CGFloat
+    ) -> CGFloat {
+        guard cardCenterX.isFinite,
+              viewportWidth.isFinite, viewportWidth > 0,
+              contentWidth.isFinite else {
+            return 0
+        }
+        let maxOffset = max(contentWidth - viewportWidth, 0)
+        guard maxOffset > 0 else { return 0 }
+        let idealOffset = cardCenterX - viewportWidth / 2.0
+        return min(max(idealOffset, 0), maxOffset)
+    }
+
+    /// 縦スクロールリストで選択行を可視領域内へ収めるための目標スクロール Y オフセット（上端 0 からの正の距離）を算出する
+    /// すでに可視領域内にある場合は現在位置を維持し、上側／下側へはみ出している場合のみ最小限に追従する
+    /// - Parameters:
+    ///   - itemMinY: コンテンツ上端基準の選択行上端 Y 座標（ポイント）
+    ///   - itemHeight: 選択行の高さ（ポイント）
+    ///   - currentOffsetY: 現在のスクロール量（上端 0 からの正の距離、ポイント）
+    ///   - viewportHeight: スクロール領域の可視高さ（ポイント）
+    ///   - contentHeight: コンテンツ全体の高さ（ポイント）
+    ///   - edgeMargin: 上下端のソフトフェード等を避けるための追加余白（ポイント・既定値 4）
+    /// - Returns: `[0, maxScrollY]` へクランプされた目標スクロール位置（ポイント）
+    public static func verticalScrollTargetOffsetY(
+        itemMinY: CGFloat,
+        itemHeight: CGFloat,
+        currentOffsetY: CGFloat,
+        viewportHeight: CGFloat,
+        contentHeight: CGFloat,
+        edgeMargin: CGFloat = 4
+    ) -> CGFloat {
+        guard itemMinY.isFinite,
+              itemHeight.isFinite, itemHeight > 0,
+              currentOffsetY.isFinite,
+              viewportHeight.isFinite, viewportHeight > 0,
+              contentHeight.isFinite else {
+            return 0
+        }
+        let maxOffset = max(contentHeight - viewportHeight, 0)
+        guard maxOffset > 0 else { return 0 }
+
+        let safeCurrent = min(max(currentOffsetY, 0), maxOffset)
+        let safeMargin = edgeMargin.isFinite ? max(edgeMargin, 0) : 0
+        let itemMaxY = itemMinY + itemHeight
+
+        let visibleTop = safeCurrent + safeMargin
+        let visibleBottom = safeCurrent + viewportHeight - safeMargin
+
+        if itemMinY < visibleTop {
+            return min(max(itemMinY - safeMargin, 0), maxOffset)
+        }
+        if itemMaxY > visibleBottom {
+            return min(max(itemMaxY + safeMargin - viewportHeight, 0), maxOffset)
+        }
+        return safeCurrent
+    }
+
+    /// スクロール量・可視サイズ・全体サイズから極細オーバーレイスクロールインジケーターの描画ジオメトリを算出する
+    /// - Parameters:
+    ///   - scrollOrigin: ビューポート基準のスクロールオフセット（先頭 0、進行方向へ負の値）
+    ///   - viewportExtent: 可視領域サイズ（ポイント）
+    ///   - contentExtent: コンテンツ全体サイズ（ポイント）
+    ///   - trackLength: インジケーターを描画可能なトラック長さ（ポイント）
+    ///   - minThumbLength: つまみの最小長さ（ポイント）
+    /// - Returns: スクロール可能な場合はインジケータージオメトリ、スクロール不要時は nil
+    public static func overlayScrollIndicatorMetrics(
+        scrollOrigin: CGFloat,
+        viewportExtent: CGFloat,
+        contentExtent: CGFloat,
+        trackLength: CGFloat,
+        minThumbLength: CGFloat = overlayScrollIndicatorMinThumbLength
+    ) -> SwitcherStageManagerOverlayScrollIndicatorMetrics? {
+        guard scrollOrigin.isFinite,
+              viewportExtent.isFinite, viewportExtent > 0,
+              contentExtent.isFinite, contentExtent > viewportExtent + 0.5,
+              trackLength.isFinite, trackLength > 0 else {
+            return nil
+        }
+
+        let ratio = min(max(viewportExtent / contentExtent, 0), 1)
+        let safeMinThumb = min(max(minThumbLength, 8), trackLength)
+        let thumbLength = min(max((trackLength * ratio).rounded(), safeMinThumb), trackLength)
+        let maxScroll = max(contentExtent - viewportExtent, 1)
+        let scrolledDistance = min(max(-scrollOrigin, 0), maxScroll)
+        let progress = scrolledDistance / maxScroll
+        let thumbOffset = (trackLength - thumbLength) * progress
+        return SwitcherStageManagerOverlayScrollIndicatorMetrics(
+            thumbLength: thumbLength,
+            thumbOffset: thumbOffset
+        )
+    }
+
+    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リストの最大スクロール高さを算出する
+    /// - Parameter availableScreenHeight: アクティブディスプレイの有効高さ（ポイント）
+    /// - Returns: 狭いディスプレイでも画面外へはみ出さないようクランプされた最大高さ（ポイント）
+    public static func maxHorizontalAppLaunchListHeight(availableScreenHeight: CGFloat) -> CGFloat {
+        guard availableScreenHeight.isFinite, availableScreenHeight > 0 else {
+            return maxHorizontalAppLaunchListHeight
+        }
+        let reserved = horizontalStageBandHeight + SwitcherPanelLayout.searchHeaderReservedHeight + 88
+        let usable = max(availableScreenHeight - reserved, 88)
+        return min(maxHorizontalAppLaunchListHeight, usable).rounded()
+    }
+
+    /// 横 1 列（上・下配置）のウィンドウセクション群に必要な厳密なコンテンツ横幅を算出する
+    /// - Parameter sections: 表示対象のウィンドウセクション一覧
+    /// - Returns: 左右余白とスペーシングを含む正確なコンテンツ横幅（候補 0 件時は 0）
+    public static func horizontalWindowSectionsContentWidth(
+        sections: [SwitcherStageManagerSection]
+    ) -> CGFloat {
+        guard !sections.isEmpty else { return 0 }
+        var totalWidth = scrollVerticalPadding * 2 + CGFloat(max(sections.count - 1, 0)) * sectionSpacing
+        for section in sections {
+            let cardsWidth = CGFloat(section.items.count) * horizontalCardBodyWidth
+                + CGFloat(max(section.items.count - 1, 0)) * groupCardSpacing
+            if section.isMultiWindowGroup {
+                totalWidth += cardsWidth + groupInnerPadding * 2
+            } else {
+                totalWidth += cardsWidth
+            }
+        }
+        return totalWidth
+    }
+
+    /// 配置位置に応じた 1 ウィンドウカードあたりの主軸サイズ（左・右配置は高さ 114pt、上・下配置は幅 188pt）を返す
+    /// - Parameter position: ステージマネージャ配置位置
+    /// - Returns: 主軸方向の 1 カードサイズ（ポイント）
+    public static func cardAxisExtent(for position: StageManagerPosition) -> CGFloat {
+        position.isHorizontal ? horizontalCardBodyWidth : cardBodyHeight
+    }
+
+    /// 配置位置に応じた単体カード同士の 1 ステップ基準移動距離（ポイント）を返す
+    /// - Parameter position: ステージマネージャ配置位置
+    /// - Returns: 1 ステップの基準移動距離（ポイント）
+    public static func defaultCardStepDistance(for position: StageManagerPosition) -> CGFloat {
+        cardAxisExtent(for: position) + sectionSpacing
     }
 
     /// 選択インジケーター領域が 1 ウィンドウカードスロットの上下に加える余白（左端バーのみのため 0pt）
@@ -842,6 +1089,53 @@ public enum SwitcherStageManagerLayout {
         return (availableScreenHeight / 2.0) - panelTopOffsetInScreen - safeViewportMinY
     }
 
+    /// アクティブディスプレイ有効領域の水平中央（画面中央）を、横スクロール領域左端を 0 とした座標系の消失点 X 座標へ変換する
+    /// 上・下配置の検索ランチャー（水平中央配置）において、画面全体の水平中央へ 3D パースを収束させるために使用する
+    /// - Parameters:
+    ///   - availableScreenWidth: アクティブディスプレイの有効横幅（ポイント）
+    ///   - panelWidth: パネル全体の現在の横幅（ポイント・0 以下の場合は利用可能幅全体とみなす）
+    ///   - scrollViewportMinXInPanel: パネル左端から横スクロール領域左端までの水平距離（ポイント）
+    /// - Returns: 横スクロール領域左端を 0 としたときの画面水平中央（共通消失点）の X 座標（ポイント・異常入力時は nil）
+    public static func screenCenteredVanishingPointX(
+        availableScreenWidth: CGFloat,
+        panelWidth: CGFloat,
+        scrollViewportMinXInPanel: CGFloat
+    ) -> CGFloat? {
+        guard availableScreenWidth.isFinite, availableScreenWidth > 0 else {
+            return nil
+        }
+
+        let resolvedPanelWidth: CGFloat
+        if panelWidth.isFinite, panelWidth > 0 {
+            resolvedPanelWidth = min(panelWidth, availableScreenWidth)
+        } else {
+            resolvedPanelWidth = availableScreenWidth
+        }
+
+        let panelLeftOffsetInScreen = max((availableScreenWidth - resolvedPanelWidth) / 2.0, 0)
+        let safeViewportMinX = scrollViewportMinXInPanel.isFinite ? max(scrollViewportMinXInPanel, 0) : 0
+        return (availableScreenWidth / 2.0) - panelLeftOffsetInScreen - safeViewportMinX
+    }
+
+    /// `NSScrollView` のドキュメント領域および可視領域から、ビューポート左端基準の横スクロールオフセット（先頭 0、右スクロールで負）を算出する
+    /// - Parameters:
+    ///   - documentBounds: `NSScrollView.documentView.bounds`
+    ///   - documentVisibleRect: `NSScrollView.documentVisibleRect`（ドキュメント座標系での可視矩形）
+    /// - Returns: ビューポート左端を 0 としたコンテンツ左端の水平オフセット（ポイント・異常入力時は 0）
+    public static func launcherScrollOriginX(
+        documentBounds: CGRect,
+        documentVisibleRect: CGRect
+    ) -> CGFloat {
+        guard documentBounds.minX.isFinite,
+              documentBounds.width.isFinite,
+              documentVisibleRect.minX.isFinite,
+              documentVisibleRect.width.isFinite else {
+            return 0
+        }
+        let scrolledDistance = documentVisibleRect.minX - documentBounds.minX
+        return scrolledDistance.isFinite ? -scrolledDistance : 0
+    }
+
     /// `NSScrollView` のドキュメント領域および可視領域から、ビューポート上端基準のスクロールオフセット（先頭 0、下スクロールで負）を算出する
     /// - Parameters:
     ///   - documentBounds: `NSScrollView.documentView.bounds`
@@ -958,6 +1252,93 @@ public enum SwitcherStageManagerLayout {
         let rotated = CATransform3DConcat(moveToOrigin, rotateY)
         let projected = CATransform3DConcat(rotated, perspective)
         return CATransform3DConcat(projected, moveBack)
+    }
+
+    /// 配置位置（上下左右 4 辺）に応じた共通消失点 1 点透視 3D 射影変換（`CATransform3D`）を生成する
+    /// - `.left`: 左辺回転軸・Y 軸 `+θ`（左辺が手前・右辺が奥、縦中央が共通消失点）
+    /// - `.right`: 右辺回転軸・Y 軸 `-θ`（右辺が手前・左辺が奥、縦中央が共通消失点）
+    /// - `.top`: 上辺回転軸・X 軸 `-θ`（上辺が手前・下辺が奥、横中央が共通消失点）
+    /// - `.bottom`: 下辺回転軸・X 軸 `+θ`（下辺が手前・上辺が奥、横中央が共通消失点）
+    /// - Parameters:
+    ///   - elementSize: 変換対象要素のローカル幅・高さ（ポイント）
+    ///   - elementCenterOnAxis: ビューポート先頭端を 0 とした対象要素の主軸中心座標（左右配置は Y、上下配置は X・ポイント）
+    ///   - viewportExtent: ビューポートまたは画面の主軸基準サイズ（左右配置は高さ、上下配置は幅・ポイント）
+    ///   - rotationDegrees: 3D 回転角度の大きさ（度・正の値を渡す）
+    ///   - position: ステージマネージャ配置位置
+    ///   - rotationAxisInset: 要素の画面端辺から共通回転軸までの内側オフセット（サムネイルは 0、グループ背面枠は `groupInnerPadding`）
+    ///   - cameraDistance: カメラから投影面までの焦点距離（ポイント）
+    ///   - vanishingPointOnAxis: 任意の共通消失点座標（ビューポート先頭端基準・nil の場合は `viewportExtent / 2.0`）
+    /// - Returns: SwiftUI `ProjectionTransform` へ直接適用可能な 3D 射影変換行列
+    public static func sharedVanishingPointTransform3D(
+        elementSize: CGSize,
+        elementCenterOnAxis: CGFloat,
+        viewportExtent: CGFloat,
+        rotationDegrees: Double,
+        position: StageManagerPosition,
+        rotationAxisInset: CGFloat = 0,
+        cameraDistance: CGFloat = sharedPerspectiveCameraDistance,
+        vanishingPointOnAxis: CGFloat? = nil
+    ) -> CATransform3D {
+        guard rotationDegrees.isFinite, abs(rotationDegrees) >= 0.001 else {
+            return CATransform3DIdentity
+        }
+
+        let clampedDegrees = min(
+            max(rotationDegrees, -sharedPerspectiveMaxRotationDegrees),
+            sharedPerspectiveMaxRotationDegrees
+        )
+        let safeWidth = (elementSize.width.isFinite && elementSize.width > 0) ? elementSize.width : 0
+        let safeHeight = (elementSize.height.isFinite && elementSize.height > 0) ? elementSize.height : 0
+        let safeCameraDistance = (cameraDistance.isFinite && cameraDistance > 0)
+            ? max(cameraDistance, 120)
+            : sharedPerspectiveCameraDistance
+        let rawInset = rotationAxisInset.isFinite ? rotationAxisInset : 0
+        let maxSafeAxisInset = min(sharedPerspectiveMaxAxisOffsetX, safeCameraDistance * 0.25)
+        let clampedInset = min(max(rawInset, 0), maxSafeAxisInset)
+
+        let delta = clampedVanishingPointOffsetY(
+            elementCenterY: elementCenterOnAxis,
+            viewportHeight: viewportExtent,
+            vanishingPointY: vanishingPointOnAxis
+        )
+        let radians = CGFloat(clampedDegrees * .pi / 180.0)
+
+        var perspective = CATransform3DIdentity
+        perspective.m34 = -1.0 / safeCameraDistance
+
+        switch position {
+        case .left:
+            let axisX = clampedInset
+            let localVanishingY = (safeHeight / 2.0) - delta
+            let moveToOrigin = CATransform3DMakeTranslation(-axisX, -localVanishingY, 0)
+            let rotateY = CATransform3DMakeRotation(radians, 0, 1, 0)
+            let moveBack = CATransform3DMakeTranslation(axisX, localVanishingY, 0)
+            return CATransform3DConcat(CATransform3DConcat(CATransform3DConcat(moveToOrigin, rotateY), perspective), moveBack)
+
+        case .right:
+            let axisX = max(safeWidth - clampedInset, 0)
+            let localVanishingY = (safeHeight / 2.0) - delta
+            let moveToOrigin = CATransform3DMakeTranslation(-axisX, -localVanishingY, 0)
+            let rotateY = CATransform3DMakeRotation(-radians, 0, 1, 0)
+            let moveBack = CATransform3DMakeTranslation(axisX, localVanishingY, 0)
+            return CATransform3DConcat(CATransform3DConcat(CATransform3DConcat(moveToOrigin, rotateY), perspective), moveBack)
+
+        case .top:
+            let axisY = clampedInset
+            let localVanishingX = (safeWidth / 2.0) - delta
+            let moveToOrigin = CATransform3DMakeTranslation(-localVanishingX, -axisY, 0)
+            let rotateX = CATransform3DMakeRotation(-radians, 1, 0, 0)
+            let moveBack = CATransform3DMakeTranslation(localVanishingX, axisY, 0)
+            return CATransform3DConcat(CATransform3DConcat(CATransform3DConcat(moveToOrigin, rotateX), perspective), moveBack)
+
+        case .bottom:
+            let axisY = max(safeHeight - clampedInset, 0)
+            let localVanishingX = (safeWidth / 2.0) - delta
+            let moveToOrigin = CATransform3DMakeTranslation(-localVanishingX, -axisY, 0)
+            let rotateX = CATransform3DMakeRotation(radians, 1, 0, 0)
+            let moveBack = CATransform3DMakeTranslation(localVanishingX, axisY, 0)
+            return CATransform3DConcat(CATransform3DConcat(CATransform3DConcat(moveToOrigin, rotateX), perspective), moveBack)
+        }
     }
 
     /// 2D ローカル座標上の点へ `CATransform3D` の透視射影（`z = 0`）を適用し、投影後の 2D 座標を返す
@@ -1122,43 +1503,53 @@ public enum SwitcherStageManagerLayout {
         return overhang + bottomPerspectiveSafetyMargin
     }
 
-    /// セクション配列から、各セクション（グループ背面枠）および各カードのコンテンツ上端基準 Y 座標を算出する
-    /// - Parameter sections: 上から下へ並ぶ表示セクション配列
-    /// - Returns: 各セクションのフレーム、各カードサムネイル下端 Y 座標、および統一インデックス別カード中心 Y 座標の辞書
+    /// セクション配列から、各セクション（グループ背面枠）および各カードのコンテンツ先頭端基準主軸座標を算出する
+    /// - Parameters:
+    ///   - sections: 先頭から末尾へ並ぶ表示セクション配列
+    ///   - position: ステージマネージャ配置位置（既定値は `.left`）
+    /// - Returns: 各セクションのフレーム、各カードサムネイル基準座標、および統一インデックス別カード中心座標の辞書
     public static func contentLayoutMetrics(
-        for sections: [SwitcherStageManagerSection]
+        for sections: [SwitcherStageManagerSection],
+        position: StageManagerPosition = .left
     ) -> SwitcherStageManagerContentLayoutMetrics {
         guard !sections.isEmpty else { return .empty }
 
+        let cardExtent = cardAxisExtent(for: position)
+        let isHorizontal = position.isHorizontal
         var sectionFramesByID: [String: SwitcherStageManagerContentLayoutMetrics.SectionFrame] = [:]
         sectionFramesByID.reserveCapacity(sections.count)
         var thumbnailBottomYByCardID: [String: CGFloat] = [:]
         var cardCenterYByIndex: [Int: CGFloat] = [:]
-        var currentY: CGFloat = 0
+        var currentPos: CGFloat = 0
 
         for (sectionIndex, section) in sections.enumerated() {
             if sectionIndex > 0 {
-                currentY += sectionSpacing
+                currentPos += sectionSpacing
             }
-            let sectionMinY = currentY
+            let sectionMin = currentPos
             if section.isMultiWindowGroup {
-                currentY += groupInnerPadding
+                currentPos += groupInnerPadding
             }
             for (itemOffset, item) in section.items.enumerated() {
                 if itemOffset > 0 {
-                    currentY += groupCardSpacing
+                    currentPos += groupCardSpacing
                 }
-                // カード本体は下端揃えで下部オーバーハング分を空けてサムネイルを配置するため、サムネイル下端は cardMinY + previewHeight
-                thumbnailBottomYByCardID[item.id] = currentY + previewHeight
-                cardCenterYByIndex[item.index] = currentY + cardBodyHeight / 2.0
-                currentY += cardBodyHeight
+                if isHorizontal {
+                    // 横配置ではカード中心 X 座標を保持する
+                    thumbnailBottomYByCardID[item.id] = currentPos + cardExtent / 2.0
+                } else {
+                    // 縦配置ではカード本体が下端揃えで下部オーバーハング分を空けるため、サムネイル下端は cardMinY + previewHeight
+                    thumbnailBottomYByCardID[item.id] = currentPos + previewHeight
+                }
+                cardCenterYByIndex[item.index] = currentPos + cardExtent / 2.0
+                currentPos += cardExtent
             }
             if section.isMultiWindowGroup {
-                currentY += groupInnerPadding
+                currentPos += groupInnerPadding
             }
             sectionFramesByID[section.id] = SwitcherStageManagerContentLayoutMetrics.SectionFrame(
-                minY: sectionMinY,
-                height: currentY - sectionMinY
+                minY: sectionMin,
+                height: currentPos - sectionMin
             )
         }
 
@@ -1166,13 +1557,13 @@ public enum SwitcherStageManagerLayout {
             sectionFramesByID: sectionFramesByID,
             thumbnailBottomYByCardID: thumbnailBottomYByCardID,
             cardCenterYByIndex: cardCenterYByIndex,
-            totalHeight: currentY
+            totalHeight: currentPos
         )
     }
 
-    /// 通常スイッチャー（ドラムロール式）でビューポート縦中央へ固定表示するスポットライト横帯ジオメトリを算出する
+    /// 通常スイッチャー（ドラムロール式）でビューポート主軸中央へ固定表示するスポットライトジオメトリを算出する
     /// - Parameter layout: 計算済みのドラムロールレイアウト
-    /// - Returns: 候補が 1 件以上ある場合は縦中央固定の横帯ジオメトリ、候補 0 件または異常高さ時は nil
+    /// - Returns: 候補が 1 件以上ある場合は主軸中央固定のジオメトリ、候補 0 件または異常サイズ時は nil
     public static func drumRollSpotlightGeometry(
         for layout: SwitcherStageManagerDrumRollLayout
     ) -> SwitcherStageManagerSpotlightGeometry? {
@@ -1181,9 +1572,10 @@ public enum SwitcherStageManagerLayout {
               layout.sections.contains(where: { !$0.items.isEmpty }) else {
             return nil
         }
+        let slotExtent = layout.position.isHorizontal ? horizontalCardBodyWidth : spotlightHeight
         return SwitcherStageManagerSpotlightGeometry(
             centerY: layout.viewportHeight / 2.0,
-            height: spotlightHeight
+            height: slotExtent
         )
     }
 
@@ -1235,33 +1627,36 @@ public enum SwitcherStageManagerLayout {
         )
     }
 
-    /// 検索ランチャー（スクロール式）で選択中ウィンドウカードの Y 位置へ追従するスポットライト横帯ジオメトリを算出する
-    /// ウィンドウ候補が 0 件の場合や、下部「アプリを起動」候補行の統一インデックスを選択中の場合は nil（非表示）を返す
+    /// 検索ランチャー（スクロール式）で選択中ウィンドウカードの主軸位置へ追従するスポットライトジオメトリを算出する
+    /// ウィンドウ候補が 0 件の場合や、アプリ起動候補行の統一インデックスを選択中の場合は nil（非表示）を返す
     /// - Parameters:
     ///   - sections: 表示対象のウィンドウセクション配列
     ///   - selectedIndex: 現在の統一選択インデックス
-    ///   - contentOriginY: 基準座標系におけるセクション一覧上端の Y 座標（既定は `scrollVerticalPadding`）
+    ///   - contentOriginY: 基準座標系におけるセクション一覧先頭端の座標（既定は `scrollVerticalPadding`）
     ///   - layoutMetrics: 事前計算済みのコンテンツレイアウト座標（省略時は内部で算出）
-    /// - Returns: ウィンドウ候補選択時は 1 カード分の横帯ジオメトリ、非表示条件に該当する場合は nil
+    ///   - position: ステージマネージャ配置位置（既定値は `.left`）
+    /// - Returns: ウィンドウ候補選択時は 1 カード分のジオメトリ、非表示条件に該当する場合は nil
     public static func launcherSpotlightGeometry(
         sections: [SwitcherStageManagerSection],
         selectedIndex: Int,
         contentOriginY: CGFloat = scrollVerticalPadding,
-        layoutMetrics: SwitcherStageManagerContentLayoutMetrics? = nil
+        layoutMetrics: SwitcherStageManagerContentLayoutMetrics? = nil,
+        position: StageManagerPosition = .left
     ) -> SwitcherStageManagerSpotlightGeometry? {
         guard !sections.isEmpty,
               selectedIndex >= 0,
               contentOriginY.isFinite else {
             return nil
         }
-        let metrics = layoutMetrics ?? contentLayoutMetrics(for: sections)
-        guard let cardCenterY = metrics.cardCenterYByIndex[selectedIndex],
-              cardCenterY.isFinite else {
+        let metrics = layoutMetrics ?? contentLayoutMetrics(for: sections, position: position)
+        guard let cardCenter = metrics.cardCenterYByIndex[selectedIndex],
+              cardCenter.isFinite else {
             return nil
         }
+        let slotExtent = position.isHorizontal ? horizontalCardBodyWidth : spotlightHeight
         return SwitcherStageManagerSpotlightGeometry(
-            centerY: contentOriginY + cardCenterY,
-            height: spotlightHeight
+            centerY: contentOriginY + cardCenter,
+            height: slotExtent
         )
     }
 
@@ -1476,8 +1871,9 @@ public enum SwitcherStageManagerLayout {
             )
         }
 
-        // 超過時は中央選択カード領域を侵食しない上限内で上下同一幅の広幅ソフトフェード帯を確保する
-        let maxSafeHalfBand = max((layout.viewportHeight - cardBodyHeight) / 2.0, 0)
+        // 超過時は中央選択カード領域を侵食しない上限内で両端同一幅の広幅ソフトフェード帯を確保する
+        let cardExtent = cardAxisExtent(for: layout.position)
+        let maxSafeHalfBand = max((layout.viewportHeight - cardExtent) / 2.0, 0)
         let bandHeight = min(
             drumRollEdgeFadeBandHeight,
             layout.viewportHeight * CGFloat(drumRollMaxOverflowEdgeFadeFraction),
@@ -1578,22 +1974,24 @@ public enum SwitcherStageManagerLayout {
         return stops
     }
 
-    /// 指定カードの上下端フェード帯への進入度（0.0 = 完全不透明ゾーン内、1.0 = 完全透明境界到達・外側）を算出する
+    /// 指定カードの両端フェード帯への進入度（0.0 = 完全不透明ゾーン内、1.0 = 完全透明境界到達・外側）を算出する
     /// - Parameters:
-    ///   - cardTopY: ビューポート上端基準のカード上端 Y 座標（ポイント）
+    ///   - cardTopY: ビューポート先頭端基準のカード開始座標（ポイント）
     ///   - fadeGeometry: 適用中のソフトフェード帯ジオメトリ
+    ///   - cardExtent: 1 カードの主軸サイズ（既定値は `cardBodyHeight`）
     /// - Returns: フェード帯への進入度（0.0〜1.0）
     public static func drumRollEdgePenetration(
         cardTopY: CGFloat,
-        fadeGeometry: SwitcherStageManagerDrumRollFadeGeometry
+        fadeGeometry: SwitcherStageManagerDrumRollFadeGeometry,
+        cardExtent: CGFloat = cardBodyHeight
     ) -> CGFloat {
         guard fadeGeometry.hasFade, cardTopY.isFinite else { return 0 }
-        let cardBottomY = cardTopY + cardBodyHeight
+        let cardBottomY = cardTopY + cardExtent
         if cardBottomY <= fadeGeometry.topTransparentY || cardTopY >= fadeGeometry.bottomTransparentY {
             return 1.0
         }
 
-        let cardMidY = cardTopY + cardBodyHeight / 2.0
+        let cardMidY = cardTopY + cardExtent / 2.0
         let topPenetration: CGFloat
         if fadeGeometry.topFadeBandHeight > 0.001, cardMidY < fadeGeometry.topOpaqueY {
             topPenetration = min(max((fadeGeometry.topOpaqueY - cardMidY) / fadeGeometry.topFadeBandHeight, 0), 1)
@@ -1611,19 +2009,21 @@ public enum SwitcherStageManagerLayout {
         return max(topPenetration, bottomPenetration)
     }
 
-    /// ドラムロールのセクション内通常カードについて、超過時の上下端通過に伴う端縮小エフェクトを算出する
+    /// ドラムロールのセクション内通常カードについて、超過時の両端通過に伴う端縮小エフェクトを算出する
     /// 静止中（`startSlideOffset == 0`）および Reduce Motion ON 時、ならびに内側移動カードは `.none`（等倍 1.0）を返す
     /// - Parameters:
-    ///   - baseCardTopY: 移動完了時（静止時）のビューポート上端基準カード上端 Y 座標（ポイント）
+    ///   - baseCardTopY: 移動完了時（静止時）のビューポート先頭端基準カード開始座標（ポイント）
     ///   - startSlideOffset: 現在進行中スライドの開始オフセット（次へ: 正、前へ: 負、静止時は 0）
     ///   - fadeGeometry: 適用中のソフトフェード帯ジオメトリ
     ///   - reduceMotion: OS の「視差効果を減らす」設定が有効かどうか
+    ///   - cardExtent: 1 カードの主軸サイズ（既定値は `cardBodyHeight`）
     /// - Returns: カードへ適用する端縮小エフェクト（時間ベース個別不透明度は常に false とし空間マスクへ委ねる）
     public static func drumRollSectionCardEdgeEffect(
         baseCardTopY: CGFloat,
         startSlideOffset: CGFloat,
         fadeGeometry: SwitcherStageManagerDrumRollFadeGeometry,
-        reduceMotion: Bool = false
+        reduceMotion: Bool = false,
+        cardExtent: CGFloat = cardBodyHeight
     ) -> SwitcherStageManagerDrumRollCardEdgeEffect {
         guard !reduceMotion,
               fadeGeometry.hasFade,
@@ -1635,12 +2035,12 @@ public enum SwitcherStageManagerLayout {
 
         let startTopY = baseCardTopY + startSlideOffset
         let endTopY = baseCardTopY
-        let startBottomY = startTopY + cardBodyHeight
-        let endBottomY = endTopY + cardBodyHeight
+        let startBottomY = startTopY + cardExtent
+        let endBottomY = endTopY + cardExtent
         let clearance = drumRollSpatialMaskClearanceMargin
 
         if startSlideOffset > 0 {
-            // 上方向スライド（次へ）: 上端から透明境界外へ抜け切る退場カード
+            // 次へスライド（縦は上、横は左）: 先頭端から透明境界外へ抜け切る退場カード
             if startBottomY > fadeGeometry.topTransparentY,
                endBottomY <= fadeGeometry.topTransparentY + clearance {
                 return SwitcherStageManagerDrumRollCardEdgeEffect(
@@ -1649,7 +2049,7 @@ public enum SwitcherStageManagerLayout {
                     scaleIntensity: 1.0
                 )
             }
-            // 下端の透明境界外から可視領域へ入ってくる登場カード
+            // 末尾端の透明境界外から可視領域へ入ってくる登場カード
             if startTopY >= fadeGeometry.bottomTransparentY - clearance,
                endTopY < fadeGeometry.bottomTransparentY {
                 return SwitcherStageManagerDrumRollCardEdgeEffect(
@@ -1658,10 +2058,10 @@ public enum SwitcherStageManagerLayout {
                     scaleIntensity: 1.0
                 )
             }
-            // 下端フェード帯の途中から内側へ入ってくるカードは進入度に応じた穏やかな復元を行う
-            let startPenetration = drumRollEdgePenetration(cardTopY: startTopY, fadeGeometry: fadeGeometry)
-            let endPenetration = drumRollEdgePenetration(cardTopY: endTopY, fadeGeometry: fadeGeometry)
-            if startTopY > fadeGeometry.bottomOpaqueY - cardBodyHeight / 2.0,
+            // 末尾端フェード帯の途中から内側へ入ってくるカードは進入度に応じた穏やかな復元を行う
+            let startPenetration = drumRollEdgePenetration(cardTopY: startTopY, fadeGeometry: fadeGeometry, cardExtent: cardExtent)
+            let endPenetration = drumRollEdgePenetration(cardTopY: endTopY, fadeGeometry: fadeGeometry, cardExtent: cardExtent)
+            if startTopY > fadeGeometry.bottomOpaqueY - cardExtent / 2.0,
                startPenetration > 0.01,
                endPenetration < startPenetration {
                 return SwitcherStageManagerDrumRollCardEdgeEffect(
@@ -1671,7 +2071,7 @@ public enum SwitcherStageManagerLayout {
                 )
             }
         } else {
-            // 下方向スライド（前へ）: 下端から透明境界外へ抜け切る退場カード
+            // 前へスライド（縦は下、横は右）: 末尾端から透明境界外へ抜け切る退場カード
             if startTopY < fadeGeometry.bottomTransparentY,
                endTopY >= fadeGeometry.bottomTransparentY - clearance {
                 return SwitcherStageManagerDrumRollCardEdgeEffect(
@@ -1680,7 +2080,7 @@ public enum SwitcherStageManagerLayout {
                     scaleIntensity: 1.0
                 )
             }
-            // 上端の透明境界外から可視領域へ入ってくる登場カード
+            // 先頭端の透明境界外から可視領域へ入ってくる登場カード
             if startBottomY <= fadeGeometry.topTransparentY + clearance,
                endBottomY > fadeGeometry.topTransparentY {
                 return SwitcherStageManagerDrumRollCardEdgeEffect(
@@ -1689,10 +2089,10 @@ public enum SwitcherStageManagerLayout {
                     scaleIntensity: 1.0
                 )
             }
-            // 上端フェード帯の途中から内側へ入ってくるカードは進入度に応じた穏やかな復元を行う
-            let startPenetration = drumRollEdgePenetration(cardTopY: startTopY, fadeGeometry: fadeGeometry)
-            let endPenetration = drumRollEdgePenetration(cardTopY: endTopY, fadeGeometry: fadeGeometry)
-            if startBottomY < fadeGeometry.topOpaqueY + cardBodyHeight / 2.0,
+            // 先頭端フェード帯の途中から内側へ入ってくるカードは進入度に応じた穏やかな復元を行う
+            let startPenetration = drumRollEdgePenetration(cardTopY: startTopY, fadeGeometry: fadeGeometry, cardExtent: cardExtent)
+            let endPenetration = drumRollEdgePenetration(cardTopY: endTopY, fadeGeometry: fadeGeometry, cardExtent: cardExtent)
+            if startBottomY < fadeGeometry.topOpaqueY + cardExtent / 2.0,
                startPenetration > 0.01,
                endPenetration < startPenetration {
                 return SwitcherStageManagerDrumRollCardEdgeEffect(
@@ -1757,6 +2157,8 @@ public enum SwitcherStageManagerLayout {
             return nil
         }
 
+        let position = nextLayout.position
+        let cardExtent = cardAxisExtent(for: position)
         let previousFade = drumRollFadeGeometry(for: previousLayout)
         let nextFade = drumRollFadeGeometry(for: nextLayout)
         let previousVisibleTop = previousFade.hasFade ? previousFade.topTransparentY : 0
@@ -1778,32 +2180,32 @@ public enum SwitcherStageManagerLayout {
         var usesEnteringOpacity = false
 
         if direction > 0 {
-            // 次へ（上方向スライド）: 直前のリング先頭カードが可視領域内に見えていた場合は上端へ一時退場させる
+            // 次へスライド（縦は上、横は左）: 直前のリング先頭カードが可視領域内に見えていた場合は先頭端へ一時退場させる
             if previousLayout.isFirstRingCardIncluded,
                let firstSection = previousLayout.sections.first,
                let firstItem = firstSection.items.first,
                let firstCardTopY = previousLayout.firstCardTopY {
                 let visualY = firstCardTopY + previousSlideOffset
-                let isVisibleBeforeMove = (visualY + cardBodyHeight) > previousVisibleTop && visualY < previousVisibleBottom
+                let isVisibleBeforeMove = (visualY + cardExtent) > previousVisibleTop && visualY < previousVisibleBottom
                 if isVisibleBeforeMove {
                     let targetY = visualY - resolvedSlideOffset
                     exitingCard = firstItem
-                    exitingPresentation = cardPresentation(in: firstSection, itemOffset: 0)
+                    exitingPresentation = cardPresentation(in: firstSection, itemOffset: 0, position: position)
                     exitingTargetY = targetY
                     // 移動完了時点で空間マスクの完全透明境界より外へ抜け切る場合は個別不透明度を掛けず二重フェードを防ぐ
                     let clearedBySpatialMask = previousFade.hasFade
-                        && (targetY + cardBodyHeight) <= (previousFade.topTransparentY + clearance)
+                        && (targetY + cardExtent) <= (previousFade.topTransparentY + clearance)
                     usesExitingOpacity = !clearedBySpatialMask
                 }
             }
 
-            // 反対側（下端）へ新しく回り込んだリング末尾カードが可視領域内に見えている場合、
+            // 反対側（末尾端）へ新しく回り込んだリング末尾カードが可視領域内に見えている場合、
             // 空間マスクの外側から出発して空間マスクのみで現れる超過端を除き、個別フェードイン対象とする
             if nextLayout.isLastRingCardIncluded,
                let lastSection = nextLayout.sections.last,
                let lastItem = lastSection.items.last,
                let lastCardTopY = nextLayout.lastCardTopY {
-                let isVisibleAfterMove = (lastCardTopY + cardBodyHeight) > nextVisibleTop && lastCardTopY < nextVisibleBottom
+                let isVisibleAfterMove = (lastCardTopY + cardExtent) > nextVisibleTop && lastCardTopY < nextVisibleBottom
                 if isVisibleAfterMove {
                     let enteringStartY = lastCardTopY + resolvedSlideOffset
                     let startsOutsideSpatialMask = nextFade.hasFade
@@ -1813,7 +2215,8 @@ public enum SwitcherStageManagerLayout {
                         enteringCard = lastItem
                         enteringPresentation = cardPresentation(
                             in: lastSection,
-                            itemOffset: max(lastSection.items.count - 1, 0)
+                            itemOffset: max(lastSection.items.count - 1, 0),
+                            position: position
                         )
                         enteringTargetY = lastCardTopY
                         usesEnteringOpacity = true
@@ -1821,19 +2224,20 @@ public enum SwitcherStageManagerLayout {
                 }
             }
         } else {
-            // 前へ（下方向スライド）: 直前のリング末尾カードが可視領域内に見えていた場合は下端へ一時退場させる
+            // 前へスライド（縦は下、横は右）: 直前のリング末尾カードが可視領域内に見えていた場合は末尾端へ一時退場させる
             if previousLayout.isLastRingCardIncluded,
                let lastSection = previousLayout.sections.last,
                let lastItem = lastSection.items.last,
                let lastCardTopY = previousLayout.lastCardTopY {
                 let visualY = lastCardTopY + previousSlideOffset
-                let isVisibleBeforeMove = (visualY + cardBodyHeight) > previousVisibleTop && visualY < previousVisibleBottom
+                let isVisibleBeforeMove = (visualY + cardExtent) > previousVisibleTop && visualY < previousVisibleBottom
                 if isVisibleBeforeMove {
                     let targetY = visualY - resolvedSlideOffset
                     exitingCard = lastItem
                     exitingPresentation = cardPresentation(
                         in: lastSection,
-                        itemOffset: max(lastSection.items.count - 1, 0)
+                        itemOffset: max(lastSection.items.count - 1, 0),
+                        position: position
                     )
                     exitingTargetY = targetY
                     let clearedBySpatialMask = previousFade.hasFade
@@ -1842,21 +2246,21 @@ public enum SwitcherStageManagerLayout {
                 }
             }
 
-            // 反対側（上端）へ新しく回り込んだリング先頭カードが可視領域内に見えている場合、
+            // 反対側（先頭端）へ新しく回り込んだリング先頭カードが可視領域内に見えている場合、
             // 空間マスクの外側から出発して空間マスクのみで現れる超過端を除き、個別フェードイン対象とする
             if nextLayout.isFirstRingCardIncluded,
                let firstSection = nextLayout.sections.first,
                let firstItem = firstSection.items.first,
                let firstCardTopY = nextLayout.firstCardTopY {
-                let isVisibleAfterMove = (firstCardTopY + cardBodyHeight) > nextVisibleTop && firstCardTopY < nextVisibleBottom
+                let isVisibleAfterMove = (firstCardTopY + cardExtent) > nextVisibleTop && firstCardTopY < nextVisibleBottom
                 if isVisibleAfterMove {
                     let enteringStartY = firstCardTopY + resolvedSlideOffset
                     let startsOutsideSpatialMask = nextFade.hasFade
-                        && (enteringStartY + cardBodyHeight) <= (nextFade.topTransparentY + clearance)
+                        && (enteringStartY + cardExtent) <= (nextFade.topTransparentY + clearance)
                     if !startsOutsideSpatialMask {
                         enteringWindowID = firstItem.result.entry.id
                         enteringCard = firstItem
-                        enteringPresentation = cardPresentation(in: firstSection, itemOffset: 0)
+                        enteringPresentation = cardPresentation(in: firstSection, itemOffset: 0, position: position)
                         enteringTargetY = firstCardTopY
                         usesEnteringOpacity = true
                     }
@@ -1882,15 +2286,23 @@ public enum SwitcherStageManagerLayout {
         )
     }
 
-    /// パネル横幅およびグループ所属有無から、カード内サムネイルが使用可能な最大横幅を算出する
+    /// パネル横幅・グループ所属有無・配置位置から、カード内サムネイルが使用可能な最大横幅を算出する
     /// - Parameters:
-    ///   - panelWidth: ステージマネージャ型左サイドパネルの横幅（ポイント）
+    ///   - panelWidth: ステージマネージャ型サイドパネルの横幅（ポイント）
     ///   - isMultiWindowGroup: 複数ウィンドウグループ背面枠内のカードかどうか
+    ///   - position: ステージマネージャ配置位置（既定値は `.left`）
     /// - Returns: サムネイル描画に利用可能な最大横幅（ポイント）
     public static func maxPreviewWidth(
         panelWidth: CGFloat,
-        isMultiWindowGroup: Bool
+        isMultiWindowGroup: Bool,
+        position: StageManagerPosition = .left
     ) -> CGFloat {
+        if position.isHorizontal {
+            if isMultiWindowGroup {
+                return max(horizontalCardBodyWidth, 64)
+            }
+            return max(horizontalCardBodyWidth - standaloneThumbnailLeadingPadding, 64)
+        }
         let contentWidth = max(panelWidth - scrollLeadingPadding - scrollTrailingPadding, 80)
         if isMultiWindowGroup {
             return max(contentWidth - groupInnerPadding * 2, 64)
@@ -1978,28 +2390,33 @@ public enum SwitcherStageManagerLayout {
         }
     }
 
-    /// セクション種別とセクション内位置から個別カードの表示ロール（個別アイコン有無・サムネイル左余白・タイトル回避インセット）を決定する
+    /// セクション種別・セクション内位置・配置位置から個別カードの表示ロール（個別アイコン有無・サムネイル余白・タイトル回避インセット）を決定する
     /// - Parameters:
     ///   - section: 対象カードが属するステージマネージャセクション
     ///   - itemOffset: セクション内での 0 始まりインデックス
+    ///   - position: ステージマネージャ配置位置（既定値は `.left`）
     /// - Returns: 個別カードに適用する表示ロール
     public static func cardPresentation(
         in section: SwitcherStageManagerSection,
-        itemOffset: Int
+        itemOffset: Int,
+        position: StageManagerPosition = .left
     ) -> SwitcherStageManagerCardPresentation {
         guard section.isMultiWindowGroup else {
-            // 単体ウィンドウおよびグルーピング OFF 時は各カード左下にアイコン＋通知バッジを表示する
+            // 単体ウィンドウおよびグルーピング OFF 時は各カード角にアイコン＋通知バッジを表示する
             return .standalone
         }
 
-        // 複数ウィンドウグループでは個別アイコンを省略し、グループ枠左下角の代表アイコンと重なる末尾カードのみタイトル開始位置を右へ避ける
-        let isTailCard = itemOffset == section.items.count - 1
+        // 複数ウィンドウグループでは個別アイコンを省略し、代表アプリアイコンと重なる位置のカードのみタイトル回避インセットを適用する
+        // 縦配置（左・右）ではグループ下端の末尾カード、横配置（上・下）ではグループ左下角に接する先頭カードが対象
+        let avoidsGroupIcon: Bool = position.isHorizontal
+            ? (itemOffset == 0)
+            : (itemOffset == section.items.count - 1)
         return SwitcherStageManagerCardPresentation(
             showsOverlayAppIcon: false,
             showsOverlayBadge: false,
             thumbnailLeadingPadding: 0,
-            titlePillLeadingInset: isTailCard ? groupedTailTitleLeadingInset : 0,
-            avoidsGroupOverlayIcon: isTailCard
+            titlePillLeadingInset: avoidsGroupIcon ? groupedTailTitleLeadingInset : 0,
+            avoidsGroupOverlayIcon: avoidsGroupIcon
         )
     }
 
@@ -2098,6 +2515,39 @@ public enum SwitcherStageManagerLayout {
         ) >= maxScrollHeight
     }
 
+    /// 横 1 列（上・下配置）のステージマネージャ型検索ランチャーのウィンドウカード列に必要な最小コンテンツ横幅を算出する
+    /// - Parameters:
+    ///   - sections: 表示対象のウィンドウセクション一覧
+    ///   - appLaunchCount: 互換引数（上・下配置ではアプリ起動候補を検索バー直結の縦リストへ分離するためウィンドウ列幅には含めない）
+    ///   - hasLaunchSectionHeader: 互換引数
+    /// - Returns: 左右余白とスペーシングを含むウィンドウカード列の横幅（ポイント）
+    public static func minimumHorizontalContentWidth(
+        sections: [SwitcherStageManagerSection],
+        appLaunchCount: Int = 0,
+        hasLaunchSectionHeader: Bool = false
+    ) -> CGFloat {
+        _ = (appLaunchCount, hasLaunchSectionHeader)
+        let width = horizontalWindowSectionsContentWidth(sections: sections)
+        return width > 0 ? width : (scrollVerticalPadding * 2)
+    }
+
+    /// 横 1 列（上・下配置）の検索ランチャーでウィンドウカード列が横スクロール可能か判定する
+    /// - Parameters:
+    ///   - sections: 表示対象のウィンドウセクション一覧
+    ///   - appLaunchCount: 互換引数
+    ///   - hasLaunchSectionHeader: 互換引数
+    ///   - maxScrollWidth: 横スクロール領域の最大横幅（ポイント）
+    /// - Returns: コンテンツ幅が最大横幅を超過して横スクロールが発生する場合は true
+    public static func shouldUseFixedMaxScrollWidth(
+        sections: [SwitcherStageManagerSection],
+        appLaunchCount: Int = 0,
+        hasLaunchSectionHeader: Bool = false,
+        maxScrollWidth: CGFloat
+    ) -> Bool {
+        guard maxScrollWidth > 0, !sections.isEmpty else { return false }
+        return horizontalWindowSectionsContentWidth(sections: sections) > maxScrollWidth + 0.5
+    }
+
     /// 選択中インデックスを中心として、重複なしで上から下へ展開した環状リングの元配列インデックス列を返す
     /// - Parameters:
     ///   - count: 全ウィンドウ候補件数
@@ -2126,16 +2576,36 @@ public enum SwitcherStageManagerLayout {
     ///   - windowResults: 表示順（グルーピング反映済み）のウィンドウ検索結果配列
     ///   - selectedIndex: 現在選択中の統一インデックス
     ///   - isGrouped: アプリグルーピングが有効かどうか
-    ///   - maxViewportHeight: ドラムロール領域に許容される最大高さ（ポイント）
-    /// - Returns: 描画用セクション・選択カード中心基準の対称ビューポート高さ・オフセット・ステップ距離を格納したレイアウトモデル
+    ///   - maxViewportHeight: ドラムロール領域に許容される主軸最大サイズ（縦配置は高さ、横配置は幅・ポイント）
+    ///   - position: ステージマネージャ配置位置（既定値は `.left`）
+    /// - Returns: 描画用セクション・選択カード中心基準の対称ビューポートサイズ・オフセット・ステップ距離を格納したレイアウトモデル
     public static func buildDrumRollLayout(
         windowResults: [WindowSearchResult],
         selectedIndex: Int,
         isGrouped: Bool,
-        maxViewportHeight: CGFloat
+        maxViewportHeight: CGFloat,
+        position: StageManagerPosition = .left
     ) -> SwitcherStageManagerDrumRollLayout {
-        guard !windowResults.isEmpty else { return .empty }
+        guard !windowResults.isEmpty else {
+            return SwitcherStageManagerDrumRollLayout(
+                sections: [],
+                totalContentHeight: 0,
+                selectedCardCenterY: 0,
+                viewportHeight: scrollVerticalPadding * 2,
+                contentTopOffsetY: 0,
+                isOverflowingViewport: false,
+                forwardStepDistance: defaultCardStepDistance(for: position),
+                backwardStepDistance: defaultCardStepDistance(for: position),
+                isFirstRingCardIncluded: false,
+                isLastRingCardIncluded: false,
+                firstCardTopY: nil,
+                lastCardTopY: nil,
+                position: position
+            )
+        }
 
+        let cardExtent = cardAxisExtent(for: position)
+        let defaultStep = defaultCardStepDistance(for: position)
         let count = windowResults.count
         let safeSelected = min(max(selectedIndex, 0), count - 1)
         let ringIndices = drumRollRingIndices(count: count, selectedIndex: safeSelected)
@@ -2148,12 +2618,12 @@ public enum SwitcherStageManagerLayout {
         )
         guard !fullSections.isEmpty else { return .empty }
 
-        // 全セクションおよび各カードの上端・中心 Y 座標を正確に計測する
+        // 全セクションおよび各カードの開始・中心主軸座標を正確に計測する
         var sectionBounds: [(minY: CGFloat, maxY: CGFloat)] = []
         sectionBounds.reserveCapacity(fullSections.count)
         var currentY: CGFloat = 0
         var flatPosition = 0
-        var selectedCardCenterY: CGFloat = cardBodyHeight / 2.0
+        var selectedCardCenterY: CGFloat = cardExtent / 2.0
         var previousCardCenterY: CGFloat?
         var nextCardCenterY: CGFloat?
         var selectedSectionIndex = 0
@@ -2170,7 +2640,7 @@ public enum SwitcherStageManagerLayout {
                 if itemOffset > 0 {
                     currentY += groupCardSpacing
                 }
-                let cardCenterY = currentY + cardBodyHeight / 2.0
+                let cardCenterY = currentY + cardExtent / 2.0
                 if flatPosition == selectedRingPosition {
                     selectedCardCenterY = cardCenterY
                     selectedSectionIndex = sectionIndex
@@ -2179,7 +2649,7 @@ public enum SwitcherStageManagerLayout {
                 } else if flatPosition == selectedRingPosition + 1 {
                     nextCardCenterY = cardCenterY
                 }
-                currentY += cardBodyHeight
+                currentY += cardExtent
                 flatPosition += 1
             }
             if section.isMultiWindowGroup {
@@ -2191,15 +2661,15 @@ public enum SwitcherStageManagerLayout {
         let fullTotalHeight = currentY
         let aboveCenterHeight = selectedCardCenterY
         let belowCenterHeight = max(fullTotalHeight - selectedCardCenterY, 0)
-        // 静止中の全カード列（＋基本上下余白）が最大ビューポート高さ内に収まるかで超過状態を判定する
+        // 静止中の全カード列（＋基本両端余白）が最大ビューポートサイズ内に収まるかで超過状態を判定する
         let maxSideContentHeight = max(aboveCenterHeight, belowCenterHeight)
         let baseRequiredHalfHeight = (maxSideContentHeight + scrollVerticalPadding).rounded()
         let baseViewportHeight = baseRequiredHalfHeight * 2.0
-        let safeMaxHeight = max(maxViewportHeight, cardBodyHeight)
+        let safeMaxHeight = max(maxViewportHeight, cardExtent)
         let isOverflowingViewport = baseViewportHeight > safeMaxHeight + 0.5
 
-        // 候補 2 枚以上の非超過時は、静止中カードを完全不透明ゾーンに保ったまま外側へ上下対称な透明フェード滑走路を確保し、
-        // 退場・登場カードが硬いクリップ境界にぶつかる前に滑らかに溶け切れるようにする（1 枚のみ時は最小高さを維持）
+        // 候補 2 枚以上の非超過時は、静止中カードを完全不透明ゾーンに保ったまま外側へ両端対称な透明フェード滑走路を確保し、
+        // 退場・登場カードが硬いクリップ境界にぶつかる前に滑らかに溶け切れるようにする（1 枚のみ時は最小サイズを維持）
         let viewportHeight: CGFloat
         if count <= 1 {
             viewportHeight = min(baseViewportHeight, safeMaxHeight).rounded()
@@ -2212,8 +2682,8 @@ public enum SwitcherStageManagerLayout {
 
         let rawForwardStep = previousCardCenterY.map { selectedCardCenterY - $0 }
         let rawBackwardStep = nextCardCenterY.map { $0 - selectedCardCenterY }
-        let forwardStepDistance = rawForwardStep ?? rawBackwardStep ?? defaultCardStepDistance
-        let backwardStepDistance = rawBackwardStep ?? rawForwardStep ?? defaultCardStepDistance
+        let forwardStepDistance = rawForwardStep ?? rawBackwardStep ?? defaultStep
+        let backwardStepDistance = rawBackwardStep ?? rawForwardStep ?? defaultStep
 
         let keptSections: [SwitcherStageManagerSection]
         let localSelectedCardCenterY: CGFloat
@@ -2223,7 +2693,7 @@ public enum SwitcherStageManagerLayout {
 
         if isOverflowingViewport {
             // ウィンドウ数が多い場合はビューポート外側のオーバースキャン範囲のみを保持し、グループ枠を途中で分断せずに描画負荷を抑える
-            let overscanHalfHeight = (viewportHeight / 2.0) + defaultCardStepDistance * 2.5
+            let overscanHalfHeight = (viewportHeight / 2.0) + defaultStep * 2.5
             let minKeepY = selectedCardCenterY - overscanHalfHeight
             let maxKeepY = selectedCardCenterY + overscanHalfHeight
 
@@ -2257,7 +2727,7 @@ public enum SwitcherStageManagerLayout {
         let lastCardTopY: CGFloat? = keptSections.last.map { lastSection in
             contentTopOffsetY + localTotalContentHeight
                 - (lastSection.isMultiWindowGroup ? groupInnerPadding : 0)
-                - cardBodyHeight
+                - cardExtent
         }
 
         return SwitcherStageManagerDrumRollLayout(
@@ -2272,7 +2742,8 @@ public enum SwitcherStageManagerLayout {
             isFirstRingCardIncluded: isFirstRingCardIncluded,
             isLastRingCardIncluded: isLastRingCardIncluded,
             firstCardTopY: firstCardTopY,
-            lastCardTopY: lastCardTopY
+            lastCardTopY: lastCardTopY,
+            position: position
         )
     }
 

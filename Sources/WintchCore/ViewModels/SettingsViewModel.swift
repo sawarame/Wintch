@@ -123,8 +123,14 @@ public final class SettingsViewModel {
     /// 通常スイッチャーの表示形式設定（リスト型／アイコン型／キャプチャ表示型）
     public private(set) var normalDisplayStyle: SwitcherDisplayStyle
 
-    /// 検索ランチャーの表示形式設定（リスト型／キャプチャ表示型）
+    /// 検索ランチャーの表示形式設定（リスト型／キャプチャ表示型／ステージマネージャ型）
     public private(set) var launcherDisplayStyle: LauncherDisplayStyle
+
+    /// 通常スイッチャーのステージマネージャ表示位置設定（初期値: .left）
+    public private(set) var normalStageManagerPosition: StageManagerPosition
+
+    /// 検索ランチャーのステージマネージャ表示位置設定（初期値: .left）
+    public private(set) var launcherStageManagerPosition: StageManagerPosition
 
     /// 通常スイッチャーでウィンドウをアプリごとにグルーピングするかどうか（初期値: true）
     public private(set) var isNormalSwitcherGroupedByApp: Bool
@@ -179,6 +185,12 @@ public final class SettingsViewModel {
 
     /// 検索ランチャーの表示形式が変更された際に上位コーディネーターへ通知するコールバック
     public var onLauncherDisplayStyleChanged: ((LauncherDisplayStyle) -> Void)?
+
+    /// 通常スイッチャーのステージマネージャ表示位置が変更された際に上位コーディネーターへ通知するコールバック
+    public var onNormalStageManagerPositionChanged: ((StageManagerPosition) -> Void)?
+
+    /// 検索ランチャーのステージマネージャ表示位置が変更された際に上位コーディネーターへ通知するコールバック
+    public var onLauncherStageManagerPositionChanged: ((StageManagerPosition) -> Void)?
 
     /// 通常スイッチャーのアプリグルーピング設定が変更された際に上位コーディネーターへ通知するコールバック
     public var onNormalSwitcherGroupingChanged: ((Bool) -> Void)?
@@ -274,6 +286,8 @@ public final class SettingsViewModel {
         let loadedLauncherStyle = preferencesStore.loadLauncherDisplayStyle()
         self.normalDisplayStyle = loadedStyle
         self.launcherDisplayStyle = loadedLauncherStyle
+        self.normalStageManagerPosition = preferencesStore.loadNormalStageManagerPosition()
+        self.launcherStageManagerPosition = preferencesStore.loadLauncherStageManagerPosition()
         self.isNormalSwitcherGroupedByApp = preferencesStore.loadGroupNormalSwitcherByApp()
         self.isDragTabSwitcherEnabled = preferencesStore.loadDragTabSwitcherEnabled()
         self.isLauncherGroupedByApp = preferencesStore.loadGroupLauncherByApp()
@@ -503,13 +517,31 @@ public final class SettingsViewModel {
     }
 
     /// 検索ランチャーの表示形式を変更して永続化し、関連ステータスを更新する
-    /// - Parameter style: 新しい表示形式（リスト型／キャプチャ表示型）
+    /// - Parameter style: 新しい表示形式（リスト型／キャプチャ表示型／ステージマネージャ型）
     public func updateLauncherDisplayStyle(_ style: LauncherDisplayStyle) {
         guard launcherDisplayStyle != style else { return }
         launcherDisplayStyle = style
         preferencesStore.saveLauncherDisplayStyle(style)
         syncScreenRecordingStatus()
         onLauncherDisplayStyleChanged?(style)
+    }
+
+    /// 通常スイッチャーのステージマネージャ表示位置を変更して永続化し、上位へ即時通知する
+    /// - Parameter position: 新しい表示位置（左／右／上／下）
+    public func updateNormalStageManagerPosition(_ position: StageManagerPosition) {
+        guard normalStageManagerPosition != position else { return }
+        normalStageManagerPosition = position
+        preferencesStore.saveNormalStageManagerPosition(position)
+        onNormalStageManagerPositionChanged?(position)
+    }
+
+    /// 検索ランチャーのステージマネージャ表示位置を変更して永続化し、上位へ即時通知する
+    /// - Parameter position: 新しい表示位置（左／右／上／下）
+    public func updateLauncherStageManagerPosition(_ position: StageManagerPosition) {
+        guard launcherStageManagerPosition != position else { return }
+        launcherStageManagerPosition = position
+        preferencesStore.saveLauncherStageManagerPosition(position)
+        onLauncherStageManagerPositionChanged?(position)
     }
 
     /// 通常スイッチャーのアプリグルーピング設定を変更して永続化し、上位へ即時通知する

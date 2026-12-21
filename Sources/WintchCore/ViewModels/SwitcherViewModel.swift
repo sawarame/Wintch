@@ -56,8 +56,26 @@ public final class SwitcherViewModel {
     /// 通常スイッチャーの現在の表示形式（リスト型／アイコン型／キャプチャ表示型）
     public private(set) var normalDisplayStyle: SwitcherDisplayStyle
 
-    /// 検索ランチャーの現在の表示形式（リスト型／キャプチャ表示型）
+    /// 検索ランチャーの現在の表示形式（リスト型／キャプチャ表示型／ステージマネージャ型）
     public private(set) var launcherDisplayStyle: LauncherDisplayStyle
+
+    /// 通常スイッチャーのステージマネージャ表示位置設定（左／右／上／下）
+    public private(set) var normalStageManagerPosition: StageManagerPosition
+
+    /// 検索ランチャーのステージマネージャ表示位置設定（左／右／上／下）
+    public private(set) var launcherStageManagerPosition: StageManagerPosition
+
+    /// 現在の表示モードで有効なステージマネージャ表示位置設定
+    public var activeStageManagerPosition: StageManagerPosition {
+        switch mode {
+        case .normal:
+            normalStageManagerPosition
+        case .launcher:
+            launcherStageManagerPosition
+        case .inactive:
+            .left
+        }
+    }
 
     /// 通常スイッチャーでウィンドウをアプリごとにグルーピングするかどうか
     public private(set) var isNormalSwitcherGroupedByApp: Bool
@@ -106,14 +124,15 @@ public final class SwitcherViewModel {
         mode == .normal && normalDisplayStyle.usesGridLayout
     }
 
-    /// 現在の表示モード・表示形式・グルーピング設定に応じたパネルの配置スタイル
-    /// 通常スイッチャーのアイコン型・キャプチャ表示型は画面中央、ステージマネージャ型は通常スイッチャーが左端中央・検索ランチャーが左端上寄せ、それ以外は上寄せ中央配置とする
+    /// 現在の表示モード・表示形式・グルーピング設定・ステージマネージャ配置位置に応じたパネルの配置スタイル
     public var panelVerticalPlacement: SwitcherPanelVerticalPlacement {
         SwitcherPanelLayout.verticalPlacement(
             mode: mode,
             normalDisplayStyle: normalDisplayStyle,
             launcherDisplayStyle: launcherDisplayStyle,
-            isNormalSwitcherGroupedByApp: isNormalSwitcherGroupedByApp
+            isNormalSwitcherGroupedByApp: isNormalSwitcherGroupedByApp,
+            normalStageManagerPosition: normalStageManagerPosition,
+            launcherStageManagerPosition: launcherStageManagerPosition
         )
     }
 
@@ -176,6 +195,30 @@ public final class SwitcherViewModel {
 
     /// ステージマネージャ型検索ランチャーのパネル全体実測高さ（ポイント）
     public private(set) var stageManagerLauncherPanelHeight: CGFloat = 0
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）の横スクロール左端 X 座標（ビューポート基準、初期値 0）
+    public private(set) var stageManagerLauncherScrollOriginX: CGFloat = 0
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）のスクロール領域実測ビューポート横幅（ポイント）
+    public private(set) var stageManagerLauncherViewportWidth: CGFloat = 0
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）のパネル左端から横スクロール領域左端までの実測 X 座標（ポイント）
+    public private(set) var stageManagerLauncherScrollViewportMinX: CGFloat = 0
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）のパネル全体実測横幅（ポイント）
+    public private(set) var stageManagerLauncherPanelWidth: CGFloat = 0
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）の検索バー直結「アプリを起動」縦リストのスクロール上端 Y 座標（先頭 0、下スクロールで負）
+    public private(set) var stageManagerHorizontalAppLaunchScrollOriginY: CGFloat = 0
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）の「アプリを起動」縦リストに対する AppKit 直接スクロール要求
+    public private(set) var stageManagerHorizontalAppLaunchScrollRequest: StageManagerScrollRequest?
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）の横ウィンドウ帯に対する AppKit 直接スクロール要求
+    public private(set) var stageManagerHorizontalWindowScrollRequest: StageManagerScrollRequest?
+
+    /// 直接スクロール要求の世代トークンカウンタ
+    @ObservationIgnored private var stageManagerDirectScrollToken: Int = 0
 
     /// 直前のドラムロールスライド開始時に適用したオフセット値（連続キー移動時の残り移動量引き継ぎおよび超過端通過判定に使用）
     public private(set) var drumRollSlideStartOffsetY: CGFloat = 0
@@ -406,6 +449,8 @@ public final class SwitcherViewModel {
     ///   - notificationBadgeProvider: アプリ通知バッジ取得サービス（省略時は未設定）
     ///   - normalDisplayStyle: 通常スイッチャーの初期表示形式
     ///   - launcherDisplayStyle: 検索ランチャーの初期表示形式
+    ///   - normalStageManagerPosition: 通常スイッチャーのステージマネージャ初期表示位置（既定値は `.left`）
+    ///   - launcherStageManagerPosition: 検索ランチャーのステージマネージャ初期表示位置（既定値は `.left`）
     ///   - isNormalSwitcherGroupedByApp: 通常スイッチャーの初期アプリグルーピング設定（既定値は true）
     ///   - isLauncherGroupedByApp: 検索ランチャーの初期アプリグルーピング設定（既定値は true）
     ///   - windowTitleTruncationMode: ウィンドウタイトルの初期省略位置設定（既定値は .middle）
@@ -432,6 +477,8 @@ public final class SwitcherViewModel {
         notificationBadgeProvider: (any AppNotificationBadgeProviding)? = nil,
         normalDisplayStyle: SwitcherDisplayStyle = .default,
         launcherDisplayStyle: LauncherDisplayStyle = .default,
+        normalStageManagerPosition: StageManagerPosition = .default,
+        launcherStageManagerPosition: StageManagerPosition = .default,
         isNormalSwitcherGroupedByApp: Bool = true,
         isLauncherGroupedByApp: Bool = true,
         windowTitleTruncationMode: WindowTitleTruncationMode = .default,
@@ -458,6 +505,8 @@ public final class SwitcherViewModel {
         self.notificationBadgeProvider = notificationBadgeProvider
         self.normalDisplayStyle = normalDisplayStyle
         self.launcherDisplayStyle = launcherDisplayStyle
+        self.normalStageManagerPosition = normalStageManagerPosition
+        self.launcherStageManagerPosition = launcherStageManagerPosition
         self.isNormalSwitcherGroupedByApp = isNormalSwitcherGroupedByApp
         self.isLauncherGroupedByApp = isLauncherGroupedByApp
         self.windowTitleTruncationMode = windowTitleTruncationMode
@@ -650,9 +699,94 @@ public final class SwitcherViewModel {
         stageManagerLauncherPanelHeight = height
     }
 
+    /// ステージマネージャ型検索ランチャー（上・下配置）の横スクロール左端 X 座標（ビューポート基準）を更新する
+    /// - Parameter originX: ビューポート左端を 0 としたコンテンツ左端の X 座標（ポイント）
+    public func updateStageManagerLauncherScrollOriginX(_ originX: CGFloat) {
+        guard originX.isFinite, abs(stageManagerLauncherScrollOriginX - originX) >= 0.25 else {
+            return
+        }
+        stageManagerLauncherScrollOriginX = originX
+    }
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）の横スクロール領域実測ビューポート横幅を更新する
+    /// - Parameter width: 実測されたビューポート横幅（ポイント）
+    public func updateStageManagerLauncherViewportWidth(_ width: CGFloat) {
+        guard width.isFinite, width > 0, abs(stageManagerLauncherViewportWidth - width) >= 0.5 else {
+            return
+        }
+        stageManagerLauncherViewportWidth = width
+    }
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）のパネル左端から横スクロール領域左端までの実測 X 座標を更新する
+    /// - Parameter minX: パネル左端基準で実測された横スクロール領域の左端 X 座標（ポイント）
+    public func updateStageManagerLauncherScrollViewportMinX(_ minX: CGFloat) {
+        guard minX.isFinite, minX >= 0, abs(stageManagerLauncherScrollViewportMinX - minX) >= 0.5 else {
+            return
+        }
+        stageManagerLauncherScrollViewportMinX = minX
+    }
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）のパネル全体実測横幅を更新する
+    /// - Parameter width: 実測されたパネル全体の横幅（ポイント）
+    public func updateStageManagerLauncherPanelWidth(_ width: CGFloat) {
+        guard width.isFinite, width > 0, abs(stageManagerLauncherPanelWidth - width) >= 0.5 else {
+            return
+        }
+        stageManagerLauncherPanelWidth = width
+    }
+
+    /// 上・下配置の検索バー直結「アプリを起動」縦リストの現在スクロール位置を更新する
+    /// - Parameter originY: ビューポート上端を 0 としたコンテンツ上端の Y 座標（ポイント）
+    public func updateStageManagerHorizontalAppLaunchScrollOriginY(_ originY: CGFloat) {
+        guard originY.isFinite, abs(stageManagerHorizontalAppLaunchScrollOriginY - originY) >= 0.25 else {
+            return
+        }
+        stageManagerHorizontalAppLaunchScrollOriginY = originY
+    }
+
+    /// 上・下配置の検索バー直結「アプリを起動」縦リストへ AppKit 直接スクロール要求を発行する
+    /// - Parameters:
+    ///   - offsetFromStart: コンテンツ上端からの目標スクロール距離（ポイント）
+    ///   - animated: 滑らかなアニメーションを適用する場合は true
+    public func requestStageManagerHorizontalAppLaunchScroll(
+        offsetFromStart: CGFloat,
+        animated: Bool
+    ) {
+        guard offsetFromStart.isFinite else { return }
+        let clamped = max(offsetFromStart, 0)
+        stageManagerDirectScrollToken &+= 1
+        stageManagerHorizontalAppLaunchScrollRequest = StageManagerScrollRequest(
+            token: stageManagerDirectScrollToken,
+            axis: .vertical,
+            offsetFromStart: clamped,
+            animated: animated
+        )
+    }
+
+    /// 上・下配置の横ウィンドウ帯へ AppKit 直接スクロール要求を発行する
+    /// - Parameters:
+    ///   - offsetFromStart: コンテンツ左端からの目標スクロール距離（ポイント）
+    ///   - animated: 滑らかなアニメーションを適用する場合は true
+    public func requestStageManagerHorizontalWindowScroll(
+        offsetFromStart: CGFloat,
+        animated: Bool
+    ) {
+        guard offsetFromStart.isFinite else { return }
+        let clamped = max(offsetFromStart, 0)
+        stageManagerDirectScrollToken &+= 1
+        stageManagerHorizontalWindowScrollRequest = StageManagerScrollRequest(
+            token: stageManagerDirectScrollToken,
+            axis: .horizontal,
+            offsetFromStart: clamped,
+            animated: animated
+        )
+    }
+
     /// ステージマネージャ型検索ランチャーのスクロール位置オフセットを先頭（0）へリセットする
     public func resetStageManagerLauncherScrollOriginY() {
         stageManagerLauncherScrollOriginY = 0
+        stageManagerLauncherScrollOriginX = 0
+        stageManagerHorizontalAppLaunchScrollOriginY = 0
     }
 
     /// ステージマネージャ型検索ランチャーのスクロール位置および各種実測レイアウトメトリクスを初期状態へリセットする
@@ -661,6 +795,39 @@ public final class SwitcherViewModel {
         stageManagerLauncherViewportHeight = 0
         stageManagerLauncherScrollViewportMinY = 0
         stageManagerLauncherPanelHeight = 0
+        stageManagerLauncherScrollOriginX = 0
+        stageManagerLauncherViewportWidth = 0
+        stageManagerLauncherScrollViewportMinX = 0
+        stageManagerLauncherPanelWidth = 0
+        stageManagerHorizontalAppLaunchScrollOriginY = 0
+        stageManagerHorizontalAppLaunchScrollRequest = nil
+        stageManagerHorizontalWindowScrollRequest = nil
+    }
+
+    /// 通常スイッチャーのステージマネージャ表示位置を即時更新する
+    /// - Parameter position: 新しい配置位置
+    public func updateNormalStageManagerPosition(_ position: StageManagerPosition) {
+        guard normalStageManagerPosition != position else { return }
+        normalStageManagerPosition = position
+        if mode == .normal && normalDisplayStyle == .stageManager {
+            resetDrumRollSlideOffset()
+            if isPanelVisible {
+                onSearchResultsUpdated?()
+            }
+        }
+    }
+
+    /// 検索ランチャーのステージマネージャ表示位置を即時更新する
+    /// - Parameter position: 新しい配置位置
+    public func updateLauncherStageManagerPosition(_ position: StageManagerPosition) {
+        guard launcherStageManagerPosition != position else { return }
+        launcherStageManagerPosition = position
+        if mode == .launcher && launcherDisplayStyle == .stageManager {
+            resetStageManagerLauncherScrollMetrics()
+            if isPanelVisible {
+                onSearchResultsUpdated?()
+            }
+        }
     }
 
     /// ドラムロールのスライドオフセットおよび退場・登場フェード状態を即座にリセットし、進行中の復帰アニメーションを無効化する
@@ -720,24 +887,31 @@ public final class SwitcherViewModel {
             return
         }
 
+        let position = normalStageManagerPosition
         let hasPermissionBanner = isCaptureActiveForCurrentMode && !isScreenRecordingGranted
-        let maxViewportHeight = SwitcherPanelLayout.maxStageManagerScrollHeight(
-            availableScreenHeight: availableScreenSize.height,
-            hasSearchHeader: false,
-            hasPermissionBanner: hasPermissionBanner
-        )
+        let maxViewportExtent: CGFloat = position.isHorizontal
+            ? SwitcherPanelLayout.maxStageManagerHorizontalScrollWidth(
+                availableScreenWidth: availableScreenSize.width
+            )
+            : SwitcherPanelLayout.maxStageManagerScrollHeight(
+                availableScreenHeight: availableScreenSize.height,
+                hasSearchHeader: false,
+                hasPermissionBanner: hasPermissionBanner
+            )
         let isGrouped = isGroupingActiveForCurrentMode && !displayedGroups.isEmpty
         let previousLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
             windowResults: displayedResults,
             selectedIndex: previousSelectedIndex,
             isGrouped: isGrouped,
-            maxViewportHeight: maxViewportHeight
+            maxViewportHeight: maxViewportExtent,
+            position: position
         )
         let nextLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
             windowResults: displayedResults,
             selectedIndex: selectedIndex,
             isGrouped: isGrouped,
-            maxViewportHeight: maxViewportHeight
+            maxViewportHeight: maxViewportExtent,
+            position: position
         )
         // 次へ（+1）時は新しい並びを上方向へスライドさせるため +step から 0 へ戻す
         // 前へ（-1）時は新しい並びを下方向へスライドさせるため -step から 0 へ戻す

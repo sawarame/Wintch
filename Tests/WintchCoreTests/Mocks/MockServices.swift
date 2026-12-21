@@ -454,6 +454,10 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     var storedNormalDisplayStyle: SwitcherDisplayStyle = .default
     /// メモリ上に保持している検索ランチャーの表示形式設定
     var storedLauncherDisplayStyle: LauncherDisplayStyle = .default
+    /// メモリ上に保持している通常スイッチャーのステージマネージャ表示位置設定
+    var storedNormalStageManagerPosition: StageManagerPosition = .default
+    /// メモリ上に保持している検索ランチャーのステージマネージャ表示位置設定
+    var storedLauncherStageManagerPosition: StageManagerPosition = .default
     /// メモリ上に保持している通常スイッチャーのアプリグルーピング設定
     var storedGroupNormalSwitcherByApp: Bool = true
     /// メモリ上に保持しているファイルドラッグ中 Tab 起動設定
@@ -480,6 +484,10 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     var saveNormalDisplayStyleCallCount = 0
     /// saveLauncherDisplayStyle が呼ばれた回数
     var saveLauncherDisplayStyleCallCount = 0
+    /// saveNormalStageManagerPosition が呼ばれた回数
+    var saveNormalStageManagerPositionCallCount = 0
+    /// saveLauncherStageManagerPosition が呼ばれた回数
+    var saveLauncherStageManagerPositionCallCount = 0
     /// saveGroupNormalSwitcherByApp が呼ばれた回数
     var saveGroupNormalSwitcherByAppCallCount = 0
     /// saveDragTabSwitcherEnabled が呼ばれた回数
@@ -549,6 +557,32 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     func saveLauncherDisplayStyle(_ style: LauncherDisplayStyle) {
         storedLauncherDisplayStyle = style
         saveLauncherDisplayStyleCallCount += 1
+    }
+
+    /// メモリ上の通常スイッチャーのステージマネージャ表示位置を読み込む
+    /// - Returns: 保持している配置位置設定
+    func loadNormalStageManagerPosition() -> StageManagerPosition {
+        storedNormalStageManagerPosition
+    }
+
+    /// メモリ上の通常スイッチャーのステージマネージャ表示位置を保存する
+    /// - Parameter position: 保存する配置位置設定
+    func saveNormalStageManagerPosition(_ position: StageManagerPosition) {
+        storedNormalStageManagerPosition = position
+        saveNormalStageManagerPositionCallCount += 1
+    }
+
+    /// メモリ上の検索ランチャーのステージマネージャ表示位置を読み込む
+    /// - Returns: 保持している配置位置設定
+    func loadLauncherStageManagerPosition() -> StageManagerPosition {
+        storedLauncherStageManagerPosition
+    }
+
+    /// メモリ上の検索ランチャーのステージマネージャ表示位置を保存する
+    /// - Parameter position: 保存する配置位置設定
+    func saveLauncherStageManagerPosition(_ position: StageManagerPosition) {
+        storedLauncherStageManagerPosition = position
+        saveLauncherStageManagerPositionCallCount += 1
     }
 
     /// メモリ上の通常スイッチャーのアプリグルーピング設定を読み込む

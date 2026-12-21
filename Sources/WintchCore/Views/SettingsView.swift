@@ -158,6 +158,22 @@ public struct SettingsDetailView: View {
         )
     }
 
+    /// 通常スイッチャーのステージマネージャ表示位置用の双方向バインディング
+    private var normalStageManagerPositionBinding: Binding<StageManagerPosition> {
+        Binding(
+            get: { viewModel.normalStageManagerPosition },
+            set: { viewModel.updateNormalStageManagerPosition($0) }
+        )
+    }
+
+    /// 検索ランチャーのステージマネージャ表示位置用の双方向バインディング
+    private var launcherStageManagerPositionBinding: Binding<StageManagerPosition> {
+        Binding(
+            get: { viewModel.launcherStageManagerPosition },
+            set: { viewModel.updateLauncherStageManagerPosition($0) }
+        )
+    }
+
     /// 通常スイッチャーのアプリグルーピング用の双方向バインディング
     private var normalGroupingBinding: Binding<Bool> {
         Binding(
@@ -361,6 +377,14 @@ public struct SettingsDetailView: View {
                 }
             }
 
+            if viewModel.normalDisplayStyle == .stageManager {
+                Picker(strings.stageManagerPositionLabel, selection: normalStageManagerPositionBinding) {
+                    ForEach(StageManagerPosition.allCases, id: \.self) { position in
+                        Text(position.displayName(in: viewModel.resolvedLanguage)).tag(position)
+                    }
+                }
+            }
+
             Toggle(strings.groupByAppToggle, isOn: normalGroupingBinding)
 
             VStack(alignment: .leading, spacing: 4) {
@@ -425,6 +449,14 @@ public struct SettingsDetailView: View {
             Picker(strings.settingsDisplayStyleLabel, selection: launcherDisplayStyleBinding) {
                 ForEach(LauncherDisplayStyle.allCases, id: \.self) { style in
                     Text(style.displayName(in: viewModel.resolvedLanguage)).tag(style)
+                }
+            }
+
+            if viewModel.launcherDisplayStyle == .stageManager {
+                Picker(strings.stageManagerPositionLabel, selection: launcherStageManagerPositionBinding) {
+                    ForEach(StageManagerPosition.allCases, id: \.self) { position in
+                        Text(position.displayName(in: viewModel.resolvedLanguage)).tag(position)
+                    }
                 }
             }
 

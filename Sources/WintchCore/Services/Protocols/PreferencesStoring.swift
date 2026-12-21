@@ -34,6 +34,22 @@ public protocol PreferencesStoring: Sendable {
     /// - Parameter style: 保存する検索ランチャー表示形式設定
     func saveLauncherDisplayStyle(_ style: LauncherDisplayStyle)
 
+    /// 保存されている通常スイッチャーのステージマネージャ表示位置設定を読み込む
+    /// - Returns: 保存された配置位置設定（未保存または不正値時はデフォルトの .left）
+    func loadNormalStageManagerPosition() -> StageManagerPosition
+
+    /// 通常スイッチャーのステージマネージャ表示位置設定を保存する
+    /// - Parameter position: 保存する配置位置設定
+    func saveNormalStageManagerPosition(_ position: StageManagerPosition)
+
+    /// 保存されている検索ランチャーのステージマネージャ表示位置設定を読み込む
+    /// - Returns: 保存された配置位置設定（未保存または不正値時はデフォルトの .left）
+    func loadLauncherStageManagerPosition() -> StageManagerPosition
+
+    /// 検索ランチャーのステージマネージャ表示位置設定を保存する
+    /// - Parameter position: 保存する配置位置設定
+    func saveLauncherStageManagerPosition(_ position: StageManagerPosition)
+
     /// 保存されている通常スイッチャーのアプリグルーピング設定を読み込む
     /// - Returns: アプリごとにグルーピングする場合は true（未保存時はデフォルト true）
     func loadGroupNormalSwitcherByApp() -> Bool
