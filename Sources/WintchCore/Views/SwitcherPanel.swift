@@ -17,14 +17,20 @@ public final class SwitcherPanel: NSPanel {
     /// ランチャー表示中に上端位置を固定するための Y 座標アンカー（AppKit 座標系での frame.maxY）
     private var anchoredTopY: CGFloat?
 
-    /// 縦中央配置（通常スイッチャーのアイコン型・キャプチャ表示型・ステージマネージャ型）でリサイズ時も縦中央を維持するための Y 座標アンカー（AppKit 座標系での frame.midY）
+    /// 下端配置（ステージマネージャ型・下）でリサイズ時も下端位置を固定するための Y 座標アンカー（AppKit 座標系での frame.minY）
+    private var anchoredBottomY: CGFloat?
+
+    /// 縦中央配置（通常スイッチャーのアイコン型・キャプチャ表示型・左右ステージマネージャ型）でリサイズ時も縦中央を維持するための Y 座標アンカー（AppKit 座標系での frame.midY）
     private var anchoredCenterY: CGFloat?
 
-    /// 水平中央配置（`.centered` / `.upperAnchored`）でリサイズ時も水平中央を維持するための X 座標アンカー（AppKit 座標系での frame.midX）
+    /// 水平中央配置（`.centered` / `.upperAnchored` / `.topCentered` / `.bottomCentered`）でリサイズ時も水平中央を維持するための X 座標アンカー（AppKit 座標系での frame.midX）
     private var anchoredCenterX: CGFloat?
 
-    /// ステージマネージャ型表示中に左端位置を固定するための X 座標アンカー（AppKit 座標系での frame.minX）
+    /// ステージマネージャ型左配置表示中に左端位置を固定するための X 座標アンカー（AppKit 座標系での frame.minX）
     private var anchoredLeftX: CGFloat?
+
+    /// ステージマネージャ型右配置表示中に右端位置を固定するための X 座標アンカー（AppKit 座標系での frame.maxX）
+    private var anchoredRightX: CGFloat?
 
     /// 現在の表示セッションで適用しているパネル配置スタイル
     private var currentPlacement: SwitcherPanelVerticalPlacement = .upperAnchored
@@ -178,9 +184,11 @@ public final class SwitcherPanel: NSPanel {
 
         guard needsSizeUpdate || needsOriginUpdate || forceOriginUpdate else {
             anchoredTopY = frame.maxY.rounded()
+            anchoredBottomY = frame.minY.rounded()
             anchoredCenterY = frame.midY.rounded()
             anchoredCenterX = frame.midX.rounded()
             anchoredLeftX = frame.minX.rounded()
+            anchoredRightX = frame.maxX.rounded()
             return false
         }
 
@@ -195,9 +203,11 @@ public final class SwitcherPanel: NSPanel {
             center()
         }
         anchoredTopY = frame.maxY.rounded()
+        anchoredBottomY = frame.minY.rounded()
         anchoredCenterY = frame.midY.rounded()
         anchoredCenterX = frame.midX.rounded()
         anchoredLeftX = frame.minX.rounded()
+        anchoredRightX = frame.maxX.rounded()
         return true
     }
 
@@ -280,13 +290,49 @@ public final class SwitcherPanel: NSPanel {
             } else {
                 newOriginY = idealOriginY
             }
+        } else if currentPlacement.isBottomAnchoredOnResize, let anchoredBottomY {
+            // 画面下端配置スタイルではリサイズ時も下端アンカー位置を維持し、有効領域内へ安全にクランプする
+            let idealOriginY = anchoredBottomY.rounded()
+            if let visibleFrame = currentTargetVisibleFrame {
+                if targetSize.height >= visibleFrame.height {
+                    newOriginY = visibleFrame.minY.rounded()
+                } else {
+                    let maxOriginY = visibleFrame.maxY - targetSize.height
+                    newOriginY = min(max(idealOriginY, visibleFrame.minY), maxOriginY).rounded()
+                }
+            } else {
+                newOriginY = idealOriginY
+            }
         } else {
-            newOriginY = (anchoredTopY - targetSize.height).rounded()
+            let idealOriginY = (anchoredTopY - targetSize.height).rounded()
+            if let visibleFrame = currentTargetVisibleFrame {
+                if targetSize.height >= visibleFrame.height {
+                    newOriginY = (visibleFrame.maxY - targetSize.height).rounded()
+                } else {
+                    let maxOriginY = visibleFrame.maxY - targetSize.height
+                    newOriginY = min(max(idealOriginY, visibleFrame.minY), maxOriginY).rounded()
+                }
+            } else {
+                newOriginY = idealOriginY
+            }
         }
         let newOriginX: CGFloat
         if currentPlacement.isLeftAnchored, let anchoredLeftX {
-            // ステージマネージャ型ではリサイズ時も左端アンカー位置を維持する
+            // ステージマネージャ型左配置ではリサイズ時も左端アンカー位置を維持する
             newOriginX = anchoredLeftX.rounded()
+        } else if currentPlacement.isRightAnchored, let anchoredRightX {
+            // ステージマネージャ型右配置ではリサイズ時も右端アンカー位置を維持する
+            let idealOriginX = (anchoredRightX - targetSize.width).rounded()
+            if let visibleFrame = currentTargetVisibleFrame {
+                if targetSize.width >= visibleFrame.width {
+                    newOriginX = visibleFrame.minX.rounded()
+                } else {
+                    let maxOriginX = visibleFrame.maxX - targetSize.width
+                    newOriginX = min(max(idealOriginX, visibleFrame.minX), maxOriginX).rounded()
+                }
+            } else {
+                newOriginX = idealOriginX
+            }
         } else {
             let centerX = anchoredCenterX ?? frame.midX
             let idealOriginX = (centerX - (targetSize.width / 2.0)).rounded()
@@ -389,11 +435,13 @@ public final class SwitcherPanel: NSPanel {
             } else {
                 center()
             }
-            // 表示中のウィンドウクローズ等で高さが変わった際に上端位置・中央位置および左端位置を維持するためアンカー座標を記録する
+            // 表示中のウィンドウクローズ等で高さ・幅が変わった際に各アンカー位置を維持するためアンカー座標を記録する
             anchoredTopY = frame.maxY.rounded()
+            anchoredBottomY = frame.minY.rounded()
             anchoredCenterY = frame.midY.rounded()
             anchoredCenterX = frame.midX.rounded()
             anchoredLeftX = frame.minX.rounded()
+            anchoredRightX = frame.maxX.rounded()
         }
 
         if shouldActivate {
@@ -430,7 +478,7 @@ public final class SwitcherPanel: NSPanel {
         for placement: SwitcherPanelVerticalPlacement,
         cornerRadius: CGFloat
     ) {
-        if placement.isLeftAnchored || cornerRadius <= 0 {
+        if placement.isStageManagerEdgeAnchored || cornerRadius <= 0 {
             hasShadow = false
             hostingView.layer?.cornerRadius = 0
             hostingView.layer?.masksToBounds = false
@@ -468,9 +516,11 @@ public final class SwitcherPanel: NSPanel {
         hasScheduledSizeUpdate = false
         resizeStabilizer.resetCycle()
         anchoredTopY = nil
+        anchoredBottomY = nil
         anchoredCenterY = nil
         anchoredCenterX = nil
         anchoredLeftX = nil
+        anchoredRightX = nil
         currentTargetVisibleFrame = nil
         currentPlacement = .upperAnchored
         previousFrontmostApp = nil

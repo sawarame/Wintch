@@ -47,6 +47,16 @@ public final class AppCoordinator {
         settingsViewModel.launcherDisplayStyle
     }
 
+    /// 現在の通常スイッチャーのステージマネージャ表示位置設定
+    public var normalStageManagerPosition: StageManagerPosition {
+        settingsViewModel.normalStageManagerPosition
+    }
+
+    /// 現在の検索ランチャーのステージマネージャ表示位置設定
+    public var launcherStageManagerPosition: StageManagerPosition {
+        settingsViewModel.launcherStageManagerPosition
+    }
+
     /// 現在の通常スイッチャーのアプリグルーピング設定
     public var isNormalSwitcherGroupedByApp: Bool {
         settingsViewModel.isNormalSwitcherGroupedByApp
@@ -217,6 +227,8 @@ public final class AppCoordinator {
 
         let initialDisplayStyle = preferencesStore.loadNormalDisplayStyle()
         let initialLauncherDisplayStyle = preferencesStore.loadLauncherDisplayStyle()
+        let initialNormalStageManagerPosition = preferencesStore.loadNormalStageManagerPosition()
+        let initialLauncherStageManagerPosition = preferencesStore.loadLauncherStageManagerPosition()
         let initialNormalGrouping = preferencesStore.loadGroupNormalSwitcherByApp()
         let initialLauncherGrouping = preferencesStore.loadGroupLauncherByApp()
         let initialWindowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
@@ -246,6 +258,8 @@ public final class AppCoordinator {
             notificationBadgeProvider: notificationBadgeProvider,
             normalDisplayStyle: initialDisplayStyle,
             launcherDisplayStyle: initialLauncherDisplayStyle,
+            normalStageManagerPosition: initialNormalStageManagerPosition,
+            launcherStageManagerPosition: initialLauncherStageManagerPosition,
             isNormalSwitcherGroupedByApp: initialNormalGrouping,
             isLauncherGroupedByApp: initialLauncherGrouping,
             windowTitleTruncationMode: initialWindowTitleTruncationMode,
@@ -280,6 +294,8 @@ public final class AppCoordinator {
         let savedDragTabSwitcherEnabled = preferencesStore.loadDragTabSwitcherEnabled()
         let savedDisplayStyle = preferencesStore.loadNormalDisplayStyle()
         let savedLauncherDisplayStyle = preferencesStore.loadLauncherDisplayStyle()
+        let savedNormalStageManagerPosition = preferencesStore.loadNormalStageManagerPosition()
+        let savedLauncherStageManagerPosition = preferencesStore.loadLauncherStageManagerPosition()
         let savedNormalGrouping = preferencesStore.loadGroupNormalSwitcherByApp()
         let savedLauncherGrouping = preferencesStore.loadGroupLauncherByApp()
         let savedWindowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
@@ -291,6 +307,8 @@ public final class AppCoordinator {
         hotKeyMonitor.updateDragTabSwitcherEnabled(savedDragTabSwitcherEnabled)
         switcherViewModel.updateNormalDisplayStyle(savedDisplayStyle)
         switcherViewModel.updateLauncherDisplayStyle(savedLauncherDisplayStyle)
+        switcherViewModel.updateNormalStageManagerPosition(savedNormalStageManagerPosition)
+        switcherViewModel.updateLauncherStageManagerPosition(savedLauncherStageManagerPosition)
         switcherViewModel.updateNormalSwitcherGrouping(savedNormalGrouping)
         switcherViewModel.updateLauncherGrouping(savedLauncherGrouping)
         switcherViewModel.updateWindowTitleTruncationMode(savedWindowTitleTruncationMode)
@@ -414,6 +432,18 @@ public final class AppCoordinator {
     /// - Parameter style: 新しい検索ランチャー表示形式
     public func updateLauncherDisplayStyle(_ style: LauncherDisplayStyle) {
         settingsViewModel.updateLauncherDisplayStyle(style)
+    }
+
+    /// 通常スイッチャーのステージマネージャ表示位置を更新し、永続化・スイッチャー状態・設定画面を即時同期する
+    /// - Parameter position: 新しい配置位置
+    public func updateNormalStageManagerPosition(_ position: StageManagerPosition) {
+        settingsViewModel.updateNormalStageManagerPosition(position)
+    }
+
+    /// 検索ランチャーのステージマネージャ表示位置を更新し、永続化・スイッチャー状態・設定画面を即時同期する
+    /// - Parameter position: 新しい配置位置
+    public func updateLauncherStageManagerPosition(_ position: StageManagerPosition) {
+        settingsViewModel.updateLauncherStageManagerPosition(position)
     }
 
     /// 通常スイッチャーのアプリグルーピング設定を更新し、永続化・スイッチャー状態・設定画面を即時同期する
@@ -608,6 +638,14 @@ public final class AppCoordinator {
 
         settingsViewModel.onLauncherDisplayStyleChanged = { [weak self] newStyle in
             self?.switcherViewModel.updateLauncherDisplayStyle(newStyle)
+        }
+
+        settingsViewModel.onNormalStageManagerPositionChanged = { [weak self] newPosition in
+            self?.switcherViewModel.updateNormalStageManagerPosition(newPosition)
+        }
+
+        settingsViewModel.onLauncherStageManagerPositionChanged = { [weak self] newPosition in
+            self?.switcherViewModel.updateLauncherStageManagerPosition(newPosition)
         }
 
         settingsViewModel.onNormalSwitcherGroupingChanged = { [weak self] isGrouped in

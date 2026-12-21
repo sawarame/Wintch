@@ -98,12 +98,13 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       │   ├── SettingsTab.swift                # 設定画面左サイドバーの5メニュー定義
 │       │   ├── ShortcutConflictValidator.swift  # 通常スイッチャー・ランチャー間の双方向競合検証
 │       │   ├── ShortcutPreference.swift         # 通常スイッチャーショートカット設定（旧形式マイグレーション含む）
+│       │   ├── StageManagerPosition.swift       # ステージマネージャ型の 4 辺配置位置設定（左 / 右 / 上 / 下）
 │       │   ├── SwitcherDisplayStyle.swift       # 表示形式（リスト型 / アイコン型 / キャプチャ表示型 / ステージマネージャ型）
 │       │   ├── SwitcherGridLayout.swift         # アイコン型・キャプチャグリッド列数算出・グループ背面枠セグメント・4 方向循環カーソル計算
 │       │   ├── SwitcherListRow.swift            # リスト表示用の統合行識別・構築ロジック
 │       │   ├── SwitcherPanelLayout.swift        # パネル配置スタイル判定・座標計算・一覧最大高さ算出
 │       │   ├── SwitcherSelection.swift          # スイッチャー／ランチャーの選択インデックス・循環計算
-│       │   ├── SwitcherStageManagerLayout.swift # ステージマネージャ型の縦セクション構築・3D 傾き状態・スクロール先・高さ推定ロジック
+│       │   ├── SwitcherStageManagerLayout.swift # ステージマネージャ型の 4 辺セクション構築・共通消失点 3D 射影・ドラムロール・スクロール先算出ロジック
 │       │   ├── SwitcherStageManagerPreview.swift # ステージマネージャ型のライブ前面表示判定・リアルタイム再検証・キャプチャ解像度ポリシーロジック
 │       │   ├── WindowAppGrouping.swift          # アプリ単位の安定グルーピング・MRU 2 番目初期選択解決
 │       │   ├── WindowCaptureCachePolicy.swift   # キャプチャキャッシュ整理時の OS 生存ウィンドウ ID 保持集合算出
@@ -150,7 +151,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │           ├── SwitcherIconGridView.swift       # アイコン型グリッドビュー
 │           ├── SwitcherListView.swift           # リスト型スイッチャー＆検索ランチャー統合ビュー
 │           ├── SwitcherPanel.swift              # 非アクティブ表示対応フローティング NSPanel ラッパー
-│           ├── SwitcherStageManagerView.swift   # ステージマネージャ型左サイドパネルビュー（スイッチャー＆ランチャー統合）
+│           ├── SwitcherStageManagerView.swift   # ステージマネージャ型 4 辺配置ビュー（スイッチャー＆ランチャー統合）
 │           ├── UpdatePromptView.swift           # 新バージョン更新確認・進捗・フォールバックダイアログ
 │           └── WindowCaptureSkeletonView.swift  # キャプチャ未取得・権限未許可時の静止型 macOS ウィンドウ風スケルトンスクリーン共通ビュー
 └── Tests/

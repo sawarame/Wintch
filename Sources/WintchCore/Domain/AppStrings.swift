@@ -39,6 +39,17 @@ public enum AppStringKey: String, CaseIterable, Equatable, Sendable {
     /// 表示形式: ステージマネージャ型
     case displayStyleStageManager
 
+    /// ステージマネージャ配置位置ラベル
+    case stageManagerPositionLabel
+    /// ステージマネージャ配置位置: 左
+    case stageManagerPositionLeft
+    /// ステージマネージャ配置位置: 右
+    case stageManagerPositionRight
+    /// ステージマネージャ配置位置: 上
+    case stageManagerPositionTop
+    /// ステージマネージャ配置位置: 下
+    case stageManagerPositionBottom
+
     /// 設定サイドバー: 一般
     case settingsTabGeneral
     /// 設定サイドバー: スイッチャー
@@ -438,6 +449,48 @@ public struct AppStrings: Equatable, Sendable {
                 ko: "스테이지 매니저"
             )
 
+        // MARK: - ステージマネージャ配置位置
+        case .stageManagerPositionLabel:
+            LocalizedEntry(
+                ja: "表示位置",
+                en: "Position",
+                zhHans: "显示位置",
+                zhHant: "顯示位置",
+                ko: "표시 위치"
+            )
+        case .stageManagerPositionLeft:
+            LocalizedEntry(
+                ja: "左",
+                en: "Left",
+                zhHans: "左侧",
+                zhHant: "左側",
+                ko: "왼쪽"
+            )
+        case .stageManagerPositionRight:
+            LocalizedEntry(
+                ja: "右",
+                en: "Right",
+                zhHans: "右侧",
+                zhHant: "右側",
+                ko: "오른쪽"
+            )
+        case .stageManagerPositionTop:
+            LocalizedEntry(
+                ja: "上",
+                en: "Top",
+                zhHans: "顶部",
+                zhHant: "頂部",
+                ko: "위쪽"
+            )
+        case .stageManagerPositionBottom:
+            LocalizedEntry(
+                ja: "下",
+                en: "Bottom",
+                zhHans: "底部",
+                zhHant: "底部",
+                ko: "아래쪽"
+            )
+
         // MARK: - 設定サイドバー
         case .settingsTabGeneral:
             LocalizedEntry(
@@ -579,11 +632,11 @@ public struct AppStrings: Equatable, Sendable {
             )
         case .settingsNormalStageManagerDescription:
             LocalizedEntry(
-                ja: "画面左側にウィンドウのサムネイルをステージマネージャ風に縦並び表示します（リスト型より多くのメモリを使用する場合があります）。",
-                en: "Displays window thumbnails vertically on the left edge in a Stage Manager style (may use more memory than List style).",
-                zhHans: "在屏幕左侧以台前调度样式纵向显示窗口缩略图（可能比列表模式占用更多内存）。",
-                zhHant: "在螢幕左側以幕前調度樣式縱向顯示視窗縮圖（可能比列表模式佔用更多記憶體）。",
-                ko: "화면 왼쪽에 윈도우 썸네일을 스테이지 매니저 형식으로 세로 표시합니다(목록 형식보다 더 많은 메모리를 사용할 수 있습니다)."
+                ja: "画面端（上下左右）にウィンドウのサムネイルをステージマネージャ風に表示します（リスト型より多くのメモリを使用する場合があります）。",
+                en: "Displays window thumbnails along a screen edge (left, right, top, or bottom) in a Stage Manager style (may use more memory than List style).",
+                zhHans: "在屏幕边缘（上、下、左、右）以台前调度样式显示窗口缩略图（可能比列表模式占用更多内存）。",
+                zhHant: "在螢幕邊緣（上、下、左、右）以幕前調度樣式顯示視窗縮圖（可能比列表模式佔用更多記憶體）。",
+                ko: "화면 가장자리(상·하·좌·우)에 윈도우 썸네일을 스테이지 매니저 형식으로 표시합니다(목록 형식보다 더 많은 메모리를 사용할 수 있습니다)."
             )
         case .settingsLauncherCaptureDescription:
             LocalizedEntry(
@@ -595,11 +648,11 @@ public struct AppStrings: Equatable, Sendable {
             )
         case .settingsLauncherStageManagerDescription:
             LocalizedEntry(
-                ja: "画面左側のパネルに検索欄とウィンドウサムネイルをステージマネージャ風に縦並び表示します（リスト型より多くのメモリを使用する場合があります）。",
-                en: "Shows a search bar and window thumbnails vertically on the left edge in a Stage Manager style (may use more memory than List style).",
-                zhHans: "在屏幕左侧面板中以台前调度样式纵向显示搜索栏与窗口缩略图（可能比列表模式占用更多内存）。",
-                zhHant: "在螢幕左側面板中以幕前調度樣式縱向顯示搜尋列與視窗縮圖（可能比列表模式佔用更多記憶體）。",
-                ko: "화면 왼쪽 패널에 검색창과 윈도우 썸네일을 스테이지 매니저 형식으로 세로 표시합니다(목록 형식보다 더 많은 메모리를 사용할 수 있습니다)."
+                ja: "画面端（上下左右）のパネルに検索欄とウィンドウサムネイルをステージマネージャ風に表示します（リスト型より多くのメモリを使用する場合があります）。",
+                en: "Shows a search bar and window thumbnails along a screen edge (left, right, top, or bottom) in a Stage Manager style (may use more memory than List style).",
+                zhHans: "在屏幕边缘（上、下、左、右）面板中以台前调度样式显示搜索栏与窗口缩略图（可能比列表模式占用更多内存）。",
+                zhHant: "在螢幕邊緣（上、下、左、右）面板中以幕前調度樣式顯示搜尋列與視窗縮圖（可能比列表模式佔用更多記憶體）。",
+                ko: "화면 가장자리(상·하·좌·우) 패널에 검색창과 윈도우 썸네일을 스테이지 매니저 형식으로 표시합니다(목록 형식보다 더 많은 메모리를 사용할 수 있습니다)."
             )
         case .settingsSystemPermissionsSectionTitle:
             LocalizedEntry(
@@ -1262,6 +1315,16 @@ public struct AppStrings: Equatable, Sendable {
     public var settingsLauncherShortcutHint: String { text(for: .settingsLauncherShortcutHint) }
     /// 設定共通: 表示形式ラベル
     public var settingsDisplayStyleLabel: String { text(for: .settingsDisplayStyleLabel) }
+    /// 設定・メニューバー共通: ステージマネージャ表示位置ラベル
+    public var stageManagerPositionLabel: String { text(for: .stageManagerPositionLabel) }
+    /// ステージマネージャ表示位置: 左
+    public var stageManagerPositionLeft: String { text(for: .stageManagerPositionLeft) }
+    /// ステージマネージャ表示位置: 右
+    public var stageManagerPositionRight: String { text(for: .stageManagerPositionRight) }
+    /// ステージマネージャ表示位置: 上
+    public var stageManagerPositionTop: String { text(for: .stageManagerPositionTop) }
+    /// ステージマネージャ表示位置: 下
+    public var stageManagerPositionBottom: String { text(for: .stageManagerPositionBottom) }
     /// 設定スイッチャー: ファイルドラッグ中の Tab 起動トグル
     public var settingsDragTabSwitcherToggle: String { text(for: .settingsDragTabSwitcherToggle) }
     /// 設定スイッチャー: ファイルドラッグ中の Tab 起動補足キャプション

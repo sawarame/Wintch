@@ -14,6 +14,12 @@ public final class PreferencesStore: PreferencesStoring {
     /// 検索ランチャー表示形式の永続化に使用する UserDefaults キー
     private static let launcherDisplayStyleKey = "dev.wintch.launcherDisplayStyle"
 
+    /// 通常スイッチャーのステージマネージャ表示位置の永続化に使用する UserDefaults キー
+    private static let normalStageManagerPositionKey = "dev.wintch.normalStageManagerPosition"
+
+    /// 検索ランチャーのステージマネージャ表示位置の永続化に使用する UserDefaults キー
+    private static let launcherStageManagerPositionKey = "dev.wintch.launcherStageManagerPosition"
+
     /// 通常スイッチャーのアプリグルーピング設定の永続化に使用する UserDefaults キー
     private static let groupNormalSwitcherByAppKey = "dev.wintch.groupNormalSwitcherByApp"
 
@@ -116,6 +122,38 @@ public final class PreferencesStore: PreferencesStoring {
     /// - Parameter style: 保存する検索ランチャー表示形式設定
     public func saveLauncherDisplayStyle(_ style: LauncherDisplayStyle) {
         resolveDefaults().set(style.rawValue, forKey: Self.launcherDisplayStyleKey)
+    }
+
+    /// 保存されている通常スイッチャーのステージマネージャ表示位置設定を読み込む
+    /// - Returns: 保存された配置位置設定（未保存または不正値の場合はデフォルトの .left）
+    public func loadNormalStageManagerPosition() -> StageManagerPosition {
+        guard let rawValue = resolveDefaults().string(forKey: Self.normalStageManagerPositionKey),
+              let position = StageManagerPosition(rawValue: rawValue) else {
+            return .default
+        }
+        return position
+    }
+
+    /// 通常スイッチャーのステージマネージャ表示位置設定を保存する
+    /// - Parameter position: 保存する配置位置設定
+    public func saveNormalStageManagerPosition(_ position: StageManagerPosition) {
+        resolveDefaults().set(position.rawValue, forKey: Self.normalStageManagerPositionKey)
+    }
+
+    /// 保存されている検索ランチャーのステージマネージャ表示位置設定を読み込む
+    /// - Returns: 保存された配置位置設定（未保存または不正値の場合はデフォルトの .left）
+    public func loadLauncherStageManagerPosition() -> StageManagerPosition {
+        guard let rawValue = resolveDefaults().string(forKey: Self.launcherStageManagerPositionKey),
+              let position = StageManagerPosition(rawValue: rawValue) else {
+            return .default
+        }
+        return position
+    }
+
+    /// 検索ランチャーのステージマネージャ表示位置設定を保存する
+    /// - Parameter position: 保存する配置位置設定
+    public func saveLauncherStageManagerPosition(_ position: StageManagerPosition) {
+        resolveDefaults().set(position.rawValue, forKey: Self.launcherStageManagerPositionKey)
     }
 
     /// 保存されている通常スイッチャーのアプリグルーピング設定を読み込む

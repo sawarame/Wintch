@@ -22,22 +22,34 @@ public struct MenuBarDisplaySubmenuDescriptor: Equatable, Sendable {
     /// サブメニュー内に配置するアプリグルーピングトグルの文言
     public let groupByAppTitle: String
 
+    /// サブメニュー内に表示するステージマネージャ配置位置メニューのタイトル文言
+    public let stageManagerPositionTitle: String
+
+    /// サブメニュー内に並べるステージマネージャ配置位置の選択肢タイトル一覧
+    public let stageManagerPositionTitles: [String]
+
     /// サブメニュー構成情報を初期化する
     /// - Parameters:
     ///   - kind: サブメニューが担当する機能の種別
     ///   - title: サブメニューのタイトル文言
     ///   - displayStyleTitles: 表示形式選択肢のタイトル一覧
     ///   - groupByAppTitle: アプリグルーピングトグルの文言
+    ///   - stageManagerPositionTitle: ステージマネージャ配置位置メニューのタイトル文言
+    ///   - stageManagerPositionTitles: ステージマネージャ配置位置の選択肢タイトル一覧
     public init(
         kind: MenuBarDisplaySubmenuKind,
         title: String,
         displayStyleTitles: [String],
-        groupByAppTitle: String
+        groupByAppTitle: String,
+        stageManagerPositionTitle: String = "",
+        stageManagerPositionTitles: [String] = []
     ) {
         self.kind = kind
         self.title = title
         self.displayStyleTitles = displayStyleTitles
         self.groupByAppTitle = groupByAppTitle
+        self.stageManagerPositionTitle = stageManagerPositionTitle
+        self.stageManagerPositionTitles = stageManagerPositionTitles
     }
 }
 
@@ -59,18 +71,23 @@ public struct MenuBarContentView: View {
         in language: ResolvedAppLanguage
     ) -> [MenuBarDisplaySubmenuDescriptor] {
         let strings = AppStrings(language: language)
+        let positionTitles = StageManagerPosition.allCases.map { $0.displayName(in: language) }
         return [
             MenuBarDisplaySubmenuDescriptor(
                 kind: .normalSwitcher,
                 title: strings.menuBarNormalSwitcher,
                 displayStyleTitles: SwitcherDisplayStyle.allCases.map { $0.displayName(in: language) },
-                groupByAppTitle: strings.groupByAppToggle
+                groupByAppTitle: strings.groupByAppToggle,
+                stageManagerPositionTitle: strings.stageManagerPositionLabel,
+                stageManagerPositionTitles: positionTitles
             ),
             MenuBarDisplaySubmenuDescriptor(
                 kind: .searchLauncher,
                 title: strings.menuBarSearchLauncher,
                 displayStyleTitles: LauncherDisplayStyle.allCases.map { $0.displayName(in: language) },
-                groupByAppTitle: strings.groupByAppToggle
+                groupByAppTitle: strings.groupByAppToggle,
+                stageManagerPositionTitle: strings.stageManagerPositionLabel,
+                stageManagerPositionTitles: positionTitles
             )
         ]
     }
@@ -105,6 +122,32 @@ public struct MenuBarContentView: View {
             get: { coordinator.isLauncherGroupedByApp },
             set: { coordinator.updateLauncherGrouping($0) }
         )
+    }
+
+    /// メニューバーと設定画面で共有される通常スイッチャーのステージマネージャ表示位置の双方向バインディング
+    internal var normalStageManagerPositionBinding: Binding<StageManagerPosition> {
+        Binding(
+            get: { coordinator.normalStageManagerPosition },
+            set: { coordinator.updateNormalStageManagerPosition($0) }
+        )
+    }
+
+    /// メニューバーと設定画面で共有される検索ランチャーのステージマネージャ表示位置の双方向バインディング
+    internal var launcherStageManagerPositionBinding: Binding<StageManagerPosition> {
+        Binding(
+            get: { coordinator.launcherStageManagerPosition },
+            set: { coordinator.updateLauncherStageManagerPosition($0) }
+        )
+    }
+
+    /// 通常スイッチャーサブメニュー内でステージマネージャ表示位置メニューを表示すべきかどうか
+    internal var showsNormalStageManagerPositionMenu: Bool {
+        coordinator.normalDisplayStyle == .stageManager
+    }
+
+    /// 検索ランチャーサブメニュー内でステージマネージャ表示位置メニューを表示すべきかどうか
+    internal var showsLauncherStageManagerPositionMenu: Bool {
+        coordinator.launcherDisplayStyle == .stageManager
     }
 
     /// メニューバーのトップレベル項目および各機能別サブメニューを構築する
@@ -160,6 +203,20 @@ public struct MenuBarContentView: View {
             .pickerStyle(.inline)
             .labelsHidden()
 
+            if showsNormalStageManagerPositionMenu {
+                Divider()
+
+                Menu(strings.stageManagerPositionLabel) {
+                    Picker(strings.stageManagerPositionLabel, selection: normalStageManagerPositionBinding) {
+                        ForEach(StageManagerPosition.allCases, id: \.self) { position in
+                            Text(position.displayName(in: language)).tag(position)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
+            }
+
             Divider()
 
             Toggle(strings.groupByAppToggle, isOn: normalGroupingBinding)
@@ -184,6 +241,20 @@ public struct MenuBarContentView: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
+
+            if showsLauncherStageManagerPositionMenu {
+                Divider()
+
+                Menu(strings.stageManagerPositionLabel) {
+                    Picker(strings.stageManagerPositionLabel, selection: launcherStageManagerPositionBinding) {
+                        ForEach(StageManagerPosition.allCases, id: \.self) { position in
+                            Text(position.displayName(in: language)).tag(position)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
+            }
 
             Divider()
 
