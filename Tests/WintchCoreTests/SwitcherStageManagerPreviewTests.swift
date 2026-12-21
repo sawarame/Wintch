@@ -435,7 +435,8 @@ struct SwitcherStageManagerPreviewTests {
             normalDisplayStyle: .stageManager,
             launcherDisplayStyle: .list,
             isNormalSwitcherGroupedByApp: false,
-            stageManagerPreviewDebounceDuration: .zero
+            stageManagerPreviewDebounceDuration: .zero,
+            normalPanelPresentationDelay: .zero
         )
 
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
@@ -497,7 +498,8 @@ struct SwitcherStageManagerPreviewTests {
             launcherDisplayStyle: .stageManager,
             isNormalSwitcherGroupedByApp: false,
             isLauncherGroupedByApp: false,
-            stageManagerPreviewDebounceDuration: .zero
+            stageManagerPreviewDebounceDuration: .zero,
+            normalPanelPresentationDelay: .zero
         )
 
         // 1. 検索ランチャー起動: 同スペースウィンドウ・最小化ウィンドウ・アプリ起動候補・空状態のいずれもライブ前面化しないこと
@@ -686,7 +688,8 @@ struct SwitcherStageManagerPreviewTests {
             launcherDisplayStyle: .stageManager,
             isNormalSwitcherGroupedByApp: false,
             isLauncherGroupedByApp: false,
-            stageManagerPreviewDebounceDuration: .zero
+            stageManagerPreviewDebounceDuration: .zero,
+            normalPanelPresentationDelay: .zero
         )
 
         // 通常スイッチャー: 初期選択は別スペースの w-2（ライブ前面化なし）
@@ -1179,7 +1182,8 @@ struct SwitcherStageManagerPreviewTests {
             normalDisplayStyle: .stageManager,
             launcherDisplayStyle: .list,
             isNormalSwitcherGroupedByApp: true,
-            stageManagerPreviewDebounceDuration: .zero
+            stageManagerPreviewDebounceDuration: .zero,
+            normalPanelPresentationDelay: .zero
         )
 
         var keyRestoreCount = 0
@@ -1289,7 +1293,8 @@ struct SwitcherStageManagerPreviewTests {
             launcherDisplayStyle: .list,
             isNormalSwitcherGroupedByApp: false,
             spaceChangeCaptureCooldownDuration: .milliseconds(160),
-            stageManagerPreviewDebounceDuration: .milliseconds(40)
+            stageManagerPreviewDebounceDuration: .milliseconds(40),
+            normalPanelPresentationDelay: .zero
         )
 
         // 1. スペース切替直後（再走査未完了＋クールダウン中）に起動した場合、デバウンス経過後もライブ前面化されないこと
@@ -1364,7 +1369,8 @@ struct SwitcherStageManagerPreviewTests {
             normalDisplayStyle: .stageManager,
             launcherDisplayStyle: .list,
             isNormalSwitcherGroupedByApp: false,
-            stageManagerPreviewDebounceDuration: .zero
+            stageManagerPreviewDebounceDuration: .zero,
+            normalPanelPresentationDelay: .zero
         )
 
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))

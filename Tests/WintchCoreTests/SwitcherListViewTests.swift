@@ -67,7 +67,8 @@ struct SwitcherListViewTests {
             screenRecordingPermissionService: screenRecordingService,
             windowCaptureService: windowCaptureService,
             normalDisplayStyle: .list,
-            launcherDisplayStyle: launcherDisplayStyle
+            launcherDisplayStyle: launcherDisplayStyle,
+            normalPanelPresentationDelay: .zero
         )
     }
 

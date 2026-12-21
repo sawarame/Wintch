@@ -33,7 +33,8 @@ struct SwitcherCaptureGridViewTests {
             iconProvider: MockIconProvider(),
             screenRecordingPermissionService: screenRecordingService,
             windowCaptureService: MockWindowCaptureService(),
-            normalDisplayStyle: .capture
+            normalDisplayStyle: .capture,
+            normalPanelPresentationDelay: .zero
         )
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         return viewModel
@@ -184,7 +185,8 @@ struct SwitcherCaptureGridViewTests {
             screenRecordingPermissionService: screenRecordingService,
             windowCaptureService: captureService,
             normalDisplayStyle: .icon,
-            isNormalSwitcherGroupedByApp: false
+            isNormalSwitcherGroupedByApp: false,
+            normalPanelPresentationDelay: .zero
         )
         viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))

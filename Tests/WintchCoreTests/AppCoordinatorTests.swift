@@ -126,7 +126,8 @@ struct AppCoordinatorTests {
             iconProvider: MockIconProvider(),
             installedAppService: MockInstalledAppService(),
             screenRecordingPermissionService: screenRecordingService,
-            windowCaptureService: captureService
+            windowCaptureService: captureService,
+            normalPanelPresentationDelay: .zero
         )
 
         coordinator.start()
@@ -186,7 +187,8 @@ struct AppCoordinatorTests {
             installedAppService: MockInstalledAppService(),
             screenRecordingPermissionService: screenRecordingService,
             windowCaptureService: captureService,
-            windowFrontPresenter: presenter
+            windowFrontPresenter: presenter,
+            normalPanelPresentationDelay: .zero
         )
 
         coordinator.start()
@@ -266,7 +268,8 @@ struct AppCoordinatorTests {
             installedAppService: MockInstalledAppService(),
             screenRecordingPermissionService: screenRecordingService,
             windowCaptureService: captureService,
-            windowFrontPresenter: presenter
+            windowFrontPresenter: presenter,
+            normalPanelPresentationDelay: .zero
         )
 
         coordinator.start()
@@ -720,7 +723,8 @@ struct AppCoordinatorTests {
             iconProvider: MockIconProvider(),
             installedAppService: MockInstalledAppService(),
             screenRecordingPermissionService: screenRecordingService,
-            windowCaptureService: captureService
+            windowCaptureService: captureService,
+            normalPanelPresentationDelay: .zero
         )
 
         // 1. 起動してもパネル非表示の間はバックグラウンド自動キャプチャや権限リクエストは一切行われない

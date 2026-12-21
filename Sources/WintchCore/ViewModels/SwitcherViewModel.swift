@@ -29,11 +29,17 @@ public final class SwitcherViewModel {
     /// バックグラウンドキャプチャ・鮮度更新・キャッシュ整理の診断ログ出力用ロガー
     private static let captureLogger = Logger(subsystem: "dev.wintch.Wintch", category: "SwitcherCapture")
 
+    /// 通常スイッチャー起動後にパネルの実表示を遅延させる既定時間（クイックスイッチ用）
+    public static let defaultNormalPanelPresentationDelay: Duration = .milliseconds(120)
+
     /// 現在の表示モード
     public private(set) var mode: SwitcherMode = .inactive
 
-    /// スイッチャーパネルが表示中かどうか
+    /// スイッチャーパネルのセッションがアクティブかどうか
     public var isPresented: Bool { mode != .inactive }
+
+    /// 現在の表示セッションでパネルが実際に画面表示へ遷移済みかどうか（遅延待機中は false）
+    public private(set) var isPanelVisible: Bool = false
 
     /// 現在の検索クエリ文字列（ランチャーモード専用）
     public private(set) var searchQuery: String = ""
@@ -329,6 +335,12 @@ public final class SwitcherViewModel {
     private let partialClipRetryDelay: Duration
     /// ステージマネージャ型のライブ前面表示発動前のデバウンス待機時間（既定値は 100ms）
     private let stageManagerPreviewDebounceDuration: Duration
+    /// 通常スイッチャー起動後にパネルの実表示を開始するまでの遅延時間（既定値は 120ms）
+    private let normalPanelPresentationDelay: Duration
+    /// 通常スイッチャーの遅延表示待機タスク
+    private var panelPresentationDelayTask: Task<Void, Never>?
+    /// 遅延待機中の通常スイッチャーで、実表示開始時のキャッシュ整理に使用するフィルタ前生ウィンドウ候補
+    private var pendingDeferredPresentationRawCandidates: [RawWindowCandidate] = []
     /// ステージマネージャ型のプレビュー発動用デバウンスタスク
     private var stageManagerPreviewTask: Task<Void, Never>?
     /// ステージマネージャ型プレビュータスクの世代カウンタ（古い遅延タスクによる誤発動防止用）
@@ -408,6 +420,7 @@ public final class SwitcherViewModel {
     ///   - spaceChangeCaptureCooldownDuration: スペース切替後（視覚効果あり／視差効果を減らす ON 共通）にフォーカス遷移キャプチャを待機するクールダウン時間（既定値は 600ms）
     ///   - partialClipRetryDelay: パネル表示中・フォーカス遷移時の異常フレーム検知に対する 1 回限定リトライ待機時間（既定値は 380ms）
     ///   - stageManagerPreviewDebounceDuration: ステージマネージャ型のライブ前面表示発動前デバウンス時間（既定値は 100ms）
+    ///   - normalPanelPresentationDelay: 通常スイッチャー起動後にパネルの実表示を開始するまでの遅延時間（既定値は 120ms）
     public init(
         windowService: any WindowServicing,
         hotKeyMonitor: any HotKeyMonitoring,
@@ -432,7 +445,8 @@ public final class SwitcherViewModel {
         focusCaptureDebounceDuration: Duration = .milliseconds(300),
         spaceChangeCaptureCooldownDuration: Duration = WindowCaptureValidationPolicy.defaultSpaceChangeCooldownDuration,
         partialClipRetryDelay: Duration = WindowCaptureValidationPolicy.defaultPartialClipRetryDelay,
-        stageManagerPreviewDebounceDuration: Duration = StageManagerPreviewPolicy.defaultPreviewDebounceDuration
+        stageManagerPreviewDebounceDuration: Duration = StageManagerPreviewPolicy.defaultPreviewDebounceDuration,
+        normalPanelPresentationDelay: Duration = SwitcherViewModel.defaultNormalPanelPresentationDelay
     ) {
         self.windowService = windowService
         self.hotKeyMonitor = hotKeyMonitor
@@ -459,6 +473,7 @@ public final class SwitcherViewModel {
         self.spaceChangeCaptureCooldownDuration = spaceChangeCaptureCooldownDuration
         self.partialClipRetryDelay = partialClipRetryDelay
         self.stageManagerPreviewDebounceDuration = stageManagerPreviewDebounceDuration
+        self.normalPanelPresentationDelay = normalPanelPresentationDelay
 
         // 初期除外ルールが 1 件以上登録されている場合はキャプチャサービスへ即時同期する
         if !captureExclusionRules.isEmpty {
@@ -471,12 +486,28 @@ public final class SwitcherViewModel {
         }
     }
 
+    /// パネルの実表示を短い遅延後に開始すべきかを判定する純粋関数
+    /// - Parameters:
+    ///   - mode: 起動先の表示モード
+    ///   - isDragSession: ファイルドラッグ中の Tab 単独起動セッションかどうか
+    ///   - requiresAppActivation: セキュア入力保護下などで一時アプリアクティブ化が必要かどうか
+    ///   - delay: 設定されているパネル表示遅延時間
+    /// - Returns: パネル表示を遅延させる場合は true、即時表示する場合は false
+    public static func shouldDeferPanelPresentation(
+        mode: SwitcherMode,
+        isDragSession: Bool,
+        requiresAppActivation: Bool,
+        delay: Duration
+    ) -> Bool {
+        mode == .normal && !isDragSession && !requiresAppActivation && delay > .zero
+    }
+
     /// パネル表示に使用する解決済み言語を即時更新する
     /// - Parameter language: 新しい解決済み言語
     public func updateLanguage(_ language: ResolvedAppLanguage) {
         guard resolvedLanguage != language else { return }
         resolvedLanguage = language
-        if mode != .inactive {
+        if isPanelVisible {
             onSearchResultsUpdated?()
         }
     }
@@ -494,7 +525,7 @@ public final class SwitcherViewModel {
         guard isShowNotificationBadgesEnabled != enabled else { return }
         isShowNotificationBadgesEnabled = enabled
         if enabled {
-            if mode != .inactive {
+            if isPanelVisible {
                 scheduleNotificationBadgesRefresh()
             }
         } else {
@@ -771,7 +802,9 @@ public final class SwitcherViewModel {
         }
         if mode == .normal {
             resetDrumRollSlideOffset()
-            scheduleStageManagerPreviewUpdate()
+            if isPanelVisible {
+                scheduleStageManagerPreviewUpdate()
+            }
         }
     }
 
@@ -820,8 +853,10 @@ public final class SwitcherViewModel {
             recalculateGridColumnCount()
         }
         resetDrumRollSlideOffset()
-        onSearchResultsUpdated?()
-        scheduleStageManagerPreviewUpdate()
+        if isPanelVisible {
+            onSearchResultsUpdated?()
+            scheduleStageManagerPreviewUpdate()
+        }
     }
 
     /// 検索ランチャーのアプリグルーピング設定を更新し、ランチャーモード表示中であれば表示順とグループ構造を即時再構築する
@@ -1063,6 +1098,11 @@ public final class SwitcherViewModel {
             return
         }
 
+        // パネル遅延待機中に終了操作が押された場合は、スピナー表示と操作視認のため即座にパネルを表示する
+        if mode == .normal && !isPanelVisible {
+            revealDeferredNormalPanelIfNeeded(scheduleLivePreview: true)
+        }
+
         let targetMode = mode
         let capturedGeneration = presentationGeneration
         // UI へ処理中スピナーを即時反映し、前回タイムアウト後の監視タスクがあれば差し替える
@@ -1174,7 +1214,9 @@ public final class SwitcherViewModel {
             // 操作スペースが切り替わったため、旧スペースでの直近ライブ前面化記録を破棄し、
             // 待機中のライブ前面表示デバウンスタスクが誤発動しないよう安全側へ再評価する
             lastLivePreviewedWindowID = nil
-            scheduleStageManagerPreviewUpdate()
+            if isPanelVisible {
+                scheduleStageManagerPreviewUpdate()
+            }
         }
 
         guard focusCaptureTask != nil else {
@@ -1508,9 +1550,11 @@ public final class SwitcherViewModel {
             remainingAppIDs: currentMode == .launcher ? displayedAppResults.map(\.id) : []
         )
         resetDrumRollSlideOffset()
-        onSearchResultsUpdated?()
-        onPanelFocusRestoreNeeded?(currentMode)
-        scheduleStageManagerPreviewUpdate()
+        if isPanelVisible {
+            onSearchResultsUpdated?()
+            onPanelFocusRestoreNeeded?(currentMode)
+            scheduleStageManagerPreviewUpdate()
+        }
     }
 
     /// 現在選択中のウィンドウ項目またはアプリ起動候補の識別子を返す
@@ -1545,6 +1589,11 @@ public final class SwitcherViewModel {
     public func moveSelection(_ direction: ArrowDirection) {
         let count = activeResultCount
         guard mode != .inactive, count > 0 else { return }
+
+        // パネル遅延待機中に 2 回目の移動操作が押された場合は、タイマー満了を待たずに即座にパネルを表示する
+        if mode == .normal && !isPanelVisible {
+            revealDeferredNormalPanelIfNeeded(scheduleLivePreview: false)
+        }
 
         if usesGridLayoutForCurrentMode {
             selectedIndex = SwitcherGridLayout.moveIndex(
@@ -1690,13 +1739,14 @@ public final class SwitcherViewModel {
         }
     }
 
-    /// 権限確認とウィンドウ一覧取得を行い、指定されたモードでパネルを開く
+    /// 権限確認とウィンドウ一覧取得を行い、指定されたモードでセッションを開始しパネルを表示（または遅延表示予約）する
     /// - Parameters:
     ///   - targetMode: 起動先モード（.normal または .launcher）
     ///   - isDragSession: ファイルドラッグ中の Tab キー単独起動セッションとして開く場合は true
     private func present(targetMode: SwitcherMode, isDragSession: Bool = false) {
-        // パネル表示開始時はフォーカス遷移契機のバックグラウンドキャプチャを即座にキャンセルしてパネル側を優先する
+        // パネル表示開始時はフォーカス遷移契機のバックグラウンドキャプチャおよび旧遅延表示タスクを即座にキャンセルする
         cancelFocusCaptureTask()
+        cancelPanelPresentationDelayTask()
         // 前回セッションの別スペース切替待機タスクおよび一時維持していたキャプチャタスクを確実にキャンセルする
         if pendingActivationTask != nil {
             cancelPendingActivation()
@@ -1759,10 +1809,95 @@ public final class SwitcherViewModel {
         isDragSessionForCurrentPresentation = activeDragSession
         shouldActivateAppForCurrentSession = targetMode == .launcher
             || (!activeDragSession && hotKeyMonitor.requiresAppActivationOnPresentation)
+        isPanelVisible = false
+        capturedThumbnails = [:]
+        isScreenRecordingGranted = true
+        notificationBadges = .empty
         mode = targetMode
         hotKeyMonitor.activeMode = targetMode == .launcher
             ? .launcher
             : (activeDragSession ? .dragNormal : .normal)
+        if targetMode == .normal && normalDisplayStyle.usesGridLayout {
+            recalculateGridColumnCount()
+        }
+
+        let shouldDefer = Self.shouldDeferPanelPresentation(
+            mode: targetMode,
+            isDragSession: activeDragSession,
+            requiresAppActivation: shouldActivateAppForCurrentSession,
+            delay: normalPanelPresentationDelay
+        )
+        if shouldDefer {
+            // 短押し（クイックスイッチ）時はパネル表示と各種非同期更新を抑止し、遅延満了後のみ実表示する
+            pendingDeferredPresentationRawCandidates = rawCandidates
+            scheduleDeferredPanelPresentation(generation: presentationGeneration)
+        } else {
+            revealPresentation(rawCandidates: rawCandidates)
+        }
+    }
+
+    /// 通常スイッチャーのパネル実表示を一定時間後に開始する非同期タスクを予約する
+    /// - Parameter generation: 予約時点のセッション世代カウンタ
+    private func scheduleDeferredPanelPresentation(generation: Int) {
+        panelPresentationDelayTask?.cancel()
+        let delay = normalPanelPresentationDelay
+        panelPresentationDelayTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.presentationGeneration == generation {
+                    self.panelPresentationDelayTask = nil
+                }
+            }
+            try? await Task.sleep(for: delay)
+            guard let self,
+                  !Task.isCancelled,
+                  self.presentationGeneration == generation,
+                  self.mode == .normal,
+                  !self.isPanelVisible else {
+                return
+            }
+            self.revealDeferredNormalPanelIfNeeded(expectedGeneration: generation)
+        }
+    }
+
+    /// 遅延待機中の通常スイッチャーパネルを即座に実表示状態へ昇格させる
+    /// - Parameters:
+    ///   - expectedGeneration: 世代一致を検証する場合の期待セッション世代（即時昇格時は nil）
+    ///   - scheduleLivePreview: 実表示直後にステージマネージャ型のライブ前面表示をスケジュールする場合は true
+    private func revealDeferredNormalPanelIfNeeded(
+        expectedGeneration: Int? = nil,
+        scheduleLivePreview: Bool = true
+    ) {
+        guard mode == .normal, !isPanelVisible else { return }
+        if let expectedGeneration, presentationGeneration != expectedGeneration {
+            return
+        }
+        let rawCandidates = pendingDeferredPresentationRawCandidates
+        cancelPanelPresentationDelayTask()
+        revealPresentation(
+            rawCandidates: rawCandidates,
+            scheduleLivePreview: scheduleLivePreview
+        )
+    }
+
+    /// 進行中の通常スイッチャー遅延表示タスクと保持中の生候補スナップショットを破棄する
+    private func cancelPanelPresentationDelayTask() {
+        panelPresentationDelayTask?.cancel()
+        panelPresentationDelayTask = nil
+        pendingDeferredPresentationRawCandidates.removeAll()
+    }
+
+    /// パネルを実際に画面表示状態へ遷移させ、表示に伴う非同期更新（バッジ・キャプチャ・ライブ前面表示）を開始する
+    /// - Parameters:
+    ///   - rawCandidates: キャッシュ整理に用いるフィルタ前の生ウィンドウ候補一覧
+    ///   - scheduleLivePreview: 実表示直後にステージマネージャ型のライブ前面表示をスケジュールする場合は true
+    private func revealPresentation(
+        rawCandidates: [RawWindowCandidate],
+        scheduleLivePreview: Bool = true
+    ) {
+        guard mode != .inactive, !isPanelVisible else { return }
+        let targetMode = mode
+        isPanelVisible = true
+        pendingDeferredPresentationRawCandidates.removeAll()
 
         let shouldUseCapture = (targetMode == .normal && normalDisplayStyle.usesCapture)
             || (targetMode == .launcher && launcherDisplayStyle.usesCapture)
@@ -1785,10 +1920,10 @@ public final class SwitcherViewModel {
                 // MRU 最古→最新の順で参照して直近アクティブウィンドウが LRU 追い出し優先位置へ押し出されないようにする
                 pruneCaptureCacheSafely(
                     rawCandidates: rawCandidates,
-                    filteredEntries: sorted,
+                    filteredEntries: allEntries,
                     context: "present"
                 )
-                for entry in sorted.reversed() {
+                for entry in allEntries.reversed() {
                     guard !captureExclusionMatcher.isExcluded(entry) else { continue }
                     if let windowID = entry.cgWindowID,
                        let cached = windowCaptureService.cachedThumbnail(for: windowID) {
@@ -1796,7 +1931,7 @@ public final class SwitcherViewModel {
                     }
                 }
                 Self.captureLogger.debug(
-                    "パネル初期表示キャッシュ参照: entries=\(sorted.count) cacheHits=\(initialThumbnails.count)"
+                    "パネル初期表示キャッシュ参照: entries=\(self.allEntries.count) cacheHits=\(initialThumbnails.count)"
                 )
             }
             capturedThumbnails = initialThumbnails
@@ -1815,7 +1950,9 @@ public final class SwitcherViewModel {
 
         onPresentationChanged?(true)
         onModePresentationChanged?(targetMode, nil)
-        scheduleStageManagerPreviewUpdate()
+        if scheduleLivePreview {
+            scheduleStageManagerPreviewUpdate()
+        }
 
         if isShowNotificationBadgesEnabled {
             scheduleNotificationBadgesRefresh()
@@ -1825,11 +1962,11 @@ public final class SwitcherViewModel {
 
         if shouldUseCapture && isScreenRecordingGranted {
             let prioritySourceWindowID = Self.sourceWindowIDForCapture(
-                from: sorted,
+                from: allEntries,
                 excluding: captureExclusionMatcher
             )
             scheduleWindowCaptureRefresh(
-                for: sorted,
+                for: allEntries,
                 prioritySourceWindowID: prioritySourceWindowID
             )
         } else {
@@ -1845,7 +1982,10 @@ public final class SwitcherViewModel {
         reason: SwitcherDismissReason,
         keepInFlightCaptureForPendingActivation: Bool = false
     ) {
+        let shouldNotifyPresentationDismiss = isPanelVisible
         presentationGeneration += 1
+        cancelPanelPresentationDelayTask()
+        isPanelVisible = false
         lastSelectionStepDirection = 0
         selectionStepSequence = 0
         resetDrumRollSlideOffset()
@@ -1885,8 +2025,10 @@ public final class SwitcherViewModel {
         capturedThumbnails = [:]
         isScreenRecordingGranted = true
         selectedIndex = 0
-        onPresentationChanged?(false)
-        onModePresentationChanged?(.inactive, reason)
+        if shouldNotifyPresentationDismiss {
+            onPresentationChanged?(false)
+            onModePresentationChanged?(.inactive, reason)
+        }
     }
 
     /// パネル表示中に Dock からアプリケーション通知バッジを非同期取得し、同一セッションかつ表示中・設定 ON の場合のみ反映する
@@ -2192,10 +2334,12 @@ public final class SwitcherViewModel {
     }
 
     /// 対象ウィンドウへ切り替える直前に、切り替え元ウィンドウの進行中キャプチャ完了を短時間待つべきか判定する
+    /// パネル未表示のまま確定するクイックスイッチ時は体感遅延を防ぐため常に待機をスキップする
     /// - Parameter target: 切り替え先として選択されたウィンドウ項目
     /// - Returns: 別スペース切り替え直前の短時間待機が必要な場合は true
     private func shouldWaitForSourceWindowCaptureBeforeActivating(_ target: WindowEntry) -> Bool {
-        guard isCaptureActiveForCurrentMode,
+        guard isPanelVisible,
+              isCaptureActiveForCurrentMode,
               isScreenRecordingGranted,
               target.isOnScreen == false,
               let sourceWindowID = sourceWindowIDForCurrentSession,
@@ -2448,7 +2592,7 @@ public final class SwitcherViewModel {
 
     /// ステージマネージャ型の現在の選択対象に応じてライブ前面表示をスケジュールする
     private func scheduleStageManagerPreviewUpdate() {
-        guard mode != .inactive else {
+        guard mode != .inactive, isPanelVisible else {
             cancelStageManagerPreviewTask()
             return
         }

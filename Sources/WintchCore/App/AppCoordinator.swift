@@ -171,6 +171,8 @@ public final class AppCoordinator {
     ///   - appIdentity: アプリ識別情報（既定値はメインバンドルから取得）
     ///   - versionInfo: アプリバージョン情報（既定値はメインバンドルから取得）
     ///   - preferredLanguagesProvider: システム優先言語配列の提供クロージャ（既定値は `Locale.preferredLanguages`）
+    ///   - monitoringStartRetryDelays: 監視開始失敗時のバックオフ再試行遅延リスト
+    ///   - normalPanelPresentationDelay: 通常スイッチャー起動後にパネルの実表示を開始するまでの遅延時間（既定値は 120ms）
     public init(
         windowService: any WindowServicing,
         hotKeyMonitor: any HotKeyMonitoring,
@@ -193,7 +195,8 @@ public final class AppCoordinator {
             .milliseconds(500),
             .milliseconds(1_000),
             .milliseconds(1_500),
-        ]
+        ],
+        normalPanelPresentationDelay: Duration = SwitcherViewModel.defaultNormalPanelPresentationDelay
     ) {
         self.appIdentity = appIdentity
         self.versionInfo = versionInfo
@@ -248,7 +251,8 @@ public final class AppCoordinator {
             windowTitleTruncationMode: initialWindowTitleTruncationMode,
             isShowNotificationBadgesEnabled: initialShowNotificationBadges,
             captureExclusionRules: initialCaptureExclusionRules,
-            resolvedLanguage: initialResolvedLanguage
+            resolvedLanguage: initialResolvedLanguage,
+            normalPanelPresentationDelay: normalPanelPresentationDelay
         )
         self.permissionGuideViewModel = PermissionGuideViewModel(
             permissionService: permissionService,
