@@ -9,6 +9,19 @@
 
 > **Status**: Unreleased（未タグ付け・未公開）
 
+### Added
+
+- **キャプチャ除外ルール（「キャプチャ」設定メニュー）**: 設定画面の左サイドバーを 5 メニュー構成（一般・スイッチャー・ランチャー・キャプチャ・システム）へ拡張し、アプリ名・ウィンドウ名の正規表現（部分一致・大文字小文字非区別・単体／AND 条件・ルール単位の有効／無効トグル・再編集・削除・入力検証・`dev.wintch.captureExclusionRules` JSON 永続化・5 言語対応）によるキャプチャ除外ルール管理機能を追加。通常スイッチャーおよび検索ランチャーの「キャプチャ表示型」「ステージマネージャ型」の全キャプチャ経路において一致ウィンドウを `SCScreenshotManager.captureImage` 実行前に除外し、ルール変更時は進行中タスクをキャンセルしてキャッシュを即時破棄する（双方非キャプチャ時は最小権限原則を維持） ([PR #164](https://github.com/sawarame/Wintch/pull/164), [Issue #157](https://github.com/sawarame/Wintch/issues/157))
+
+### Changed
+
+- **macOS 27.3 以降向けアクセシビリティ権限誘導手順の自動分岐**: macOS 27.3 以降のシステム設定 UI（「システムとアプリの保護の上書き」）に合わせ、権限誘導画面（`PermissionGuideView`）の案内手順を実行環境の OS バージョン（`AccessibilityPermissionGuidePolicy`: `27.3` 未満は従来 3 ステップ、`27.3` 以上は「＋」からアプリ選択→「システム保護を上書き」確認の 4 ステップ）に応じて自動分岐するよう更新（配布版／開発版のアプリ名動的反映、5 言語対応、`fittingSize` ベース高さ自動再計算） ([PR #163](https://github.com/sawarame/Wintch/pull/163), [Issue #162](https://github.com/sawarame/Wintch/issues/162))
+- **ステージマネージャ型の選択中キャプチャ拡大表示**: ステージマネージャ型（通常スイッチャー・検索ランチャー共通、ファイルドラッグ中 `Tab` 起動・アプリグルーピング ON/OFF 含む）において、レイアウト枠や 3D 傾き角度を変えずに選択中候補のキャプチャ本体のみを左辺基準で `1.10` 倍に視覚拡大表示するよう改善（背面キャプチャ層での選択中カード・所属セクションの Z 順優先制御、3D 下端突き出し補償、Reduce Motion ON 時はアニメーション抑止しつつサイズ差維持） ([PR #160](https://github.com/sawarame/Wintch/pull/160), [Issue #158](https://github.com/sawarame/Wintch/issues/158))
+
+### Removed
+
+- **ステージマネージャ型の右側大きめキャプチャプレビュー廃止**: ステージマネージャ型（通常スイッチャー・検索ランチャー共通）の右側大きめキャプチャプレビューパネル（`StageManagerPreviewPanel`）および付随する高解像度上限・状態バッジを廃止し、全表示形式でキャプチャ取得上限解像度を標準サイズ（`432 × 270px`）へ統一（現在操作スペース実表示中ウィンドウのライブ前面表示・キャンセル復元・スペース切替保護は維持） ([PR #161](https://github.com/sawarame/Wintch/pull/161), [Issue #159](https://github.com/sawarame/Wintch/issues/159))
+
 ## [v0.6.8] - 2026-12-13
 
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.8) | Tag: `v0.6.8`）
