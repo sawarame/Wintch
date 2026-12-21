@@ -733,8 +733,43 @@ public enum SwitcherStageManagerLayout {
         scrollLeadingPadding + groupInnerPadding * 2 + cardBodyHeight + scrollTrailingPadding
     }
 
-    /// 横 1 列（上・下配置）の検索ランチャーにおけるアプリ起動候補タイル 1 件あたりの横幅（ポイント）
-    public static let horizontalAppLaunchCardWidth: CGFloat = 168
+    /// 横 1 列（上・下配置）の検索ランチャーにおける検索バー直結「アプリを起動」縦リストの最大高さ上限（ポイント・約 5 行分）
+    public static let maxHorizontalAppLaunchListHeight: CGFloat = 200
+
+    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リスト 1 行あたりの目安高さ（ポイント）
+    public static let horizontalAppLaunchRowEstimatedHeight: CGFloat = 38
+
+    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リストの最大スクロール高さを算出する
+    /// - Parameter availableScreenHeight: アクティブディスプレイの有効高さ（ポイント）
+    /// - Returns: 狭いディスプレイでも画面外へはみ出さないようクランプされた最大高さ（ポイント）
+    public static func maxHorizontalAppLaunchListHeight(availableScreenHeight: CGFloat) -> CGFloat {
+        guard availableScreenHeight.isFinite, availableScreenHeight > 0 else {
+            return maxHorizontalAppLaunchListHeight
+        }
+        let reserved = horizontalStageBandHeight + SwitcherPanelLayout.searchHeaderReservedHeight + 88
+        let usable = max(availableScreenHeight - reserved, 88)
+        return min(maxHorizontalAppLaunchListHeight, usable).rounded()
+    }
+
+    /// 横 1 列（上・下配置）のウィンドウセクション群に必要な厳密なコンテンツ横幅を算出する
+    /// - Parameter sections: 表示対象のウィンドウセクション一覧
+    /// - Returns: 左右余白とスペーシングを含む正確なコンテンツ横幅（候補 0 件時は 0）
+    public static func horizontalWindowSectionsContentWidth(
+        sections: [SwitcherStageManagerSection]
+    ) -> CGFloat {
+        guard !sections.isEmpty else { return 0 }
+        var totalWidth = scrollVerticalPadding * 2 + CGFloat(max(sections.count - 1, 0)) * sectionSpacing
+        for section in sections {
+            let cardsWidth = CGFloat(section.items.count) * horizontalCardBodyWidth
+                + CGFloat(max(section.items.count - 1, 0)) * groupCardSpacing
+            if section.isMultiWindowGroup {
+                totalWidth += cardsWidth + groupInnerPadding * 2
+            } else {
+                totalWidth += cardsWidth
+            }
+        }
+        return totalWidth
+    }
 
     /// 配置位置に応じた 1 ウィンドウカードあたりの主軸サイズ（左・右配置は高さ 114pt、上・下配置は幅 188pt）を返す
     /// - Parameter position: ステージマネージャ配置位置
@@ -2300,64 +2335,37 @@ public enum SwitcherStageManagerLayout {
         ) >= maxScrollHeight
     }
 
-    /// 横 1 列（上・下配置）のステージマネージャ型検索ランチャー一覧に必要な最小コンテンツ横幅を算出する
+    /// 横 1 列（上・下配置）のステージマネージャ型検索ランチャーのウィンドウカード列に必要な最小コンテンツ横幅を算出する
     /// - Parameters:
     ///   - sections: 表示対象のウィンドウセクション一覧
-    ///   - appLaunchCount: 表示対象のアプリ起動候補件数
-    ///   - hasLaunchSectionHeader: アプリ起動候補セクションを表示するかどうか
-    /// - Returns: 左右余白とスペーシングを含む最小保証横幅（ポイント）
+    ///   - appLaunchCount: 互換引数（上・下配置ではアプリ起動候補を検索バー直結の縦リストへ分離するためウィンドウ列幅には含めない）
+    ///   - hasLaunchSectionHeader: 互換引数
+    /// - Returns: 左右余白とスペーシングを含むウィンドウカード列の横幅（ポイント）
     public static func minimumHorizontalContentWidth(
         sections: [SwitcherStageManagerSection],
-        appLaunchCount: Int,
-        hasLaunchSectionHeader: Bool
+        appLaunchCount: Int = 0,
+        hasLaunchSectionHeader: Bool = false
     ) -> CGFloat {
-        let axisPadding = scrollVerticalPadding * 2
-        let hasLaunch = hasLaunchSectionHeader && appLaunchCount > 0
-        guard !sections.isEmpty || hasLaunch else { return axisPadding }
-
-        var totalWidth = axisPadding + CGFloat(max(sections.count - 1, 0)) * sectionSpacing
-        for section in sections {
-            let cardsWidth = CGFloat(section.items.count) * horizontalCardBodyWidth
-                + CGFloat(max(section.items.count - 1, 0)) * groupCardSpacing
-            if section.isMultiWindowGroup {
-                totalWidth += cardsWidth + groupInnerPadding * 2
-            } else {
-                totalWidth += cardsWidth
-            }
-        }
-
-        if hasLaunch {
-            if !sections.isEmpty {
-                totalWidth += sectionSpacing
-            }
-            // 半透明ガラス調ブロック内側余白（左右各 8pt）+ 起動候補カード群
-            let launchCardsWidth = CGFloat(appLaunchCount) * horizontalAppLaunchCardWidth
-                + CGFloat(max(appLaunchCount - 1, 0)) * 6
-            totalWidth += launchCardsWidth + 16
-        }
-
-        return totalWidth
+        _ = (appLaunchCount, hasLaunchSectionHeader)
+        let width = horizontalWindowSectionsContentWidth(sections: sections)
+        return width > 0 ? width : (scrollVerticalPadding * 2)
     }
 
-    /// 横 1 列（上・下配置）の検索ランチャーで横 `ScrollView` を固定最大幅＋`LazyHStack` で描画すべきか判定する
+    /// 横 1 列（上・下配置）の検索ランチャーでウィンドウカード列が横スクロール可能か判定する
     /// - Parameters:
     ///   - sections: 表示対象のウィンドウセクション一覧
-    ///   - appLaunchCount: 表示対象のアプリ起動候補件数
-    ///   - hasLaunchSectionHeader: アプリ起動候補セクションを表示するかどうか
+    ///   - appLaunchCount: 互換引数
+    ///   - hasLaunchSectionHeader: 互換引数
     ///   - maxScrollWidth: 横スクロール領域の最大横幅（ポイント）
-    /// - Returns: 最大横幅へ達するため固定幅スクロールを使うべき場合は true
+    /// - Returns: コンテンツ幅が最大横幅を超過して横スクロールが発生する場合は true
     public static func shouldUseFixedMaxScrollWidth(
         sections: [SwitcherStageManagerSection],
-        appLaunchCount: Int,
-        hasLaunchSectionHeader: Bool,
+        appLaunchCount: Int = 0,
+        hasLaunchSectionHeader: Bool = false,
         maxScrollWidth: CGFloat
     ) -> Bool {
-        guard maxScrollWidth > 0 else { return false }
-        return minimumHorizontalContentWidth(
-            sections: sections,
-            appLaunchCount: appLaunchCount,
-            hasLaunchSectionHeader: hasLaunchSectionHeader
-        ) >= maxScrollWidth
+        guard maxScrollWidth > 0, !sections.isEmpty else { return false }
+        return horizontalWindowSectionsContentWidth(sections: sections) > maxScrollWidth + 0.5
     }
 
     /// 選択中インデックスを中心として、重複なしで上から下へ展開した環状リングの元配列インデックス列を返す

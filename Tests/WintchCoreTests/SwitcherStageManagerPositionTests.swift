@@ -577,6 +577,72 @@ struct SwitcherStageManagerPositionTests {
         }
     }
 
+    /// 上・下配置の検索ランチャーでアプリ起動候補が検索バー直結の独立縦リストとして表示され、横ウィンドウ帯が最大幅を超過しないことを検証する
+    @Test("上・下配置の検索ランチャーで横ウィンドウ帯の幅が厳密クランプされ、アプリ起動候補が検索バー直結の縦リストとして収まる")
+    @MainActor
+    func horizontalLauncherSeparatesAppLaunchListAndClampsWindowBandWidth() {
+        let manyCandidates = (0..<10).map { index in
+            makeRawCandidate(id: "w-\(index)", pid: Int32(100 + index), appName: "Browser\(index)", title: "Tab \(index)")
+        }
+        let manyApps = (0..<10).map { index in
+            LaunchableApp(
+                displayName: "AppTool\(index)",
+                alternateName: "Tool\(index)",
+                bundleIdentifier: "com.example.tool.\(index)",
+                bundleURL: URL(fileURLWithPath: "/Applications/AppTool\(index).app")
+            )
+        }
+
+        let grantedScreenRecording = MockScreenRecordingPermissionService()
+        grantedScreenRecording.stubbedStatus = .granted
+        let screenSize = CGSize(width: 1280, height: 800)
+        let maxHorizontalWidth = SwitcherPanelLayout.maxStageManagerHorizontalScrollWidth(availableScreenWidth: screenSize.width)
+
+        // 純粋幅算出および縦リスト高さクランプの検証
+        #expect(SwitcherStageManagerLayout.horizontalWindowSectionsContentWidth(sections: []) == 0)
+        #expect(SwitcherStageManagerLayout.maxHorizontalAppLaunchListHeight(availableScreenHeight: 800) == SwitcherStageManagerLayout.maxHorizontalAppLaunchListHeight)
+        #expect(SwitcherStageManagerLayout.maxHorizontalAppLaunchListHeight(availableScreenHeight: 360) < SwitcherStageManagerLayout.maxHorizontalAppLaunchListHeight)
+
+        for position in [StageManagerPosition.top, .bottom] {
+            let windowService = MockWindowService()
+            windowService.stubbedCandidates = manyCandidates
+            let installedAppService = MockInstalledAppService()
+            installedAppService.stubbedApps = manyApps
+
+            let viewModel = SwitcherViewModel(
+                windowService: windowService,
+                hotKeyMonitor: MockHotKeyMonitor(),
+                permissionService: MockAccessibilityPermissionService(),
+                iconProvider: MockIconProvider(),
+                installedAppService: installedAppService,
+                screenRecordingPermissionService: grantedScreenRecording,
+                launcherDisplayStyle: .stageManager,
+                launcherStageManagerPosition: position,
+                isLauncherGroupedByApp: false
+            )
+            viewModel.updateAvailableScreenSize(screenSize)
+            viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+
+            // 1. 多数ウィンドウ表示時も横幅が maxHorizontalWidth を超過しないこと
+            let baseHosting = NSHostingView(rootView: SwitcherStageManagerView(viewModel: viewModel))
+            baseHosting.layoutSubtreeIfNeeded()
+            let baseSize = baseHosting.fittingSize
+            #expect(baseSize.width <= maxHorizontalWidth + 1.0)
+
+            // 2. アプリ起動候補のみヒット（ウィンドウ 0 件）時は横ウィンドウ帯を省き、検索バー幅＋縦リスト高さ上限内に収まること
+            viewModel.updateSearchQuery("AppTool")
+            #expect(viewModel.displayedResults.isEmpty)
+            #expect(viewModel.displayedAppResults.count == 10)
+            let appOnlyHosting = NSHostingView(rootView: SwitcherStageManagerView(viewModel: viewModel))
+            appOnlyHosting.layoutSubtreeIfNeeded()
+            let appOnlySize = appOnlyHosting.fittingSize
+            let expectedSearchWidth = SwitcherPanelLayout.stageManagerHorizontalSearchBarWidth(availableScreenWidth: screenSize.width)
+            #expect(appOnlySize.width <= expectedSearchWidth + SwitcherStageManagerLayout.scrollVerticalPadding * 2 + 2.0)
+            #expect(appOnlySize.height < screenSize.height)
+            #expect(appOnlySize.height > SwitcherStageManagerLayout.maxHorizontalAppLaunchListHeight)
+        }
+    }
+
     // MARK: - テストヘルパー
 
     /// テスト用の `SwitcherViewModel` を生成する
