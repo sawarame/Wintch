@@ -208,6 +208,18 @@ public final class SwitcherViewModel {
     /// ステージマネージャ型検索ランチャー（上・下配置）のパネル全体実測横幅（ポイント）
     public private(set) var stageManagerLauncherPanelWidth: CGFloat = 0
 
+    /// ステージマネージャ型検索ランチャー（上・下配置）の検索バー直結「アプリを起動」縦リストのスクロール上端 Y 座標（先頭 0、下スクロールで負）
+    public private(set) var stageManagerHorizontalAppLaunchScrollOriginY: CGFloat = 0
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）の「アプリを起動」縦リストに対する AppKit 直接スクロール要求
+    public private(set) var stageManagerHorizontalAppLaunchScrollRequest: StageManagerScrollRequest?
+
+    /// ステージマネージャ型検索ランチャー（上・下配置）の横ウィンドウ帯に対する AppKit 直接スクロール要求
+    public private(set) var stageManagerHorizontalWindowScrollRequest: StageManagerScrollRequest?
+
+    /// 直接スクロール要求の世代トークンカウンタ
+    @ObservationIgnored private var stageManagerDirectScrollToken: Int = 0
+
     /// 直前のドラムロールスライド開始時に適用したオフセット値（連続キー移動時の残り移動量引き継ぎおよび超過端通過判定に使用）
     public private(set) var drumRollSlideStartOffsetY: CGFloat = 0
 
@@ -723,10 +735,58 @@ public final class SwitcherViewModel {
         stageManagerLauncherPanelWidth = width
     }
 
+    /// 上・下配置の検索バー直結「アプリを起動」縦リストの現在スクロール位置を更新する
+    /// - Parameter originY: ビューポート上端を 0 としたコンテンツ上端の Y 座標（ポイント）
+    public func updateStageManagerHorizontalAppLaunchScrollOriginY(_ originY: CGFloat) {
+        guard originY.isFinite, abs(stageManagerHorizontalAppLaunchScrollOriginY - originY) >= 0.25 else {
+            return
+        }
+        stageManagerHorizontalAppLaunchScrollOriginY = originY
+    }
+
+    /// 上・下配置の検索バー直結「アプリを起動」縦リストへ AppKit 直接スクロール要求を発行する
+    /// - Parameters:
+    ///   - offsetFromStart: コンテンツ上端からの目標スクロール距離（ポイント）
+    ///   - animated: 滑らかなアニメーションを適用する場合は true
+    public func requestStageManagerHorizontalAppLaunchScroll(
+        offsetFromStart: CGFloat,
+        animated: Bool
+    ) {
+        guard offsetFromStart.isFinite else { return }
+        let clamped = max(offsetFromStart, 0)
+        stageManagerDirectScrollToken &+= 1
+        stageManagerHorizontalAppLaunchScrollRequest = StageManagerScrollRequest(
+            token: stageManagerDirectScrollToken,
+            axis: .vertical,
+            offsetFromStart: clamped,
+            animated: animated
+        )
+    }
+
+    /// 上・下配置の横ウィンドウ帯へ AppKit 直接スクロール要求を発行する
+    /// - Parameters:
+    ///   - offsetFromStart: コンテンツ左端からの目標スクロール距離（ポイント）
+    ///   - animated: 滑らかなアニメーションを適用する場合は true
+    public func requestStageManagerHorizontalWindowScroll(
+        offsetFromStart: CGFloat,
+        animated: Bool
+    ) {
+        guard offsetFromStart.isFinite else { return }
+        let clamped = max(offsetFromStart, 0)
+        stageManagerDirectScrollToken &+= 1
+        stageManagerHorizontalWindowScrollRequest = StageManagerScrollRequest(
+            token: stageManagerDirectScrollToken,
+            axis: .horizontal,
+            offsetFromStart: clamped,
+            animated: animated
+        )
+    }
+
     /// ステージマネージャ型検索ランチャーのスクロール位置オフセットを先頭（0）へリセットする
     public func resetStageManagerLauncherScrollOriginY() {
         stageManagerLauncherScrollOriginY = 0
         stageManagerLauncherScrollOriginX = 0
+        stageManagerHorizontalAppLaunchScrollOriginY = 0
     }
 
     /// ステージマネージャ型検索ランチャーのスクロール位置および各種実測レイアウトメトリクスを初期状態へリセットする
@@ -739,6 +799,9 @@ public final class SwitcherViewModel {
         stageManagerLauncherViewportWidth = 0
         stageManagerLauncherScrollViewportMinX = 0
         stageManagerLauncherPanelWidth = 0
+        stageManagerHorizontalAppLaunchScrollOriginY = 0
+        stageManagerHorizontalAppLaunchScrollRequest = nil
+        stageManagerHorizontalWindowScrollRequest = nil
     }
 
     /// 通常スイッチャーのステージマネージャ表示位置を即時更新する

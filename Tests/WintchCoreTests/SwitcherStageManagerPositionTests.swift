@@ -643,6 +643,172 @@ struct SwitcherStageManagerPositionTests {
         }
     }
 
+    /// 横ウィンドウ帯・縦アプリ起動候補リストの直接スクロール目標計算およびオーバーレイスクロールインジケーター算出を検証する
+    @Test("横ウィンドウ帯と縦アプリ起動候補リストのスクロール目標位置・オーバーレイインジケーターが正確に計算される")
+    func directScrollTargetsAndOverlayIndicatorMetrics() {
+        // 横ウィンドウ帯: 中央カードはビューポート中央へ、先頭・末尾は [0, maxScrollX] へクランプ
+        #expect(
+            SwitcherStageManagerLayout.horizontalScrollTargetOffsetX(
+                cardCenterX: 100,
+                viewportWidth: 800,
+                contentWidth: 2000
+            ) == 0
+        )
+        #expect(
+            SwitcherStageManagerLayout.horizontalScrollTargetOffsetX(
+                cardCenterX: 1000,
+                viewportWidth: 800,
+                contentWidth: 2000
+            ) == 600
+        )
+        #expect(
+            SwitcherStageManagerLayout.horizontalScrollTargetOffsetX(
+                cardCenterX: 1900,
+                viewportWidth: 800,
+                contentWidth: 2000
+            ) == 1200
+        )
+
+        // 縦アプリ起動候補リスト: 10 件の合計高さおよび可視外行への最小限スクロール追従
+        let contentHeight = SwitcherStageManagerLayout.horizontalAppLaunchListContentHeight(appCount: 10)
+        #expect(contentHeight == CGFloat(10 * 42 + 9 * 4))
+        let viewportHeight: CGFloat = 200
+        // 可視範囲内の行（index 2: minY = 92, maxY = 134）は現在位置 0 を維持
+        #expect(
+            SwitcherStageManagerLayout.verticalScrollTargetOffsetY(
+                itemMinY: 92,
+                itemHeight: 42,
+                currentOffsetY: 0,
+                viewportHeight: viewportHeight,
+                contentHeight: contentHeight,
+                edgeMargin: 6
+            ) == 0
+        )
+        // 下側にはみ出す行（index 5: minY = 230, maxY = 272）は下端＋余白が収まる位置（78）へスクロール
+        #expect(
+            SwitcherStageManagerLayout.verticalScrollTargetOffsetY(
+                itemMinY: 230,
+                itemHeight: 42,
+                currentOffsetY: 0,
+                viewportHeight: viewportHeight,
+                contentHeight: contentHeight,
+                edgeMargin: 6
+            ) == 78
+        )
+        // 上側にはみ出す行（index 0: minY = 0）へ循環復帰時は先頭（0）へ戻る
+        #expect(
+            SwitcherStageManagerLayout.verticalScrollTargetOffsetY(
+                itemMinY: 0,
+                itemHeight: 42,
+                currentOffsetY: 200,
+                viewportHeight: viewportHeight,
+                contentHeight: contentHeight,
+                edgeMargin: 6
+            ) == 0
+        )
+
+        // オーバーレイスクロールインジケーター: 非スクロール時は nil、スクロール可能時は進捗 0→1 に応じてつまみが移動
+        #expect(
+            SwitcherStageManagerLayout.overlayScrollIndicatorMetrics(
+                scrollOrigin: 0,
+                viewportExtent: 200,
+                contentExtent: 180,
+                trackLength: 192
+            ) == nil
+        )
+        let topMetrics = SwitcherStageManagerLayout.overlayScrollIndicatorMetrics(
+            scrollOrigin: 0,
+            viewportExtent: 200,
+            contentExtent: 456,
+            trackLength: 192
+        )
+        let bottomMetrics = SwitcherStageManagerLayout.overlayScrollIndicatorMetrics(
+            scrollOrigin: -256,
+            viewportExtent: 200,
+            contentExtent: 456,
+            trackLength: 192
+        )
+        #expect(topMetrics != nil && bottomMetrics != nil)
+        #expect(topMetrics?.thumbOffset == 0)
+        if let bottomMetrics {
+            #expect(abs((bottomMetrics.thumbOffset + bottomMetrics.thumbLength) - 192) <= 0.5)
+        }
+    }
+
+    /// 上・下配置の検索ランチャーで `Option + Tab` や矢印キー移動に応じて実際の `NSScrollView` が追従することを検証する
+    @Test("上・下配置の検索ランチャーでキー移動時にアプリ起動候補縦リストの NSScrollView が実際に追従する")
+    @MainActor
+    func horizontalLauncherAppListActuallyScrollsOnKeyNavigation() {
+        let manyApps = (0..<12).map { index in
+            LaunchableApp(
+                displayName: "TestApp\(String(format: "%02d", index))",
+                alternateName: "テストアプリ\(index)",
+                bundleIdentifier: "com.example.testapp.\(index)",
+                bundleURL: URL(fileURLWithPath: "/Applications/TestApp\(index).app")
+            )
+        }
+        let installedAppService = MockInstalledAppService()
+        installedAppService.stubbedApps = manyApps
+        let screenRecording = MockScreenRecordingPermissionService()
+        screenRecording.stubbedStatus = .granted
+
+        let viewModel = SwitcherViewModel(
+            windowService: MockWindowService(),
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            installedAppService: installedAppService,
+            screenRecordingPermissionService: screenRecording,
+            launcherDisplayStyle: .stageManager,
+            launcherStageManagerPosition: .bottom,
+            isLauncherGroupedByApp: false
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1280, height: 800))
+        viewModel.handleHotKeyEvent(.launcherTriggerPressed)
+        viewModel.updateSearchQuery("TestApp")
+        #expect(viewModel.displayedAppResults.count == 12)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 400),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let hostingView = NSHostingView(rootView: SwitcherStageManagerView(viewModel: viewModel))
+        window.contentView = hostingView
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        hostingView.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        // Option + Tab 相当（トリガー押下）および下矢印キーで下側の候補（index 8）まで移動する
+        for step in 0..<8 {
+            if step % 2 == 0 {
+                viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+            } else {
+                viewModel.moveSelection(.down)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+
+        #expect(viewModel.selectedIndex == 8)
+        #expect(viewModel.stageManagerHorizontalAppLaunchScrollRequest != nil)
+        #expect((viewModel.stageManagerHorizontalAppLaunchScrollRequest?.offsetFromStart ?? 0) > 100)
+        // 実際の NSScrollView が先頭（0）から下方向へスクロールしていること
+        #expect(viewModel.stageManagerHorizontalAppLaunchScrollOriginY < -50)
+
+        // 末尾を超えた先頭循環（または検索リセット）で先頭付近へ復帰すること
+        for _ in 0..<4 {
+            viewModel.moveSelection(.down)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        #expect(viewModel.selectedIndex == 0)
+        #expect(viewModel.stageManagerHorizontalAppLaunchScrollOriginY > -10)
+    }
+
     // MARK: - テストヘルパー
 
     /// テスト用の `SwitcherViewModel` を生成する

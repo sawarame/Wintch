@@ -694,6 +694,62 @@ public struct SwitcherStageManagerContentLayoutMetrics: Equatable, Sendable {
     )
 }
 
+/// AppKit `NSScrollView` へ直接適用するプログラムスクロール要求の軸種別
+public enum StageManagerScrollAxis: Equatable, Sendable {
+    /// 横方向（X 軸）スクロール
+    case horizontal
+    /// 縦方向（Y 軸）スクロール
+    case vertical
+}
+
+/// AppKit `NSScrollView` の表示原点へ直接追従させるためのプログラムスクロール要求モデル
+public struct StageManagerScrollRequest: Equatable, Sendable {
+    /// 同一目標座標への再要求を区別するための単調増加トークン
+    public let token: Int
+    /// スクロール対象軸
+    public let axis: StageManagerScrollAxis
+    /// コンテンツ先頭端（左端または上端）からの正の目標スクロール距離（ポイント）
+    public let offsetFromStart: CGFloat
+    /// 滑らかなイージングアニメーションを適用する場合は true
+    public let animated: Bool
+
+    /// スクロール要求モデルを初期化する
+    /// - Parameters:
+    ///   - token: 要求を識別する単調増加トークン
+    ///   - axis: スクロール対象軸
+    ///   - offsetFromStart: 先頭端からの目標スクロール距離（ポイント）
+    ///   - animated: アニメーション付きでスクロールする場合は true
+    public init(
+        token: Int,
+        axis: StageManagerScrollAxis,
+        offsetFromStart: CGFloat,
+        animated: Bool
+    ) {
+        self.token = token
+        self.axis = axis
+        self.offsetFromStart = offsetFromStart
+        self.animated = animated
+    }
+}
+
+/// ステージマネージャ型検索ランチャーのオーバーレイスクロールインジケーター描画ジオメトリ
+public struct SwitcherStageManagerOverlayScrollIndicatorMetrics: Equatable, Sendable {
+    /// インジケーターのつまみ（サム）の長さ（ポイント）
+    public let thumbLength: CGFloat
+
+    /// トラック先頭端からのつまみ開始オフセット（ポイント）
+    public let thumbOffset: CGFloat
+
+    /// インジケーター描画ジオメトリを初期化する
+    /// - Parameters:
+    ///   - thumbLength: つまみの長さ（ポイント）
+    ///   - thumbOffset: トラック先頭端からのオフセット（ポイント）
+    public init(thumbLength: CGFloat, thumbOffset: CGFloat) {
+        self.thumbLength = thumbLength
+        self.thumbOffset = thumbOffset
+    }
+}
+
 /// ステージマネージャ型表示のセクション構築・スクロール先解決・高さ推定を行う純粋ビジネスロジック群
 public enum SwitcherStageManagerLayout {
     /// カード内プレビュー領域の固定最大高さ（ポイント）
@@ -736,8 +792,132 @@ public enum SwitcherStageManagerLayout {
     /// 横 1 列（上・下配置）の検索ランチャーにおける検索バー直結「アプリを起動」縦リストの最大高さ上限（ポイント・約 5 行分）
     public static let maxHorizontalAppLaunchListHeight: CGFloat = 200
 
-    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リスト 1 行あたりの目安高さ（ポイント）
-    public static let horizontalAppLaunchRowEstimatedHeight: CGFloat = 38
+    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リスト 1 行あたりの固定高さ（ポイント）
+    public static let horizontalAppLaunchRowHeight: CGFloat = 42
+
+    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リストの行間（ポイント）
+    public static let horizontalAppLaunchRowSpacing: CGFloat = 4
+
+    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リスト 1 行あたりの目安高さ（互換用）
+    public static var horizontalAppLaunchRowEstimatedHeight: CGFloat {
+        horizontalAppLaunchRowHeight
+    }
+
+    /// オーバーレイスクロールインジケーターの横幅（ポイント）
+    public static let overlayScrollIndicatorWidth: CGFloat = 3.5
+
+    /// オーバーレイスクロールインジケーターの最小つまみ長さ（ポイント）
+    public static let overlayScrollIndicatorMinThumbLength: CGFloat = 24
+
+    /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リストのコンテンツ全高を算出する
+    /// - Parameter appCount: アプリ起動候補の件数
+    /// - Returns: 全行と行間を含むコンテンツ合計高さ（ポイント）
+    public static func horizontalAppLaunchListContentHeight(appCount: Int) -> CGFloat {
+        guard appCount > 0 else { return 0 }
+        return CGFloat(appCount) * horizontalAppLaunchRowHeight
+            + CGFloat(max(appCount - 1, 0)) * horizontalAppLaunchRowSpacing
+    }
+
+    /// 横 1 列（上・下配置）のウィンドウ帯で選択カード中心をビューポート中央へ収めるための目標スクロール X オフセット（正の値）を算出する
+    /// - Parameters:
+    ///   - cardCenterX: コンテンツ左端基準の選択カード中心 X 座標（ポイント）
+    ///   - viewportWidth: 横スクロール領域の可視横幅（ポイント）
+    ///   - contentWidth: 横スクロールコンテンツの全体横幅（ポイント）
+    /// - Returns: `[0, maxScrollX]` へクランプされた目標スクロール位置（ポイント）
+    public static func horizontalScrollTargetOffsetX(
+        cardCenterX: CGFloat,
+        viewportWidth: CGFloat,
+        contentWidth: CGFloat
+    ) -> CGFloat {
+        guard cardCenterX.isFinite,
+              viewportWidth.isFinite, viewportWidth > 0,
+              contentWidth.isFinite else {
+            return 0
+        }
+        let maxOffset = max(contentWidth - viewportWidth, 0)
+        guard maxOffset > 0 else { return 0 }
+        let idealOffset = cardCenterX - viewportWidth / 2.0
+        return min(max(idealOffset, 0), maxOffset)
+    }
+
+    /// 縦スクロールリストで選択行を可視領域内へ収めるための目標スクロール Y オフセット（上端 0 からの正の距離）を算出する
+    /// すでに可視領域内にある場合は現在位置を維持し、上側／下側へはみ出している場合のみ最小限に追従する
+    /// - Parameters:
+    ///   - itemMinY: コンテンツ上端基準の選択行上端 Y 座標（ポイント）
+    ///   - itemHeight: 選択行の高さ（ポイント）
+    ///   - currentOffsetY: 現在のスクロール量（上端 0 からの正の距離、ポイント）
+    ///   - viewportHeight: スクロール領域の可視高さ（ポイント）
+    ///   - contentHeight: コンテンツ全体の高さ（ポイント）
+    ///   - edgeMargin: 上下端のソフトフェード等を避けるための追加余白（ポイント・既定値 4）
+    /// - Returns: `[0, maxScrollY]` へクランプされた目標スクロール位置（ポイント）
+    public static func verticalScrollTargetOffsetY(
+        itemMinY: CGFloat,
+        itemHeight: CGFloat,
+        currentOffsetY: CGFloat,
+        viewportHeight: CGFloat,
+        contentHeight: CGFloat,
+        edgeMargin: CGFloat = 4
+    ) -> CGFloat {
+        guard itemMinY.isFinite,
+              itemHeight.isFinite, itemHeight > 0,
+              currentOffsetY.isFinite,
+              viewportHeight.isFinite, viewportHeight > 0,
+              contentHeight.isFinite else {
+            return 0
+        }
+        let maxOffset = max(contentHeight - viewportHeight, 0)
+        guard maxOffset > 0 else { return 0 }
+
+        let safeCurrent = min(max(currentOffsetY, 0), maxOffset)
+        let safeMargin = edgeMargin.isFinite ? max(edgeMargin, 0) : 0
+        let itemMaxY = itemMinY + itemHeight
+
+        let visibleTop = safeCurrent + safeMargin
+        let visibleBottom = safeCurrent + viewportHeight - safeMargin
+
+        if itemMinY < visibleTop {
+            return min(max(itemMinY - safeMargin, 0), maxOffset)
+        }
+        if itemMaxY > visibleBottom {
+            return min(max(itemMaxY + safeMargin - viewportHeight, 0), maxOffset)
+        }
+        return safeCurrent
+    }
+
+    /// スクロール量・可視サイズ・全体サイズから極細オーバーレイスクロールインジケーターの描画ジオメトリを算出する
+    /// - Parameters:
+    ///   - scrollOrigin: ビューポート基準のスクロールオフセット（先頭 0、進行方向へ負の値）
+    ///   - viewportExtent: 可視領域サイズ（ポイント）
+    ///   - contentExtent: コンテンツ全体サイズ（ポイント）
+    ///   - trackLength: インジケーターを描画可能なトラック長さ（ポイント）
+    ///   - minThumbLength: つまみの最小長さ（ポイント）
+    /// - Returns: スクロール可能な場合はインジケータージオメトリ、スクロール不要時は nil
+    public static func overlayScrollIndicatorMetrics(
+        scrollOrigin: CGFloat,
+        viewportExtent: CGFloat,
+        contentExtent: CGFloat,
+        trackLength: CGFloat,
+        minThumbLength: CGFloat = overlayScrollIndicatorMinThumbLength
+    ) -> SwitcherStageManagerOverlayScrollIndicatorMetrics? {
+        guard scrollOrigin.isFinite,
+              viewportExtent.isFinite, viewportExtent > 0,
+              contentExtent.isFinite, contentExtent > viewportExtent + 0.5,
+              trackLength.isFinite, trackLength > 0 else {
+            return nil
+        }
+
+        let ratio = min(max(viewportExtent / contentExtent, 0), 1)
+        let safeMinThumb = min(max(minThumbLength, 8), trackLength)
+        let thumbLength = min(max((trackLength * ratio).rounded(), safeMinThumb), trackLength)
+        let maxScroll = max(contentExtent - viewportExtent, 1)
+        let scrolledDistance = min(max(-scrollOrigin, 0), maxScroll)
+        let progress = scrolledDistance / maxScroll
+        let thumbOffset = (trackLength - thumbLength) * progress
+        return SwitcherStageManagerOverlayScrollIndicatorMetrics(
+            thumbLength: thumbLength,
+            thumbOffset: thumbOffset
+        )
+    }
 
     /// 横 1 列（上・下配置）の検索ランチャーにおける「アプリを起動」縦リストの最大スクロール高さを算出する
     /// - Parameter availableScreenHeight: アクティブディスプレイの有効高さ（ポイント）

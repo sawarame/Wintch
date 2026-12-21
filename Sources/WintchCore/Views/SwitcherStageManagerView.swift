@@ -280,39 +280,109 @@ public struct SwitcherStageManagerView: View {
     }
 
     /// 上・下配置の検索ランチャーで検索バー直下（下配置時は直上）に独立表示する「アプリを起動」縦リストビュー
-    /// 横スクロール列から分離して縦リストで表示することで、右側の見切れや選択迷子を解消し専用スクロール追従を行う
+    /// 横スクロール列から分離して縦リストで表示し、レガシースクロールバーを廃した極細半透明オーバーレイインジケーターと
+    /// AppKit `NSScrollView` 直接スクロール追従により、`Option + Tab` や矢印キー移動でも確実に追従する
     private var horizontalAppLaunchListView: some View {
         let appResults = viewModel.displayedAppResults
         let maxListHeight = SwitcherStageManagerLayout.maxHorizontalAppLaunchListHeight(
             availableScreenHeight: viewModel.availableScreenSize.height
         )
-        let estimatedRowsHeight = CGFloat(appResults.count) * SwitcherStageManagerLayout.horizontalAppLaunchRowEstimatedHeight
-            + CGFloat(max(appResults.count - 1, 0)) * 4
-        let needsVerticalScroll = estimatedRowsHeight > maxListHeight
+        let contentHeight = SwitcherStageManagerLayout.horizontalAppLaunchListContentHeight(
+            appCount: appResults.count
+        )
+        let needsVerticalScroll = contentHeight > maxListHeight + 0.5
+        let indicatorTrackInset: CGFloat = 4
+        let indicatorTrackLength = max(maxListHeight - indicatorTrackInset * 2, 0)
+        let indicatorMetrics: SwitcherStageManagerOverlayScrollIndicatorMetrics? = needsVerticalScroll
+            ? SwitcherStageManagerLayout.overlayScrollIndicatorMetrics(
+                scrollOrigin: viewModel.stageManagerHorizontalAppLaunchScrollOriginY,
+                viewportExtent: maxListHeight,
+                contentExtent: contentHeight,
+                trackLength: indicatorTrackLength
+            )
+            : nil
 
         return VStack(alignment: .leading, spacing: 6) {
             appLaunchSectionHeader(title: viewModel.launchSectionHeaderTitle)
 
-            ScrollViewReader { proxy in
-                Group {
-                    if needsVerticalScroll {
-                        ScrollView(.vertical, showsIndicators: true) {
-                            horizontalAppLaunchRows(appResults: appResults)
-                        }
-                        .frame(height: maxListHeight)
-                    } else {
-                        horizontalAppLaunchRows(appResults: appResults)
+            Group {
+                if needsVerticalScroll {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        horizontalAppLaunchRows(
+                            appResults: appResults,
+                            trailingInsetForIndicator: 8
+                        )
+                        .background(
+                            StageManagerScrollOffsetObserverView(
+                                scrollRequest: viewModel.stageManagerHorizontalAppLaunchScrollRequest,
+                                onScrollOriginChanged: { origin in
+                                    viewModel.updateStageManagerHorizontalAppLaunchScrollOriginY(origin.y)
+                                }
+                            )
+                        )
                     }
+                    .frame(height: maxListHeight)
+                    .clipped()
+                    .mask {
+                        launcherViewportMask(
+                            viewportHeight: maxListHeight,
+                            isScrollable: true
+                        )
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if let indicatorMetrics {
+                            Capsule(style: .continuous)
+                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.34 : 0.24))
+                                .frame(
+                                    width: SwitcherStageManagerLayout.overlayScrollIndicatorWidth,
+                                    height: indicatorMetrics.thumbLength
+                                )
+                                .offset(y: indicatorTrackInset + indicatorMetrics.thumbOffset)
+                                .padding(.trailing, 1.5)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                } else {
+                    horizontalAppLaunchRows(
+                        appResults: appResults,
+                        trailingInsetForIndicator: 0
+                    )
                 }
-                .onAppear {
-                    scrollHorizontalAppLaunchListToSelected(using: proxy, animated: false)
-                }
-                .onChange(of: viewModel.selectedIndex) { _, _ in
-                    scrollHorizontalAppLaunchListToSelected(using: proxy, animated: true)
-                }
-                .onChange(of: viewModel.searchQuery) { _, _ in
-                    scrollHorizontalAppLaunchListToSelected(using: proxy, animated: false)
-                }
+            }
+            .onAppear {
+                viewModel.updateStageManagerHorizontalAppLaunchScrollOriginY(0)
+                requestHorizontalAppLaunchScroll(
+                    forSelectedIndex: viewModel.selectedIndex,
+                    viewportHeight: maxListHeight,
+                    contentHeight: contentHeight,
+                    animated: false
+                )
+            }
+            .onChange(of: viewModel.selectedIndex) { _, newIndex in
+                requestHorizontalAppLaunchScroll(
+                    forSelectedIndex: newIndex,
+                    viewportHeight: maxListHeight,
+                    contentHeight: contentHeight,
+                    animated: true
+                )
+            }
+            .onChange(of: viewModel.searchQuery) { _, _ in
+                viewModel.updateStageManagerHorizontalAppLaunchScrollOriginY(0)
+                requestHorizontalAppLaunchScroll(
+                    forSelectedIndex: viewModel.selectedIndex,
+                    viewportHeight: maxListHeight,
+                    contentHeight: contentHeight,
+                    animated: false,
+                    forceResetToTopIfUnselected: true
+                )
+            }
+            .onChange(of: appResults.count) { _, _ in
+                requestHorizontalAppLaunchScroll(
+                    forSelectedIndex: viewModel.selectedIndex,
+                    viewportHeight: maxListHeight,
+                    contentHeight: contentHeight,
+                    animated: false
+                )
             }
         }
         .padding(8)
@@ -320,10 +390,15 @@ public struct SwitcherStageManagerView: View {
     }
 
     /// 上・下配置の検索ランチャー内「アプリを起動」縦リストの行一覧を構築する
-    /// - Parameter appResults: 表示対象のアプリ起動候補一覧
+    /// - Parameters:
+    ///   - appResults: 表示対象のアプリ起動候補一覧
+    ///   - trailingInsetForIndicator: 右端オーバーレイインジケーターと重ならないよう確保する右余白（ポイント）
     /// - Returns: 縦並びの起動候補行スタック
-    private func horizontalAppLaunchRows(appResults: [AppSearchResult]) -> some View {
-        VStack(spacing: 4) {
+    private func horizontalAppLaunchRows(
+        appResults: [AppSearchResult],
+        trailingInsetForIndicator: CGFloat
+    ) -> some View {
+        VStack(spacing: SwitcherStageManagerLayout.horizontalAppLaunchRowSpacing) {
             ForEach(Array(appResults.enumerated()), id: \.element.id) { appOffset, appResult in
                 let unifiedIndex = viewModel.displayedResults.count + appOffset
                 StageManagerAppLaunchRowView(
@@ -331,37 +406,58 @@ public struct SwitcherStageManagerView: View {
                     icon: viewModel.icon(forAppURL: appResult.app.bundleURL),
                     badgeLabel: viewModel.badgeLabel(for: appResult.app),
                     isSelected: unifiedIndex == viewModel.selectedIndex,
-                    launchBadgeTitle: viewModel.strings.launcherLaunchBadge
+                    launchBadgeTitle: viewModel.strings.launcherLaunchBadge,
+                    fixedHeight: SwitcherStageManagerLayout.horizontalAppLaunchRowHeight
                 )
-                .id(SwitcherStageManagerLayout.appLaunchScrollID(for: appResult.id))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     viewModel.selectAndActivate(at: unifiedIndex)
                 }
             }
         }
+        .padding(.trailing, trailingInsetForIndicator)
     }
 
-    /// 独立した「アプリを起動」縦リスト内で、選択中のアプリ起動候補へスクロール位置を追従させる
+    /// 独立した「アプリを起動」縦リストに対し、選択中候補が確実に可視領域へ収まる AppKit スクロール要求を発行する
     /// - Parameters:
-    ///   - proxy: 縦リスト専用の `ScrollViewProxy`
-    ///   - animated: 短いアニメーションを適用する場合は true
-    private func scrollHorizontalAppLaunchListToSelected(
-        using proxy: ScrollViewProxy,
-        animated: Bool
+    ///   - selectedIndex: 現在の統一選択インデックス
+    ///   - viewportHeight: 縦リストの可視高さ（ポイント）
+    ///   - contentHeight: 縦リスト全体のコンテンツ高さ（ポイント）
+    ///   - animated: 滑らかなアニメーション付きでスクロールする場合は true
+    ///   - forceResetToTopIfUnselected: アプリ起動候補以外が選択中のとき先頭（0）へ戻す場合は true
+    private func requestHorizontalAppLaunchScroll(
+        forSelectedIndex selectedIndex: Int,
+        viewportHeight: CGFloat,
+        contentHeight: CGFloat,
+        animated: Bool,
+        forceResetToTopIfUnselected: Bool = false
     ) {
-        let appIndex = viewModel.selectedIndex - viewModel.displayedResults.count
-        guard viewModel.displayedAppResults.indices.contains(appIndex) else { return }
-        let targetID = SwitcherStageManagerLayout.appLaunchScrollID(
-            for: viewModel.displayedAppResults[appIndex].id
-        )
-        if animated {
-            withAnimation(.easeOut(duration: 0.08)) {
-                proxy.scrollTo(targetID, anchor: .center)
-            }
+        guard contentHeight > viewportHeight + 0.5 else { return }
+        let appIndex = selectedIndex - viewModel.displayedResults.count
+        let targetOffsetY: CGFloat
+        if viewModel.displayedAppResults.indices.contains(appIndex) {
+            let rowPitch = SwitcherStageManagerLayout.horizontalAppLaunchRowHeight
+                + SwitcherStageManagerLayout.horizontalAppLaunchRowSpacing
+            let itemMinY = CGFloat(appIndex) * rowPitch
+            let currentOffset = max(-viewModel.stageManagerHorizontalAppLaunchScrollOriginY, 0)
+            targetOffsetY = SwitcherStageManagerLayout.verticalScrollTargetOffsetY(
+                itemMinY: itemMinY,
+                itemHeight: SwitcherStageManagerLayout.horizontalAppLaunchRowHeight,
+                currentOffsetY: currentOffset,
+                viewportHeight: viewportHeight,
+                contentHeight: contentHeight,
+                edgeMargin: 6
+            )
+        } else if forceResetToTopIfUnselected {
+            targetOffsetY = 0
         } else {
-            proxy.scrollTo(targetID, anchor: .center)
+            return
         }
+
+        viewModel.requestStageManagerHorizontalAppLaunchScroll(
+            offsetFromStart: targetOffsetY,
+            animated: animated
+        )
     }
 
     /// デスクトップの視認性確保のため、画面端から内側方向および交差軸の両端へ向かって滑らかに透明へ溶ける薄い灰色のグラデーション背景
@@ -1295,98 +1391,112 @@ public struct SwitcherStageManagerView: View {
         )
         let bandHeight = SwitcherStageManagerLayout.horizontalStageBandHeight
 
-        return ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                horizontalStageScrollContent(
-                    sections: currentSections,
-                    perspectiveContext: perspectiveContext,
-                    spotlightGeometry: launcherSpotlight
-                )
-            }
-            .frame(width: resolvedViewportWidth, height: bandHeight)
-            .clipped()
-            .mask {
-                horizontalLauncherViewportMask(
-                    viewportWidth: resolvedViewportWidth,
-                    isScrollable: isScrollable
-                )
-            }
-            .background(
-                GeometryReader { proxy in
-                    let measuredWidth = proxy.size.width.rounded()
-                    let measuredMinXInPanel = max(
-                        proxy.frame(in: .named(Self.panelCoordinateSpaceName)).minX.rounded(),
-                        0
-                    )
-                    Color.clear
-                        .onChange(of: measuredWidth, initial: true) { _, newWidth in
-                            viewModel.updateStageManagerLauncherViewportWidth(newWidth)
-                        }
-                        .onChange(of: measuredMinXInPanel, initial: true) { _, newMinX in
-                            viewModel.updateStageManagerLauncherScrollViewportMinX(newMinX)
-                        }
-                }
+        return ScrollView(.horizontal, showsIndicators: false) {
+            horizontalStageScrollContent(
+                sections: currentSections,
+                perspectiveContext: perspectiveContext,
+                spotlightGeometry: launcherSpotlight
             )
-            .onAppear {
-                scrollHorizontalWindowBandToSelected(using: proxy, animated: false)
+        }
+        .frame(width: resolvedViewportWidth, height: bandHeight)
+        .clipped()
+        .mask {
+            horizontalLauncherViewportMask(
+                viewportWidth: resolvedViewportWidth,
+                isScrollable: isScrollable
+            )
+        }
+        .background(
+            GeometryReader { proxy in
+                let measuredWidth = proxy.size.width.rounded()
+                let measuredMinXInPanel = max(
+                    proxy.frame(in: .named(Self.panelCoordinateSpaceName)).minX.rounded(),
+                    0
+                )
+                Color.clear
+                    .onChange(of: measuredWidth, initial: true) { _, newWidth in
+                        viewModel.updateStageManagerLauncherViewportWidth(newWidth)
+                    }
+                    .onChange(of: measuredMinXInPanel, initial: true) { _, newMinX in
+                        viewModel.updateStageManagerLauncherScrollViewportMinX(newMinX)
+                    }
             }
-            .onChange(of: viewModel.selectedIndex) { _, newIndex in
-                scrollHorizontalWindowBand(to: newIndex, using: proxy, animated: true)
-            }
-            .onChange(of: viewModel.searchQuery) { _, _ in
-                viewModel.resetStageManagerLauncherScrollOriginY()
-                scrollHorizontalWindowBandToSelected(using: proxy, animated: false)
-                DispatchQueue.main.async {
-                    scrollHorizontalWindowBandToSelected(using: proxy, animated: false)
-                }
-            }
-            .onChange(of: viewModel.mode) { _, newMode in
-                guard newMode != .inactive else { return }
-                viewModel.resetStageManagerLauncherScrollOriginY()
-                scrollHorizontalWindowBandToSelected(using: proxy, animated: false)
-            }
+        )
+        .onAppear {
+            requestHorizontalWindowBandScroll(
+                forSelectedIndex: viewModel.selectedIndex,
+                layoutMetrics: layoutMetrics,
+                viewportWidth: resolvedViewportWidth,
+                contentWidth: exactContentWidth,
+                animated: false
+            )
+        }
+        .onChange(of: viewModel.selectedIndex) { _, newIndex in
+            requestHorizontalWindowBandScroll(
+                forSelectedIndex: newIndex,
+                layoutMetrics: layoutMetrics,
+                viewportWidth: resolvedViewportWidth,
+                contentWidth: exactContentWidth,
+                animated: true
+            )
+        }
+        .onChange(of: viewModel.searchQuery) { _, _ in
+            viewModel.resetStageManagerLauncherScrollOriginY()
+            requestHorizontalWindowBandScroll(
+                forSelectedIndex: viewModel.selectedIndex,
+                layoutMetrics: layoutMetrics,
+                viewportWidth: resolvedViewportWidth,
+                contentWidth: exactContentWidth,
+                animated: false
+            )
+        }
+        .onChange(of: viewModel.mode) { _, newMode in
+            guard newMode != .inactive else { return }
+            viewModel.resetStageManagerLauncherScrollOriginY()
+            requestHorizontalWindowBandScroll(
+                forSelectedIndex: viewModel.selectedIndex,
+                layoutMetrics: layoutMetrics,
+                viewportWidth: resolvedViewportWidth,
+                contentWidth: exactContentWidth,
+                animated: false
+            )
         }
     }
 
-    /// 横配置ウィンドウ帯において現在選択中のウィンドウカードへ横スクロール位置を追従させる
-    /// - Parameters:
-    ///   - proxy: 横スクロール帯専用の `ScrollViewProxy`
-    ///   - animated: 短いアニメーションを適用する場合は true
-    private func scrollHorizontalWindowBandToSelected(
-        using proxy: ScrollViewProxy,
-        animated: Bool
-    ) {
-        scrollHorizontalWindowBand(to: viewModel.selectedIndex, using: proxy, animated: animated)
-    }
-
-    /// 横配置ウィンドウ帯において指定インデックスのウィンドウカードへ横スクロール位置を追従させる
+    /// 横配置ウィンドウ帯において指定インデックスのウィンドウカードが中央付近へ収まる AppKit 横スクロール要求を発行する
     /// アプリ起動候補（縦リスト側）が選択中の場合はウィンドウ帯のスクロール位置を変えない
     /// - Parameters:
-    ///   - index: 対象の統一インデックス
-    ///   - proxy: 横スクロール帯専用の `ScrollViewProxy`
-    ///   - animated: 短いアニメーションを適用する場合は true
-    private func scrollHorizontalWindowBand(
-        to index: Int,
-        using proxy: ScrollViewProxy,
+    ///   - selectedIndex: 対象の統一選択インデックス
+    ///   - layoutMetrics: 計算済みの横配置レイアウトメトリクス
+    ///   - viewportWidth: 横スクロール領域の可視横幅（ポイント）
+    ///   - contentWidth: 横スクロールコンテンツの全体横幅（ポイント）
+    ///   - animated: 滑らかなアニメーション付きでスクロールする場合は true
+    private func requestHorizontalWindowBandScroll(
+        forSelectedIndex selectedIndex: Int,
+        layoutMetrics: SwitcherStageManagerContentLayoutMetrics,
+        viewportWidth: CGFloat,
+        contentWidth: CGFloat,
         animated: Bool
     ) {
-        guard viewModel.displayedResults.indices.contains(index) else { return }
-        let targetID: String
-        let anchor: UnitPoint
-        if index == 0 {
-            targetID = Self.topScrollAnchorID
-            anchor = .leading
+        guard viewModel.displayedResults.indices.contains(selectedIndex) else { return }
+        let targetOffsetX: CGFloat
+        if selectedIndex == 0 {
+            targetOffsetX = 0
+        } else if let cardCenterInSections = layoutMetrics.cardCenterYByIndex[selectedIndex] {
+            let cardCenterX = SwitcherStageManagerLayout.scrollVerticalPadding + cardCenterInSections
+            targetOffsetX = SwitcherStageManagerLayout.horizontalScrollTargetOffsetX(
+                cardCenterX: cardCenterX,
+                viewportWidth: viewportWidth,
+                contentWidth: contentWidth
+            )
         } else {
-            targetID = SwitcherStageManagerLayout.windowScrollID(for: viewModel.displayedResults[index].id)
-            anchor = .center
+            return
         }
-        if animated {
-            withAnimation(.easeOut(duration: 0.08)) {
-                proxy.scrollTo(targetID, anchor: anchor)
-            }
-        } else {
-            proxy.scrollTo(targetID, anchor: anchor)
-        }
+
+        viewModel.requestStageManagerHorizontalWindowScroll(
+            offsetFromStart: targetOffsetX,
+            animated: animated
+        )
     }
 
     /// 横配置（上・下）の検索ランチャー横スクロール内コンテンツ（横向きアクセントバー背面層・横スクロール監視付き）を構築する
@@ -1444,9 +1554,12 @@ public struct SwitcherStageManagerView: View {
             )
         }
         .background(
-            StageManagerScrollOffsetObserverView { origin in
-                viewModel.updateStageManagerLauncherScrollOriginX(origin.x)
-            }
+            StageManagerScrollOffsetObserverView(
+                scrollRequest: viewModel.stageManagerHorizontalWindowScrollRequest,
+                onScrollOriginChanged: { origin in
+                    viewModel.updateStageManagerLauncherScrollOriginX(origin.x)
+                }
+            )
         )
     }
 
@@ -1637,23 +1750,28 @@ public struct SwitcherStageManagerView: View {
         }
 
         if viewModel.isShowingLaunchCandidates {
+            let launchRows = viewModel.displayedAppResults.enumerated().map { offset, result in
+                StageManagerIndexedAppLaunchRow(
+                    id: SwitcherStageManagerLayout.appLaunchScrollID(for: result.id),
+                    unifiedIndex: viewModel.displayedResults.count + offset,
+                    result: result
+                )
+            }
             VStack(alignment: .leading, spacing: 6) {
                 appLaunchSectionHeader(title: viewModel.launchSectionHeaderTitle)
 
                 VStack(spacing: 4) {
-                    ForEach(Array(viewModel.displayedAppResults.enumerated()), id: \.element.id) { appOffset, appResult in
-                        let unifiedIndex = viewModel.displayedResults.count + appOffset
+                    ForEach(launchRows) { row in
                         StageManagerAppLaunchRowView(
-                            result: appResult,
-                            icon: viewModel.icon(forAppURL: appResult.app.bundleURL),
-                            badgeLabel: viewModel.badgeLabel(for: appResult.app),
-                            isSelected: unifiedIndex == viewModel.selectedIndex,
+                            result: row.result,
+                            icon: viewModel.icon(forAppURL: row.result.app.bundleURL),
+                            badgeLabel: viewModel.badgeLabel(for: row.result.app),
+                            isSelected: row.unifiedIndex == viewModel.selectedIndex,
                             launchBadgeTitle: viewModel.strings.launcherLaunchBadge
                         )
-                        .id(SwitcherStageManagerLayout.appLaunchScrollID(for: appResult.id))
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            viewModel.selectAndActivate(at: unifiedIndex)
+                            viewModel.selectAndActivate(at: row.unifiedIndex)
                         }
                     }
                 }
@@ -2033,11 +2151,36 @@ public struct SwitcherStageManagerView: View {
     }
 }
 
+/// `ScrollViewReader` のスクロール ID と `ForEach` の要素 ID を厳密一致させるためのアプリ起動候補ラッパー
+private struct StageManagerIndexedAppLaunchRow: Identifiable {
+    /// `SwitcherStageManagerLayout.appLaunchScrollID(for:)` に一致するスクロール ID
+    let id: String
+    /// 全体表示配列上の統一インデックス
+    let unifiedIndex: Int
+    /// アプリ検索結果モデル
+    let result: AppSearchResult
+}
+
 /// SwiftUI `ScrollView` 内部の `NSScrollView` / `NSClipView` を標準通知で監視し、
-/// キーボード移動・マウスホイール・トラックパッドによる縦横スクロール量をリアルタイムに通知する非インタラクティブオブザーバー
+/// 縦横スクロール量のリアルタイム通知およびキーボード選択移動に伴う直接アニメーションスクロールを実行する非インタラクティブオブザーバー
 private struct StageManagerScrollOffsetObserverView: NSViewRepresentable {
+    /// プログラム側からの直接スクロール要求（不要時は nil）
+    let scrollRequest: StageManagerScrollRequest?
+
     /// ビューポート先頭端基準のスクロールオフセット（X: 左端基準、Y: 上端基準、先頭 0、進行方向へ負）が変化した際の通知クロージャ
     let onScrollOriginChanged: (CGPoint) -> Void
+
+    /// オブザーバービューを初期化する
+    /// - Parameters:
+    ///   - scrollRequest: 直接スクロール要求（既定値は nil）
+    ///   - onScrollOriginChanged: スクロールオフセット変化時の通知クロージャ
+    init(
+        scrollRequest: StageManagerScrollRequest? = nil,
+        onScrollOriginChanged: @escaping (CGPoint) -> Void
+    ) {
+        self.scrollRequest = scrollRequest
+        self.onScrollOriginChanged = onScrollOriginChanged
+    }
 
     /// 親階層の変化を検知してオブザーバーを張り替えるための透明アンカービュー
     final class AnchorView: NSView {
@@ -2090,6 +2233,12 @@ private struct StageManagerScrollOffsetObserverView: NSViewRepresentable {
 
         /// 次ランループターンでの非同期オフセット同期が予約済みかどうか
         private var hasScheduledAsyncSync: Bool = false
+
+        /// すでに適用済みの最新スクロール要求トークン
+        private var lastAppliedScrollToken: Int = -1
+
+        /// `NSScrollView` 接続待ちまたは次ランループ適用待ちのスクロール要求
+        private var pendingScrollRequest: StageManagerScrollRequest?
 
         /// コーディネーターを初期化する
         /// - Parameter onScrollOriginChanged: スクロールオフセット変化時の通知クロージャ
@@ -2165,6 +2314,9 @@ private struct StageManagerScrollOffsetObserverView: NSViewRepresentable {
             }
 
             scheduleAsyncSync()
+            if pendingScrollRequest != nil {
+                schedulePendingScrollApplication()
+            }
         }
 
         /// 登録済みの通知オブザーバーをすべて解除し、参照をクリアする
@@ -2204,6 +2356,86 @@ private struct StageManagerScrollOffsetObserverView: NSViewRepresentable {
         @objc
         private func handleLayoutFrameDidChange(_ notification: Notification) {
             scheduleAsyncSync()
+            if pendingScrollRequest != nil {
+                schedulePendingScrollApplication()
+            }
+        }
+
+        /// 新しいプログラムスクロール要求を受領し、未適用であれば次ランループターンで `NSScrollView` へ直接反映する
+        /// - Parameter request: 適用対象のスクロール要求（nil 時は何もしない）
+        func enqueueScrollRequest(_ request: StageManagerScrollRequest?) {
+            guard let request, request.token != lastAppliedScrollToken else { return }
+            pendingScrollRequest = request
+            schedulePendingScrollApplication()
+        }
+
+        /// 保留中のスクロール要求を次ランループターン（レイアウト確定後）で安全に適用する
+        private func schedulePendingScrollApplication() {
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.applyPendingScrollRequestIfPossible()
+                }
+            }
+        }
+
+        /// 監視中 `NSScrollView` に対して保留中のスクロール要求を座標系（`isFlipped`）を考慮して適用する
+        private func applyPendingScrollRequestIfPossible() {
+            guard let request = pendingScrollRequest,
+                  request.token != lastAppliedScrollToken,
+                  let scrollView = observedScrollView,
+                  let documentView = scrollView.documentView else {
+                return
+            }
+
+            let clipView = scrollView.contentView
+            let docBounds = documentView.bounds
+            let visibleRect = scrollView.documentVisibleRect
+            guard docBounds.width.isFinite, docBounds.height.isFinite,
+                  docBounds.width > 0, docBounds.height > 0,
+                  visibleRect.width.isFinite, visibleRect.height.isFinite,
+                  visibleRect.width > 0, visibleRect.height > 0 else {
+                return
+            }
+
+            lastAppliedScrollToken = request.token
+            pendingScrollRequest = nil
+
+            var targetOrigin = clipView.bounds.origin
+            switch request.axis {
+            case .horizontal:
+                let maxX = max(docBounds.maxX - visibleRect.width, docBounds.minX)
+                let desiredX = docBounds.minX + max(request.offsetFromStart, 0)
+                targetOrigin.x = min(max(desiredX, docBounds.minX), maxX)
+            case .vertical:
+                let clampedDistance = max(request.offsetFromStart, 0)
+                if documentView.isFlipped {
+                    let maxY = max(docBounds.maxY - visibleRect.height, docBounds.minY)
+                    targetOrigin.y = min(max(docBounds.minY + clampedDistance, docBounds.minY), maxY)
+                } else {
+                    let topY = max(docBounds.maxY - visibleRect.height, docBounds.minY)
+                    targetOrigin.y = min(max(topY - clampedDistance, docBounds.minY), topY)
+                }
+            }
+
+            if request.animated {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.12
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    context.allowsImplicitAnimation = true
+                    clipView.animator().setBoundsOrigin(targetOrigin)
+                } completionHandler: { [weak self, weak scrollView, weak clipView] in
+                    Task { @MainActor in
+                        if let scrollView, let clipView {
+                            scrollView.reflectScrolledClipView(clipView)
+                        }
+                        self?.emitCurrentScrollOriginY()
+                    }
+                }
+            } else {
+                clipView.setBoundsOrigin(targetOrigin)
+                scrollView.reflectScrolledClipView(clipView)
+                emitCurrentScrollOriginY()
+            }
         }
 
         /// 監視中 `NSScrollView` の現在位置からビューポート基準の縦横スクロールオフセットを算出し通知する
@@ -2255,6 +2487,7 @@ private struct StageManagerScrollOffsetObserverView: NSViewRepresentable {
 
         coordinator.onScrollOriginChanged = onScrollOriginChanged
         coordinator.attachIfNeeded(for: nsView)
+        coordinator.enqueueScrollRequest(scrollRequest)
         coordinator.scheduleAsyncSync()
     }
 
@@ -3098,6 +3331,32 @@ private struct StageManagerAppLaunchRowView: View {
     let isSelected: Bool
     /// 右端に表示するローカライズ済み「起動」バッジ文言
     let launchBadgeTitle: String
+    /// 任意で行の高さを固定する場合の高さ（ポイント・nil 時はコンテンツ自然高さ）
+    let fixedHeight: CGFloat?
+
+    /// コンパクトアプリ起動候補行を初期化する
+    /// - Parameters:
+    ///   - result: 表示対象のアプリ検索結果項目
+    ///   - icon: アプリケーションアイコン画像
+    ///   - badgeLabel: アプリケーションの通知バッジ文字列
+    ///   - isSelected: 現在選択状態として強調表示する場合は true
+    ///   - launchBadgeTitle: 右端に表示する「起動」バッジ文言
+    ///   - fixedHeight: 固定行高さ（省略時は nil）
+    init(
+        result: AppSearchResult,
+        icon: NSImage?,
+        badgeLabel: String?,
+        isSelected: Bool,
+        launchBadgeTitle: String,
+        fixedHeight: CGFloat? = nil
+    ) {
+        self.result = result
+        self.icon = icon
+        self.badgeLabel = badgeLabel
+        self.isSelected = isSelected
+        self.launchBadgeTitle = launchBadgeTitle
+        self.fixedHeight = fixedHeight
+    }
 
     /// コンパクト行ビューの本体構築
     var body: some View {
@@ -3158,7 +3417,8 @@ private struct StageManagerAppLaunchRowView: View {
                 )
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.vertical, fixedHeight == nil ? 6 : 0)
+        .frame(height: fixedHeight)
         .background(SwitcherRowStyling.rowBackground(isSelected: isSelected))
     }
 }
