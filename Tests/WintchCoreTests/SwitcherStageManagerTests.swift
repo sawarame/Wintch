@@ -409,7 +409,8 @@ struct SwitcherStageManagerTests {
             screenRecordingPermissionService: screenRecording,
             windowCaptureService: captureService,
             normalDisplayStyle: .stageManager,
-            launcherDisplayStyle: .stageManager
+            launcherDisplayStyle: .stageManager,
+            normalPanelPresentationDelay: .zero
         )
 
         #expect(switcherVM.usesCaptureDisplayStyle == true)
@@ -555,7 +556,8 @@ struct SwitcherStageManagerTests {
             normalDisplayStyle: .stageManager,
             launcherDisplayStyle: .stageManager,
             isNormalSwitcherGroupedByApp: true,
-            isLauncherGroupedByApp: true
+            isLauncherGroupedByApp: true,
+            normalPanelPresentationDelay: .zero
         )
         viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
 
@@ -700,7 +702,8 @@ struct SwitcherStageManagerTests {
             normalDisplayStyle: .stageManager,
             launcherDisplayStyle: .stageManager,
             isNormalSwitcherGroupedByApp: true,
-            isLauncherGroupedByApp: true
+            isLauncherGroupedByApp: true,
+            normalPanelPresentationDelay: .zero
         )
 
         // 検索ランチャー起動（初期選択は先頭 index 0）→ 末尾（index 2）へ移動して閉じる
@@ -826,7 +829,8 @@ struct SwitcherStageManagerTests {
             normalDisplayStyle: .stageManager,
             launcherDisplayStyle: .stageManager,
             isNormalSwitcherGroupedByApp: true,
-            isLauncherGroupedByApp: true
+            isLauncherGroupedByApp: true,
+            normalPanelPresentationDelay: .zero
         )
         viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
         viewModel.handleHotKeyEvent(.launcherTriggerPressed)
@@ -2844,7 +2848,8 @@ struct SwitcherStageManagerTests {
             normalDisplayStyle: .stageManager,
             launcherDisplayStyle: .stageManager,
             isNormalSwitcherGroupedByApp: true,
-            isLauncherGroupedByApp: true
+            isLauncherGroupedByApp: true,
+            normalPanelPresentationDelay: .zero
         )
         viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
 
@@ -3703,7 +3708,8 @@ struct SwitcherStageManagerTests {
             normalDisplayStyle: .stageManager,
             launcherDisplayStyle: .stageManager,
             isNormalSwitcherGroupedByApp: true,
-            isLauncherGroupedByApp: true
+            isLauncherGroupedByApp: true,
+            normalPanelPresentationDelay: .zero
         )
         viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 1000))
 
@@ -4464,7 +4470,8 @@ struct SwitcherStageManagerTests {
             normalDisplayStyle: .stageManager,
             launcherDisplayStyle: .stageManager,
             isNormalSwitcherGroupedByApp: true,
-            isLauncherGroupedByApp: true
+            isLauncherGroupedByApp: true,
+            normalPanelPresentationDelay: .zero
         )
         viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
 

@@ -1088,7 +1088,8 @@ struct SwitcherViewModelTests {
             screenRecordingPermissionService: screenRecordingService,
             windowCaptureService: captureService,
             normalDisplayStyle: .capture,
-            isNormalSwitcherGroupedByApp: false
+            isNormalSwitcherGroupedByApp: false,
+            normalPanelPresentationDelay: .zero
         )
 
         // 1. 画面収録権限が未許可のとき、キャプチャ取得は呼ばずプレースホルダーのまま切り替え可能
@@ -1213,7 +1214,8 @@ struct SwitcherViewModelTests {
             screenRecordingPermissionService: screenRecordingService,
             windowCaptureService: captureService,
             normalDisplayStyle: .capture,
-            isNormalSwitcherGroupedByApp: false
+            isNormalSwitcherGroupedByApp: false,
+            normalPanelPresentationDelay: .zero
         )
 
         // 1回目の起動: 初回チェック時は許可扱いで開始し、非同期キャプチャ内で失効を検知して未許可へ切り替わる
@@ -1696,7 +1698,8 @@ struct SwitcherViewModelTests {
             iconProvider: iconProvider,
             screenRecordingPermissionService: screenRecordingService,
             windowCaptureService: mockCapture,
-            normalDisplayStyle: .capture
+            normalDisplayStyle: .capture,
+            normalPanelPresentationDelay: .zero
         )
         mockVM.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
 
@@ -1727,7 +1730,8 @@ struct SwitcherViewModelTests {
             iconProvider: iconProvider,
             screenRecordingPermissionService: screenRecordingService,
             windowCaptureService: realCapture,
-            normalDisplayStyle: .capture
+            normalDisplayStyle: .capture,
+            normalPanelPresentationDelay: .zero
         )
         realVM.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         // present() の逆順読み込みにより cacheOrder が [3, 2, 1]（最古が先頭、最直近が末尾）へ補正される
@@ -1788,7 +1792,8 @@ struct SwitcherViewModelTests {
             iconProvider: iconProvider,
             screenRecordingPermissionService: screenRecordingService,
             windowCaptureService: captureService,
-            normalDisplayStyle: .capture
+            normalDisplayStyle: .capture,
+            normalPanelPresentationDelay: .zero
         )
         captureVM.handleHotKeyEvent(.launcherTriggerPressed)
         #expect(captureService.prunedKeepingWindowIDsHistory.isEmpty)
@@ -1916,7 +1921,8 @@ struct SwitcherViewModelTests {
             screenRecordingPermissionService: screenRecordingService,
             windowCaptureService: captureService,
             normalDisplayStyle: .capture,
-            isNormalSwitcherGroupedByApp: false
+            isNormalSwitcherGroupedByApp: false,
+            normalPanelPresentationDelay: .zero
         )
         // 600pt 幅画面: アイコン型（タイル幅 136pt・間隔 12pt・余白 24pt）では 3 列（1 行目: [0, 1, 2]、2 行目: [3, 4]）に折り返される
         viewModel.updateAvailableScreenSize(CGSize(width: 600, height: 800))

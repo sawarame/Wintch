@@ -385,7 +385,8 @@ struct CaptureExclusionTests {
             normalDisplayStyle: .capture,
             launcherDisplayStyle: .capture,
             isNormalSwitcherGroupedByApp: false,
-            captureExclusionRules: [initialRule]
+            captureExclusionRules: [initialRule],
+            normalPanelPresentationDelay: .zero
         )
 
         // 初期ルールがキャプチャサービスにも同期済みであること
@@ -491,7 +492,8 @@ struct CaptureExclusionTests {
             normalDisplayStyle: .stageManager,
             isNormalSwitcherGroupedByApp: false,
             captureExclusionRules: [CaptureExclusionRule(appNamePattern: "1Password", windowTitlePattern: "")],
-            stageManagerPreviewDebounceDuration: .zero
+            stageManagerPreviewDebounceDuration: .zero,
+            normalPanelPresentationDelay: .zero
         )
 
         // Option + Tab 起動時、初期選択は 2 番目（除外対象の 1Password、現在スペース表示中）
