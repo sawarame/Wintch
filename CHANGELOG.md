@@ -9,6 +9,19 @@
 
 > **Status**: Unreleased（未タグ付け・未公開）
 
+## [v0.6.10] - 2026-12-21
+
+> **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.10) | Tag: `v0.6.10`）
+
+### Added
+
+- **ステージマネージャ型の 4 辺配置（上下左右）対応**: 通常スイッチャーおよび検索ランチャーのステージマネージャ型表示位置を、従来の左端固定から左（既定値）・右・上・下の 4 辺からそれぞれ個別に設定・永続化できるよう拡張（`StageManagerPosition`・`dev.wintch.normalStageManagerPosition` / `dev.wintch.launcherStageManagerPosition`、設定画面「スイッチャー」「ランチャー」タブおよびメニューバー各サブメニューでステージマネージャ型選択時のみ表示・5 言語対応・双方向即時同期）。`SwitcherPanelLayout` / `SwitcherPanel` を 4 辺密着アンカーへ拡張し、右配置の水平ミラー（Y 軸 `-22°`／右端縦アクセントバー／右下アイコン＋左隣タイトル）、上・下配置の横 1 列レイアウト（X 軸 1 点透視 3D パース／上端・下端横アクセントバー／通常スイッチャー横向きドラムロール）、および上・下配置ランチャーの検索バー直結「アプリを起動」縦リスト分離・極細半透明オーバーレイスクロールインジケーター・`NSScrollView` 直接スクロール追従を実装 ([PR #168](https://github.com/sawarame/Wintch/pull/168), [Issue #167](https://github.com/sawarame/Wintch/issues/167))
+- **通常スイッチャーの短押しクイックスイッチ（パネル非表示・即時切り替え）**: 通常スイッチャー（ホールド式、全 4 表示形式共通。検索ランチャー・ファイルドラッグ中 `Tab` 起動・セキュア入力保護下 Carbon 起動は対象外で即時表示）において、パネルの実表示および表示副作用（通知バッジ取得・画面収録権限確認・サムネイル非同期キャプチャ・ステージマネージャ型ライブ前面表示）を既定約 `120ms` 遅延させ、`120ms` 以内に修飾キーを離した場合はパネルを表示せず直前ウィンドウ（MRU 2 番目）へ即座に切り替える機能を追加（別操作スペース切り替え時の切り替え元キャプチャ待機スキップ、遅延待機中の 2 回目キー操作による即時パネル展開、`Esc`・キャンセル・候補 0 件化時の非表示終了に対応） ([PR #166](https://github.com/sawarame/Wintch/pull/166), [Issue #165](https://github.com/sawarame/Wintch/issues/165))
+
+## [v0.6.9] - 2026-12-18
+
+> **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.9) | Tag: `v0.6.9`）
+
 ### Added
 
 - **キャプチャ除外ルール（「キャプチャ」設定メニュー）**: 設定画面の左サイドバーを 5 メニュー構成（一般・スイッチャー・ランチャー・キャプチャ・システム）へ拡張し、アプリ名・ウィンドウ名の正規表現（部分一致・大文字小文字非区別・単体／AND 条件・ルール単位の有効／無効トグル・再編集・削除・入力検証・`dev.wintch.captureExclusionRules` JSON 永続化・5 言語対応）によるキャプチャ除外ルール管理機能を追加。通常スイッチャーおよび検索ランチャーの「キャプチャ表示型」「ステージマネージャ型」の全キャプチャ経路において一致ウィンドウを `SCScreenshotManager.captureImage` 実行前に除外し、ルール変更時は進行中タスクをキャンセルしてキャッシュを即時破棄する（双方非キャプチャ時は最小権限原則を維持） ([PR #164](https://github.com/sawarame/Wintch/pull/164), [Issue #157](https://github.com/sawarame/Wintch/issues/157))
@@ -416,7 +429,9 @@
 - **検索ランチャーとショートカットレコーダー**: トグル式のウィンドウ検索ランチャーモード（デフォルト `Option + Space`、スペース区切り AND ファジー検索）およびキャプチャ式ショートカット設定（双方向競合防止付き）を追加 ([PR #2](https://github.com/sawarame/Wintch/pull/2))
 - **Wintch MVP 初回実装**: macOS 14.0+ 向け軽量ウィンドウ単位スイッチャー（デフォルト `Option + Tab`、画面収録権限不要のリスト表示、複数スペース横断切り替え、MRU＋Z オーダーソート、メニューバー常駐、`scripts/build-app.sh`、ユニットテストおよびドキュメント）を実装 ([PR #1](https://github.com/sawarame/Wintch/pull/1))
 
-[Unreleased]: https://github.com/sawarame/Wintch/compare/v0.6.8...HEAD
+[Unreleased]: https://github.com/sawarame/Wintch/compare/v0.6.10...HEAD
+[v0.6.10]: https://github.com/sawarame/Wintch/compare/v0.6.9...v0.6.10
+[v0.6.9]: https://github.com/sawarame/Wintch/compare/v0.6.8...v0.6.9
 [v0.6.8]: https://github.com/sawarame/Wintch/compare/v0.6.7...v0.6.8
 [v0.6.7]: https://github.com/sawarame/Wintch/compare/v0.6.6...v0.6.7
 [v0.6.6]: https://github.com/sawarame/Wintch/compare/v0.6.5...v0.6.6
