@@ -123,6 +123,14 @@ public protocol WindowServicing: AnyObject {
     /// macOS のステージマネージャ機能が現在有効かどうかを返す
     /// - Returns: OS のステージマネージャが ON の場合は true
     func isSystemStageManagerEnabled() -> Bool
+
+    /// OS 上で現在最前面にある通常アプリケーションのプロセス ID を返す（非通常アプリ・自アプリ時は nil）
+    /// - Returns: 最前面通常アプリケーションの PID（該当なし時は nil）
+    func currentFrontmostRegularApplicationPID() -> Int32?
+
+    /// 直近の候補収集結果から特定された現在最前面通常ウィンドウの識別子を返す（未特定時は nil）
+    /// - Returns: 起動時の先頭整合補正で優先照合するウィンドウ識別子（未特定時は nil）
+    func preferredFrontmostWindowIDForAlignment() -> String?
 }
 
 public extension WindowServicing {
@@ -184,5 +192,17 @@ public extension WindowServicing {
     /// - Returns: 既定では false
     func isSystemStageManagerEnabled() -> Bool {
         false
+    }
+
+    /// デフォルト実装として nil を返す（テストモック互換用：起動時の最前面ウィンドウ補正をスキップ）
+    /// - Returns: 既定では nil
+    func currentFrontmostRegularApplicationPID() -> Int32? {
+        nil
+    }
+
+    /// デフォルト実装として nil を返す（テストモック互換用）
+    /// - Returns: 既定では nil
+    func preferredFrontmostWindowIDForAlignment() -> String? {
+        nil
     }
 }

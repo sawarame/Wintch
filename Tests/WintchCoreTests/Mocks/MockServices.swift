@@ -79,6 +79,10 @@ final class MockWindowService: WindowServicing {
     var skippedPreviewWindows: [WindowEntry] = []
     /// リアルタイム再検証によりキャンセル時復元がスキップされたウィンドウ履歴
     var skippedRestoreAfterPreviewWindows: [WindowEntry] = []
+    /// OS 上で現在最前面にある通常アプリケーションの PID スタブ（既定は nil）
+    var stubbedFrontmostRegularApplicationPID: Int32?
+    /// 起動時整合補正で優先照合する最前面通常ウィンドウ識別子スタブ（既定は nil）
+    var stubbedPreferredFrontmostWindowID: String?
 
     /// 操作スペース切り替え後のバックグラウンド全体再走査が未完了かどうかを返す
     var hasPendingSpaceChange: Bool {
@@ -255,6 +259,18 @@ final class MockWindowService: WindowServicing {
     /// - Returns: ステージマネージャが ON の場合は true
     func isSystemStageManagerEnabled() -> Bool {
         stubbedSystemStageManagerEnabled
+    }
+
+    /// スタブ設定された OS 最前面通常アプリケーション PID を返す
+    /// - Returns: 最前面通常アプリケーション PID（未設定時は nil）
+    func currentFrontmostRegularApplicationPID() -> Int32? {
+        stubbedFrontmostRegularApplicationPID
+    }
+
+    /// スタブ設定された起動時整合補正用の優先最前面ウィンドウ識別子を返す
+    /// - Returns: 優先照合するウィンドウ識別子（未設定時は nil）
+    func preferredFrontmostWindowIDForAlignment() -> String? {
+        stubbedPreferredFrontmostWindowID
     }
 
     /// テストから個別ウィンドウ破棄のリアルタイム通知を模擬発火する

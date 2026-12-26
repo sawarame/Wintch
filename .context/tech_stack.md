@@ -111,11 +111,12 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       │   ├── WindowCaptureValidationPolicy.swift # フェード途中半透明・部分見切れ・ステージマネージャ 3D 傾きフレーム判定およびスペース切替クールダウン算出ロジック
 │       │   ├── WindowEntry.swift                # 表示対象ウィンドウドメインモデル
 │       │   ├── WindowFilter.swift               # ノイズ除外・重複統合・画面占有判定・WindowEntry 変換
+│       │   ├── WindowMRUGuard.swift             # ライブ前面表示・切り替え確定直後の遅延 OS 通知による MRU 汚染防止ガード
 │       │   ├── WindowMenuPairing.swift          # アプリ「ウィンドウ」メニュー項目との省略記号対応照合・補完
 │       │   ├── WindowPlacement.swift            # パネル上端固定のウィンドウフレーム配置・クランプ計算
 │       │   ├── WindowSearchEngine.swift         # ウィンドウ候補のファジー検索・スコア/MRU ソート
 │       │   ├── WindowSearchResult.swift         # ウィンドウ検索結果・ハイライト範囲モデル
-│       │   ├── WindowSorter.swift               # MRU 記録・Z オーダー併用ソートロジック
+│       │   ├── WindowSorter.swift               # MRU 記録・Z オーダー併用ソートおよび起動時最前面ウィンドウ整合補正ロジック
 │       │   └── WindowTitleTruncationMode.swift  # 長いウィンドウタイトルの省略位置設定（途中省略 / 末尾省略）
 │       ├── Services/
 │       │   ├── Protocols/                       # テスト用モック差し替えのためのプロトコル群

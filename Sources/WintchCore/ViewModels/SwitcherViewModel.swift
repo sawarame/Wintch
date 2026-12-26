@@ -1937,7 +1937,13 @@ public final class SwitcherViewModel {
         let rawCandidates = windowService.fetchRawWindowCandidates()
         let screenBounds = windowService.currentDisplayBounds()
         let filtered = WindowFilter.filterAndMap(rawCandidates, screenBounds: screenBounds)
-        let sorted = WindowSorter.sortByMRU(filtered)
+        let mruSorted = WindowSorter.sortByMRU(filtered)
+        // OS 上で現在実際に最前面にある通常ウィンドウを MRU 先頭と整合させ、更新遅延や取りこぼし時の初期選択ズレを防ぐ
+        let sorted = WindowSorter.alignFrontmostWindow(
+            in: mruSorted,
+            frontmostApplicationPID: windowService.currentFrontmostRegularApplicationPID(),
+            preferredFrontmostWindowID: windowService.preferredFrontmostWindowIDForAlignment()
+        )
 
         // 通常スイッチャーは有効ウィンドウ 0 件時は起動せず、検索ランチャーは 0 件でもアプリ起動用に開く
         if sorted.isEmpty && targetMode != .launcher {
