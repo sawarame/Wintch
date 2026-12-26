@@ -757,7 +757,7 @@ public final class WindowService: WindowServicing {
 
     /// 収集済み生ウィンドウ候補から、起動時整合補正で先頭として優先すべき OS 最前面通常ウィンドウの識別子を解決する
     /// 切り替え確定直後の保護期間内は WindowServer の Z オーダー反映遅延を吸収するため確定先を優先し、
-    /// それ以外は通常レイヤー（`layer == 0`）を優先した最小 Z オーダーの表示中ウィンドウを返す
+    /// それ以外は極小・内部補助ウィンドウを除いたうえで通常レイヤー（`layer == 0`）および AX 捕捉済み実ウィンドウを優先した最小 Z オーダーの表示中ウィンドウを返す
     /// - Parameters:
     ///   - candidates: 収集・補完済みの生ウィンドウ候補一覧
     ///   - frontmostPID: OS 上で現在最前面にある通常アプリケーションの PID（該当なし時は nil）
@@ -776,13 +776,19 @@ public final class WindowService: WindowServicing {
                 && candidate.isOnScreen == true
                 && !candidate.isMinimized
                 && candidate.alpha > 0.0
+                && candidate.bounds.width >= 50.0
+                && candidate.bounds.height >= 50.0
                 && allowedCGWindowLayers.contains(candidate.layer)
         }
         guard !eligible.isEmpty else { return nil }
 
+        // Chrome / Electron 等の画面上内部オーバーレイ（AX 未捕捉 CGWindow）を誤採用しないよう AX 捕捉済み実ウィンドウを優先する
+        let axEligible = eligible.filter(\.hasAXInfo)
+        let primaryCandidates = axEligible.isEmpty ? eligible : axEligible
+
         if let confirmed = activeConfirmedTarget,
            confirmed.pid == frontmostPID,
-           let matchedConfirmed = eligible.first(where: { candidate in
+           let matchedConfirmed = primaryCandidates.first(where: { candidate in
                confirmed.matchesWindow(
                    WindowMRUNotificationTarget(
                        pid: candidate.pid,
@@ -794,8 +800,8 @@ public final class WindowService: WindowServicing {
             return matchedConfirmed.id
         }
 
-        let normalLayerCandidates = eligible.filter { $0.layer == 0 }
-        let pool = normalLayerCandidates.isEmpty ? eligible : normalLayerCandidates
+        let normalLayerCandidates = primaryCandidates.filter { $0.layer == 0 }
+        let pool = normalLayerCandidates.isEmpty ? primaryCandidates : normalLayerCandidates
         return pool.min(by: { $0.zOrderIndex < $1.zOrderIndex })?.id
     }
 
@@ -1115,8 +1121,7 @@ public final class WindowService: WindowServicing {
         let plan = Self.makeActivationPlan(
             hasTargetAX: targetAX != nil,
             isPresentInCurrentSpace: isPresentInCurrentSpace,
-            menuNavigationSucceeded: menuNavigationSucceeded,
-            isApplicationAlreadyActive: app?.isActive ?? false
+            menuNavigationSucceeded: menuNavigationSucceeded
         )
 
         // 切り替え確定後は直前ライブ前面表示の遅延通知および app.activate() 並走時の同アプリ別窓割り込みのみを短時間ガードする
@@ -3592,23 +3597,22 @@ public final class WindowService: WindowServicing {
     }
 
     /// ウィンドウアクティブ化時の実行計画を純粋ロジックで決定する
+    /// Chrome / Electron 系アプリでは既アクティブ状態でも `app.activate()` なしの `AXRaise` のみでは前面化されない場合があるため、
+    /// メニュー遷移成功時を除き `app.activate()` と `raiseAXWindow()` の併用を維持し、同アプリ別窓の遅延フォーカス通知は `WindowMRUSuppressionGuard` で抑止する
     /// - Parameters:
     ///   - hasTargetAX: 対象ウィンドウのキャッシュ済み AXUIElement が存在するか
     ///   - isPresentInCurrentSpace: 対象ウィンドウが直近の現在スペーススキャンに存在したか
     ///   - menuNavigationSucceeded: 「ウィンドウ」メニュー項目の押下に成功したか
-    ///   - isApplicationAlreadyActive: 所有アプリケーションがすでに最前面アクティブ状態か（既定値は false）
     /// - Returns: 競合しないアクティブ化手順を表す `ActivationPlan`
     nonisolated static func makeActivationPlan(
         hasTargetAX: Bool,
         isPresentInCurrentSpace: Bool,
-        menuNavigationSucceeded: Bool,
-        isApplicationAlreadyActive: Bool = false
+        menuNavigationSucceeded: Bool
     ) -> ActivationPlan {
         let needsMenuNavigation = !hasTargetAX || !isPresentInCurrentSpace
         if !needsMenuNavigation {
             return ActivationPlan(
-                // 同一アプリがすでに最前面アクティブなら不要な app.activate() を避け、同アプリ別窓への一時フォーカス割り込みを防ぐ
-                shouldActivateApplicationImmediately: !isApplicationAlreadyActive,
+                shouldActivateApplicationImmediately: true,
                 shouldRaiseTargetAXImmediately: true,
                 usesSteppedSpaceFollowUp: false
             )
@@ -3622,7 +3626,7 @@ public final class WindowService: WindowServicing {
             )
         }
         return ActivationPlan(
-            shouldActivateApplicationImmediately: !isApplicationAlreadyActive,
+            shouldActivateApplicationImmediately: true,
             shouldRaiseTargetAXImmediately: hasTargetAX,
             usesSteppedSpaceFollowUp: true
         )

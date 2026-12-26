@@ -205,41 +205,82 @@ struct WindowMRUGuardTests {
         #expect(guardState.shouldSuppressNotification(wOtherApp, now: tClick) == false)
     }
 
-    /// makeActivationPlan が既アクティブな同一アプリの現在スペースウィンドウ切り替え時に
-    /// 不要な app.activate() を回避し、直接 raiseAXWindow のみ実行する計画を返すことを検証する
-    @Test("WindowService.makeActivationPlan は既アクティブアプリの現在スペース切替で不要な app.activate を省く")
-    func makeActivationPlanSkipsAppActivateWhenAlreadyActiveInCurrentSpace() {
-        let sameActiveAppPlan = WindowService.makeActivationPlan(
+    /// makeActivationPlan が現在スペース上のウィンドウ切り替え時に Chrome / Electron 系でも確実に前面化されるよう
+    /// 常に app.activate() と raiseAXWindow() を併用し、メニュー遷移成功時のみ並走を抑止することを検証する
+    @Test("WindowService.makeActivationPlan は現在スペース切替で常に app.activate と raiseAXWindow を併用する")
+    func makeActivationPlanAlwaysActivatesAppForCurrentSpaceWindow() {
+        let currentSpacePlan = WindowService.makeActivationPlan(
             hasTargetAX: true,
             isPresentInCurrentSpace: true,
-            menuNavigationSucceeded: false,
-            isApplicationAlreadyActive: true
+            menuNavigationSucceeded: false
         )
-        #expect(sameActiveAppPlan.shouldActivateApplicationImmediately == false)
-        #expect(sameActiveAppPlan.shouldRaiseTargetAXImmediately == true)
-        #expect(sameActiveAppPlan.usesSteppedSpaceFollowUp == false)
+        #expect(currentSpacePlan.shouldActivateApplicationImmediately == true)
+        #expect(currentSpacePlan.shouldRaiseTargetAXImmediately == true)
+        #expect(currentSpacePlan.usesSteppedSpaceFollowUp == false)
 
-        let inactiveAppPlan = WindowService.makeActivationPlan(
+        let menuSucceededPlan = WindowService.makeActivationPlan(
             hasTargetAX: true,
-            isPresentInCurrentSpace: true,
-            menuNavigationSucceeded: false,
-            isApplicationAlreadyActive: false
+            isPresentInCurrentSpace: false,
+            menuNavigationSucceeded: true
         )
-        #expect(inactiveAppPlan.shouldActivateApplicationImmediately == true)
-        #expect(inactiveAppPlan.shouldRaiseTargetAXImmediately == true)
-        #expect(inactiveAppPlan.usesSteppedSpaceFollowUp == false)
+        #expect(menuSucceededPlan.shouldActivateApplicationImmediately == false)
+        #expect(menuSucceededPlan.shouldRaiseTargetAXImmediately == false)
+        #expect(menuSucceededPlan.usesSteppedSpaceFollowUp == true)
     }
 
-    /// resolvePreferredFrontmostWindowID が通常レイヤー優先・確定直後ターゲット優先で最前面通常ウィンドウを解決することを検証する
-    @Test("WindowService.resolvePreferredFrontmostWindowID は通常レイヤーと確定直後ターゲットを優先解決する")
+    /// resolvePreferredFrontmostWindowID が極小・AX 未捕捉の内部補助ウィンドウを除外し、
+    /// 通常レイヤー優先・確定直後ターゲット優先で最前面通常ウィンドウを解決することを検証する
+    @Test("WindowService.resolvePreferredFrontmostWindowID は補助窓を除外し通常レイヤーと確定直後ターゲットを優先解決する")
     func resolvePreferredFrontmostWindowIDPrioritizesNormalLayerAndActiveConfirmedTarget() {
+        let tinyHelper = RawWindowCandidate(
+            id: "cg-tiny-helper",
+            cgWindowID: 2999,
+            pid: 100,
+            bundleIdentifier: "com.google.Chrome",
+            applicationName: "Google Chrome",
+            title: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 0, width: 1, height: 1),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            isMinimized: false,
+            axRole: nil,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true,
+            lastActivatedAt: nil,
+            zOrderIndex: 0
+        )
+        let cgOverlay = RawWindowCandidate(
+            id: "cg-overlay",
+            cgWindowID: 3000,
+            pid: 100,
+            bundleIdentifier: "com.google.Chrome",
+            applicationName: "Google Chrome",
+            title: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 0, width: 400, height: 300),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            isMinimized: false,
+            axRole: nil,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true,
+            lastActivatedAt: nil,
+            zOrderIndex: 1
+        )
         let candidates = [
-            Self.makeCandidate(id: "floating-palette", cgWindowID: 3001, pid: 100, title: "Inspector", layer: 3, isOnScreen: true, zOrderIndex: 0),
-            Self.makeCandidate(id: "normal-front", cgWindowID: 3002, pid: 100, title: "Main Doc", layer: 0, isOnScreen: true, zOrderIndex: 1),
-            Self.makeCandidate(id: "normal-second", cgWindowID: 3003, pid: 100, title: "Second Doc", layer: 0, isOnScreen: true, zOrderIndex: 2)
+            tinyHelper,
+            cgOverlay,
+            Self.makeCandidate(id: "floating-palette", cgWindowID: 3001, pid: 100, title: "Inspector", layer: 3, isOnScreen: true, zOrderIndex: 2),
+            Self.makeCandidate(id: "normal-front", cgWindowID: 3002, pid: 100, title: "Main Doc", layer: 0, isOnScreen: true, zOrderIndex: 3),
+            Self.makeCandidate(id: "normal-second", cgWindowID: 3003, pid: 100, title: "Second Doc", layer: 0, isOnScreen: true, zOrderIndex: 4)
         ]
 
-        // 通常時はフローティング補助窓（layer == 3）を避け、通常レイヤー最小 Z オーダーのウィンドウを返す
+        // 通常時は極小補助窓・AX 未捕捉オーバーレイ・フローティング補助窓（layer == 3）を避け、通常レイヤー最小 Z オーダーの実 AX ウィンドウを返す
         #expect(
             WindowService.resolvePreferredFrontmostWindowID(
                 from: candidates,
