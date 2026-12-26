@@ -631,11 +631,25 @@ struct SwitcherStageManagerPreviewTests {
             ) == false
         )
 
-        // 確定（activateWindow）時は即座に抑止解除
+        // 確定（activateWindow）時はライブ前面表示セッションを終了して確定先自身の抑止を即座に解除し、
+        // 同アプリ別窓への割り込み保護も猶予期間経過後に自動解除されること
         #expect(service.previewWindow(dummyEntry) == .eligible)
         #expect(service.isLivePreviewMRUSuppressionActive() == true)
+        let activateTime = ContinuousClock.now
         service.activateWindow(dummyEntry)
-        #expect(service.isLivePreviewMRUSuppressionActive() == false)
+        #expect(
+            service.shouldSuppressMRUNotification(
+                pid: dummyEntry.pid,
+                windowID: dummyEntry.id,
+                cgWindowID: dummyEntry.cgWindowID,
+                now: activateTime
+            ) == false
+        )
+        #expect(
+            service.isLivePreviewMRUSuppressionActive(
+                now: activateTime + WindowService.livePreviewSuppressionGraceDuration + .milliseconds(10)
+            ) == false
+        )
     }
 
     /// ステージマネージャ型で選択中ウィンドウがリアルタイム除外された際に次の候補へ安全に追従することを検証する
