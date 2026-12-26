@@ -18,8 +18,8 @@ struct AppWindowProfileTests {
         #expect(unknownProfile.hiddenBackingSignatures.isEmpty)
     }
 
-    /// 登録済みアプリ（システム設定・メモ・カレンダー・メール・ミュージック・iPhoneミラーリング・Xcode・Google Chrome・Figma・Gemini）の個別プロファイルが正しく解決されることを検証する
-    @Test("システム設定・メモ・カレンダー・メール・ミュージック・iPhoneミラーリング・Xcode・Google Chrome・Figma・Geminiの個別プロファイルを正しく解決する")
+    /// 登録済みアプリ（システム設定・メモ・カレンダー・メール・ミュージック・iPhoneミラーリング・Xcode・Google Chrome・Figma・Gemini・LINE）の個別プロファイルが正しく解決されることを検証する
+    @Test("システム設定・メモ・カレンダー・メール・ミュージック・iPhoneミラーリング・Xcode・Google Chrome・Figma・Gemini・LINEの個別プロファイルを正しく解決する")
     func registeredProfilesResolveExpectedPolicies() {
         let settingsProfile = AppWindowProfileRegistry.profile(for: "com.apple.systempreferences")
         #expect(settingsProfile.bundleIdentifier == "com.apple.systempreferences")
@@ -107,6 +107,12 @@ struct AppWindowProfileTests {
         #expect(geminiProfile.offscreenCGPolicy == .requireAXOrMenuTitle)
         #expect(geminiProfile.hiddenBackingSignatures.isEmpty)
         #expect(geminiProfile.requiresLiveVerificationWhenOffscreen == true)
+
+        let lineProfile = AppWindowProfileRegistry.profile(for: "jp.naver.line.mac")
+        #expect(lineProfile.bundleIdentifier == "jp.naver.line.mac")
+        #expect(lineProfile.offscreenCGPolicy == .requireAXOrMenuTitle)
+        #expect(lineProfile.hiddenBackingSignatures.isEmpty)
+        #expect(lineProfile.requiresLiveVerificationWhenOffscreen == true)
     }
 
     /// 共通 500x500 シグネチャとメモ固有 475x600 シグネチャが安全ガード付きで一致判定されることを検証する

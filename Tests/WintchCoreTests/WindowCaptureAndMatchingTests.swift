@@ -927,6 +927,102 @@ struct WindowCaptureAndMatchingTests {
         )
     }
 
+    /// LINE（jp.naver.line.mac）のプロファイル設定を用いて、非最小化オフスクリーンキャッシュが
+    /// 最新 AX スキャンおよびウィンドウメニューに不在の場合は破棄対象となり、
+    /// 生存中（メニュー一致・最小化・アプリ非表示・画面表示中）は保持されることを検証する
+    @Test("LINEプロファイルのオフスクリーンキャッシュは閉鎖時に破棄され生存ウィンドウは保持される")
+    func lineProfileEvictsClosedOffscreenCacheAndRetainsLiveWindows() {
+        let lineProfile = AppWindowProfileRegistry.profile(
+            for: "jp.naver.line.mac",
+            isElectronApp: false
+        )
+        #expect(lineProfile.requiresLiveVerificationWhenOffscreen == true)
+
+        let matchingMenu = [
+            WindowMenuItemSnapshot(
+                title: "LINE",
+                identifier: "makeKeyAndOrderFront:",
+                mark: nil,
+                index: 0
+            )
+        ]
+
+        // 1. 閉鎖済み（AX 不在・非最小化・アプリ非表示なし・CG 非表示・ウィンドウメニュー不一致） -> 破棄
+        #expect(
+            WindowService.shouldRetainOffscreenCachedAXWindow(
+                requiresLiveVerificationWhenOffscreen: lineProfile.requiresLiveVerificationWhenOffscreen,
+                isPresentInLatestAXScan: false,
+                isMinimized: false,
+                isAppHidden: false,
+                isCGOnScreen: false,
+                title: "LINE",
+                applicationName: "LINE",
+                menuItems: []
+            ) == false
+        )
+
+        // 2. ウィンドウ終了操作時の生存判定（AX 不在・CGWindow はオフスクリーン残存） -> 閉鎖済み（false）
+        #expect(
+            WindowService.evaluateWindowLiveness(
+                isAXAlive: false,
+                hasKnownCGWindowID: true,
+                isCGWindowSurviving: true,
+                isCGWindowOnscreen: false,
+                requiresLiveVerificationWhenOffscreen: lineProfile.requiresLiveVerificationWhenOffscreen
+            ) == false
+        )
+
+        // 3. 別スペースのメニュー確認済み・最小化・アプリ非表示（Cmd+H）・画面表示中 -> 保持
+        #expect(
+            WindowService.shouldRetainOffscreenCachedAXWindow(
+                requiresLiveVerificationWhenOffscreen: lineProfile.requiresLiveVerificationWhenOffscreen,
+                isPresentInLatestAXScan: false,
+                isMinimized: false,
+                isAppHidden: false,
+                isCGOnScreen: false,
+                title: "LINE",
+                applicationName: "LINE",
+                menuItems: matchingMenu
+            ) == true
+        )
+        #expect(
+            WindowService.shouldRetainOffscreenCachedAXWindow(
+                requiresLiveVerificationWhenOffscreen: lineProfile.requiresLiveVerificationWhenOffscreen,
+                isPresentInLatestAXScan: false,
+                isMinimized: true,
+                isAppHidden: false,
+                isCGOnScreen: false,
+                title: "LINE",
+                applicationName: "LINE",
+                menuItems: []
+            ) == true
+        )
+        #expect(
+            WindowService.shouldRetainOffscreenCachedAXWindow(
+                requiresLiveVerificationWhenOffscreen: lineProfile.requiresLiveVerificationWhenOffscreen,
+                isPresentInLatestAXScan: false,
+                isMinimized: false,
+                isAppHidden: true,
+                isCGOnScreen: false,
+                title: "LINE",
+                applicationName: "LINE",
+                menuItems: []
+            ) == true
+        )
+        #expect(
+            WindowService.shouldRetainOffscreenCachedAXWindow(
+                requiresLiveVerificationWhenOffscreen: lineProfile.requiresLiveVerificationWhenOffscreen,
+                isPresentInLatestAXScan: false,
+                isMinimized: false,
+                isAppHidden: false,
+                isCGOnScreen: true,
+                title: "LINE",
+                applicationName: "LINE",
+                menuItems: []
+            ) == true
+        )
+    }
+
     /// evaluateAXWindowLivenessFromList が、kAXWindowsAttribute 成功時の空配列をクローズ済み（false）と判定し、
     /// 取得失敗時のみ要素ロール確認へのフォールバック（nil）を指示することを検証する
     @Test("evaluateAXWindowLivenessFromList はkAXWindows成功時の不在を閉鎖済みと判定する")
