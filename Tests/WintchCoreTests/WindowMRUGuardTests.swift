@@ -309,6 +309,36 @@ struct WindowMRUGuardTests {
         )
     }
 
+    /// `.optionAll` の並び順が実際の重なり順と逆転している環境（Chrome / VS Code の複数ウィンドウ等）でも、
+    /// `.optionOnScreenOnly` の実前面順を合成して正確な Z オーダー配列へ整列することを検証する
+    @Test("WindowService.orderCGWindowInfosByRealZOrder は optionOnScreenOnly の前面順を合成して正確な Z オーダーを復元する")
+    func orderCGWindowInfosByRealZOrderRestoresTrueFrontToBackOrder() {
+        let rect = CGRect(x: 100, y: 100, width: 1200, height: 800)
+        // `.optionAll` 上では古い奥窓（318, 758）が実際の手前窓（35, 164）より前に並んでいる実機相当ケース
+        let allInfos: [WindowService.CGWindowMeta] = [
+            .init(windowID: 318, pid: 676, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true),
+            .init(windowID: 758, pid: 669, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true),
+            .init(windowID: 901, pid: 700, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: false),
+            .init(windowID: 164, pid: 669, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true),
+            .init(windowID: 35, pid: 676, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true),
+            .init(windowID: 902, pid: 700, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: false)
+        ]
+
+        // `.optionOnScreenOnly` の実際の前面順: 35 -> 318 -> 164 -> 758
+        let ordered = WindowService.orderCGWindowInfosByRealZOrder(
+            allInfos: allInfos,
+            onScreenWindowIDs: [35, 318, 164, 758]
+        )
+        #expect(ordered.map(\.windowID) == [35, 318, 164, 758, 901, 902])
+
+        // オン画面一覧が空（取得失敗時等）は元の `.optionAll` 順を維持する
+        let fallback = WindowService.orderCGWindowInfosByRealZOrder(
+            allInfos: allInfos,
+            onScreenWindowIDs: []
+        )
+        #expect(fallback.map(\.windowID) == allInfos.map(\.windowID))
+    }
+
     /// WindowService のライブ前面表示→確定・キャンセル復元における対象限定ガードの連携を検証する
     @Test("WindowService はライブ前面表示後の確定およびキャンセル復元で対象限定の MRU 抑止を行う")
     @MainActor

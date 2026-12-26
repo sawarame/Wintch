@@ -1580,8 +1580,8 @@ public final class WindowService: WindowServicing {
         }
     }
 
-    /// 全操作スペースの CGWindow メタデータを Z オーダー順で取得する
-    /// - Returns: CoreGraphics ウィンドウメタデータ配列
+    /// 全操作スペースの CGWindow メタデータを、画面表示中ウィンドウの実際の前面順（`.optionOnScreenOnly`）を反映した Z オーダー順で取得する
+    /// - Returns: CoreGraphics ウィンドウメタデータ配列（表示中ウィンドウが実際の前面順で先頭、別スペース／最小化ウィンドウが後続）
     private func fetchCGWindowInfos() -> [CGWindowMeta] {
         let options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
         guard let rawList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
@@ -1611,7 +1611,73 @@ public final class WindowService: WindowServicing {
             )
         }
         lastObservedCGWindowIDs = metas.isEmpty ? nil : Set(metas.map(\.windowID))
-        return metas
+        guard !metas.isEmpty else { return [] }
+
+        // `.optionAll` は macOS 上で現在の前面順（Z オーダー）と一致しない場合があるため、
+        // 表示中ウィンドウ専用の `.optionOnScreenOnly` の返却順を合成して正確な重なり順を復元する
+        let onScreenWindowIDs = fetchOnScreenCGWindowOrderIDs()
+        return Self.orderCGWindowInfosByRealZOrder(
+            allInfos: metas,
+            onScreenWindowIDs: onScreenWindowIDs
+        )
+    }
+
+    /// 現在画面表示中のウィンドウ ID を WindowServer の実際の前面順（Z オーダー順）で取得する
+    /// - Returns: 前面から背面への順に並んだ CoreGraphics ウィンドウ ID 配列（取得失敗時は空配列）
+    private func fetchOnScreenCGWindowOrderIDs() -> [UInt32] {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let rawList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        return rawList.compactMap { $0[kCGWindowNumber as String] as? UInt32 }
+    }
+
+    /// `.optionAll` で取得した全ウィンドウメタデータ配列に対し、`.optionOnScreenOnly` の実際の前面順を合成して整列する
+    /// - Parameters:
+    ///   - allInfos: `.optionAll` で取得した全スペースの CGWindow メタデータ配列
+    ///   - onScreenWindowIDs: `.optionOnScreenOnly` で取得した実際の前面順ウィンドウ ID 配列
+    /// - Returns: 画面表示中ウィンドウを実際の前面順で先頭に配置し、残りを元の相対順で後続配置した配列
+    nonisolated static func orderCGWindowInfosByRealZOrder(
+        allInfos: [CGWindowMeta],
+        onScreenWindowIDs: [UInt32]
+    ) -> [CGWindowMeta] {
+        guard !allInfos.isEmpty, !onScreenWindowIDs.isEmpty else {
+            return allInfos
+        }
+
+        var onScreenRankByID: [UInt32: Int] = [:]
+        onScreenRankByID.reserveCapacity(onScreenWindowIDs.count)
+        for (rank, windowID) in onScreenWindowIDs.enumerated() where onScreenRankByID[windowID] == nil {
+            onScreenRankByID[windowID] = rank
+        }
+
+        var onScreenRanked: [(rank: Int, originalIndex: Int, info: CGWindowMeta)] = []
+        var remaining: [CGWindowMeta] = []
+        onScreenRanked.reserveCapacity(onScreenWindowIDs.count)
+        remaining.reserveCapacity(allInfos.count)
+
+        for (index, info) in allInfos.enumerated() {
+            if let rank = onScreenRankByID[info.windowID] {
+                onScreenRanked.append((rank: rank, originalIndex: index, info: info))
+            } else {
+                remaining.append(info)
+            }
+        }
+
+        onScreenRanked.sort { lhs, rhs in
+            if lhs.rank != rhs.rank {
+                return lhs.rank < rhs.rank
+            }
+            return lhs.originalIndex < rhs.originalIndex
+        }
+
+        var ordered: [CGWindowMeta] = []
+        ordered.reserveCapacity(allInfos.count)
+        for item in onScreenRanked {
+            ordered.append(item.info)
+        }
+        ordered.append(contentsOf: remaining)
+        return ordered
     }
 
     /// 起動中の全通常アプリの AX ウィンドウをスキャンしてキャッシュを更新する（同期呼び出し用）
