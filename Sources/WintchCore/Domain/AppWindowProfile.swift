@@ -239,6 +239,13 @@ public enum AppWindowProfileRegistry {
             hiddenBackingSignatures: [],
             requiresLiveVerificationWhenOffscreen: true,
             rationale: "Gemini はウィンドウ閉鎖後も orderOut 等により画面外に非表示の元サイズ CGWindow を保持するため、AX またはウィンドウメニュー等でタイトルが確定した実ウィンドウのみを許可し、オフスクリーンキャッシュの生存再検証を行う"
+        ),
+        "jp.naver.line.mac": AppWindowProfile(
+            bundleIdentifier: "jp.naver.line.mac",
+            offscreenCGPolicy: .requireAXOrMenuTitle,
+            hiddenBackingSignatures: [],
+            requiresLiveVerificationWhenOffscreen: true,
+            rationale: "LINE は Qt 製であり、ウィンドウ閉鎖後も画面外に非表示の通常サイズ CGWindow を保持するため、AX またはウィンドウメニュー等でタイトルが確定した実ウィンドウのみを許可し、オフスクリーンキャッシュの生存再検証を行う"
         )
     ]
 

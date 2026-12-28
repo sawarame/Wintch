@@ -1265,6 +1265,171 @@ struct WindowFilterTests {
         #expect(openResult.map(\.id) == ["ax-6017-1", "cg-2001"])
     }
 
+    /// LINE（jp.naver.line.mac）のウィンドウをすべて閉じた後（アプリ本体のみ起動中）に画面外へ残存する
+    /// 非表示の通常サイズ無名 CGWindow（604x421 や任意リサイズサイズ）および共通 500x500 裏方窓が除外されて 0 件になり、
+    /// 一方で現在スペースの AX 実ウィンドウ・画面表示中ウィンドウ・別スペースのメニュー確定済みウィンドウは保持されることを検証する
+    @Test("LINEのウィンドウ全閉後に残存する画面外無名CGWindowを除外し開いている実ウィンドウのみ保持する")
+    func lineExcludesOffscreenHiddenWindowWhenClosedAndKeepsOpenWindows() {
+        let screens = [WindowBounds(x: 0, y: 0, width: 1680, height: 1050)]
+        let lineClosedMainCGWindow = RawWindowCandidate(
+            id: "cg-51",
+            cgWindowID: 51,
+            pid: 644,
+            bundleIdentifier: "jp.naver.line.mac",
+            applicationName: "LINE",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 231, y: 105, width: 604, height: 421),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 118
+        )
+        let lineClosedResizedCGWindow = RawWindowCandidate(
+            id: "cg-52",
+            cgWindowID: 52,
+            pid: 644,
+            bundleIdentifier: "jp.naver.line.mac",
+            applicationName: "LINE",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 180, y: 90, width: 920, height: 680),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 119
+        )
+        let lineBacking500Window = RawWindowCandidate(
+            id: "cg-373",
+            cgWindowID: 373,
+            pid: 644,
+            bundleIdentifier: "jp.naver.line.mac",
+            applicationName: "LINE",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 550, width: 500, height: 500),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 23
+        )
+
+        // 1. 全ウィンドウ閉鎖状態（非表示通常サイズ無名 CGWindow 群＋500x500 共通裏方窓のみ） -> 0 件
+        #expect(
+            WindowFilter.filterAndMap(
+                [lineBacking500Window, lineClosedMainCGWindow, lineClosedResizedCGWindow],
+                screenBounds: screens
+            ).isEmpty
+        )
+
+        // 2. 現在スペースで開いている AX 実ウィンドウおよび別スペースのメニュー確定済みウィンドウは保持し、閉鎖済み残骸は除外する
+        let lineOpenAXWindow = RawWindowCandidate(
+            id: "ax-644-1",
+            cgWindowID: 51,
+            pid: 644,
+            bundleIdentifier: "jp.naver.line.mac",
+            applicationName: "LINE",
+            title: "LINE",
+            cgWindowName: "LINE",
+            layer: 0,
+            bounds: WindowBounds(x: 231, y: 105, width: 604, height: 421),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: true,
+            zOrderIndex: 1
+        )
+        let lineOpenOffspaceWindow = RawWindowCandidate(
+            id: "cg-601",
+            cgWindowID: 601,
+            pid: 644,
+            bundleIdentifier: "jp.naver.line.mac",
+            applicationName: "LINE",
+            title: "トークルーム",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 120, y: 80, width: 720, height: 560),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 10
+        )
+
+        let openResult = WindowFilter.filterAndMap(
+            [lineBacking500Window, lineOpenAXWindow, lineOpenOffspaceWindow, lineClosedResizedCGWindow],
+            screenBounds: screens
+        )
+        #expect(openResult.map(\.id) == ["ax-644-1", "cg-601"])
+
+        // 3. AX 未捕捉でも画面表示中（isOnScreen == true）の実サイズウィンドウは救済対象として保持する
+        let lineOnScreenCGOnlyWindow = RawWindowCandidate(
+            id: "cg-602",
+            cgWindowID: 602,
+            pid: 644,
+            bundleIdentifier: "jp.naver.line.mac",
+            applicationName: "LINE",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 231, y: 105, width: 604, height: 421),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true,
+            zOrderIndex: 2
+        )
+        let onScreenRescueResult = WindowFilter.filterAndMap(
+            [lineBacking500Window, lineOnScreenCGOnlyWindow],
+            screenBounds: screens
+        )
+        #expect(onScreenRescueResult.map(\.id) == ["cg-602"])
+
+        // 4. 他アプリの通常サイズ画面外 CGWindow（既定ポリシー .allow）には影響しない
+        let otherAppOffscreenWindow = RawWindowCandidate(
+            id: "cg-900",
+            cgWindowID: 900,
+            pid: 9999,
+            bundleIdentifier: "com.example.other",
+            applicationName: "OtherApp",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 231, y: 105, width: 604, height: 421),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 30
+        )
+        let otherResult = WindowFilter.filterAndMap(
+            [lineClosedMainCGWindow, otherAppOffscreenWindow],
+            screenBounds: screens
+        )
+        #expect(otherResult.map(\.id) == ["cg-900"])
+    }
+
     /// カレンダー（com.apple.iCal）が開いている状態および全閉状態で、
     /// 未表示の裏方 CGWindow（x=0, 346x240）や別サイズの無名画面外 CGWindow が除外され、
     /// 一方で AX 捕捉済み・画面表示中・非空タイトル付きの実ウィンドウは保持されることを検証する
