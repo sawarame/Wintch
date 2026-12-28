@@ -1430,6 +1430,267 @@ struct WindowFilterTests {
         #expect(otherResult.map(\.id) == ["cg-900"])
     }
 
+    /// Zoom（us.zoom.xos）のウィンドウをすべて閉じた後（アプリ本体のみ起動中）に画面外へ残存する
+    /// 非表示の通常サイズ無名 CGWindow（1280x960・880x600・1920x1050 や任意サイズ）が除外されて 0 件になり、
+    /// 一方で現在スペースの AX 実ウィンドウ・画面表示中ウィンドウ・別スペースのメニュー確定済みウィンドウは保持され、
+    /// 非最小化オフスクリーンキャッシュの生存再検証も整合することを検証する
+    @Test("Zoomのウィンドウ全閉後に残存する画面外無名CGWindowを除外し開いている実ウィンドウのみ保持する")
+    func zoomExcludesOffscreenHiddenWindowsWhenClosedAndKeepsRealWindows() {
+        let screens = [WindowBounds(x: 0, y: 0, width: 1680, height: 1050)]
+        let zoomClosed1280 = RawWindowCandidate(
+            id: "cg-7101",
+            cgWindowID: 7101,
+            pid: 5120,
+            bundleIdentifier: "us.zoom.xos",
+            applicationName: "zoom.us",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 288, y: 47, width: 1280, height: 960),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 110
+        )
+        let zoomClosed880 = RawWindowCandidate(
+            id: "cg-7102",
+            cgWindowID: 7102,
+            pid: 5120,
+            bundleIdentifier: "us.zoom.xos",
+            applicationName: "zoom.us",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 400, y: 135, width: 880, height: 600),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 111
+        )
+        let zoomClosed1920 = RawWindowCandidate(
+            id: "cg-7103",
+            cgWindowID: 7103,
+            pid: 5120,
+            bundleIdentifier: "us.zoom.xos",
+            applicationName: "zoom.us",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: -112, y: -1050, width: 1920, height: 1050),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 112
+        )
+        let zoomClosedResized = RawWindowCandidate(
+            id: "cg-7104",
+            cgWindowID: 7104,
+            pid: 5120,
+            bundleIdentifier: "us.zoom.xos",
+            applicationName: "zoom.us",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 160, y: 90, width: 1040, height: 720),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 113
+        )
+
+        // 1. 全ウィンドウ閉鎖状態（複数の非表示通常サイズ無名 CGWindow 群のみ） -> 0 件
+        #expect(
+            WindowFilter.filterAndMap(
+                [zoomClosed1280, zoomClosed880, zoomClosed1920, zoomClosedResized],
+                screenBounds: screens
+            ).isEmpty
+        )
+
+        // 2. 現在スペースで開いている AX 実ウィンドウおよび別スペースのメニュー確定済みウィンドウは保持し、閉鎖済み残骸は除外する
+        let zoomOpenAXWindow = RawWindowCandidate(
+            id: "ax-5120-1",
+            cgWindowID: 7101,
+            pid: 5120,
+            bundleIdentifier: "us.zoom.xos",
+            applicationName: "zoom.us",
+            title: "Zoom Workplace",
+            cgWindowName: "Zoom Workplace",
+            layer: 0,
+            bounds: WindowBounds(x: 288, y: 47, width: 1280, height: 960),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: true,
+            zOrderIndex: 1
+        )
+        let zoomOpenOffspaceWindow = RawWindowCandidate(
+            id: "cg-7201",
+            cgWindowID: 7201,
+            pid: 5120,
+            bundleIdentifier: "us.zoom.xos",
+            applicationName: "zoom.us",
+            title: "Zoom ミーティング",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 100, y: 80, width: 1100, height: 760),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 10
+        )
+
+        let openResult = WindowFilter.filterAndMap(
+            [zoomOpenAXWindow, zoomOpenOffspaceWindow, zoomClosed880, zoomClosed1920],
+            screenBounds: screens
+        )
+        #expect(openResult.map(\.id) == ["ax-5120-1", "cg-7201"])
+
+        // 3. AX 未捕捉でも画面表示中（isOnScreen == true）の実サイズウィンドウは救済対象として保持する
+        let zoomBacking500Window = RawWindowCandidate(
+            id: "cg-7200",
+            cgWindowID: 7200,
+            pid: 5120,
+            bundleIdentifier: "us.zoom.xos",
+            applicationName: "zoom.us",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 550, width: 500, height: 500),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 23
+        )
+        let zoomOnScreenCGOnlyWindow = RawWindowCandidate(
+            id: "cg-7202",
+            cgWindowID: 7202,
+            pid: 5120,
+            bundleIdentifier: "us.zoom.xos",
+            applicationName: "zoom.us",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 288, y: 47, width: 1280, height: 960),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true,
+            zOrderIndex: 2
+        )
+        let onScreenRescueResult = WindowFilter.filterAndMap(
+            [zoomBacking500Window, zoomOnScreenCGOnlyWindow],
+            screenBounds: screens
+        )
+        #expect(onScreenRescueResult.map(\.id) == ["cg-7202"])
+
+        // 4. 非最小化オフスクリーンキャッシュは、最新 AX スキャンおよびウィンドウメニューに不在なら破棄対象となり、
+        //    最小化・アプリ非表示・メニュー掲載時は保持される
+        let zoomProfile = AppWindowProfileRegistry.profile(for: "us.zoom.xos")
+        #expect(zoomProfile.requiresLiveVerificationWhenOffscreen == true)
+        #expect(
+            WindowService.shouldRetainOffscreenCachedAXWindow(
+                requiresLiveVerificationWhenOffscreen: zoomProfile.requiresLiveVerificationWhenOffscreen,
+                isPresentInLatestAXScan: false,
+                isMinimized: false,
+                isAppHidden: false,
+                isCGOnScreen: false,
+                title: "Zoom Workplace",
+                applicationName: "zoom.us",
+                menuItems: []
+            ) == false
+        )
+        #expect(
+            WindowService.shouldRetainOffscreenCachedAXWindow(
+                requiresLiveVerificationWhenOffscreen: zoomProfile.requiresLiveVerificationWhenOffscreen,
+                isPresentInLatestAXScan: false,
+                isMinimized: true,
+                isAppHidden: false,
+                isCGOnScreen: false,
+                title: "Zoom Workplace",
+                applicationName: "zoom.us",
+                menuItems: []
+            ) == true
+        )
+        #expect(
+            WindowService.shouldRetainOffscreenCachedAXWindow(
+                requiresLiveVerificationWhenOffscreen: zoomProfile.requiresLiveVerificationWhenOffscreen,
+                isPresentInLatestAXScan: false,
+                isMinimized: false,
+                isAppHidden: true,
+                isCGOnScreen: false,
+                title: "Zoom Workplace",
+                applicationName: "zoom.us",
+                menuItems: []
+            ) == true
+        )
+        #expect(
+            WindowService.shouldRetainOffscreenCachedAXWindow(
+                requiresLiveVerificationWhenOffscreen: zoomProfile.requiresLiveVerificationWhenOffscreen,
+                isPresentInLatestAXScan: false,
+                isMinimized: false,
+                isAppHidden: false,
+                isCGOnScreen: false,
+                title: "Zoom ミーティング",
+                applicationName: "zoom.us",
+                menuItems: [
+                    WindowMenuItemSnapshot(
+                        title: "Zoom ミーティング",
+                        identifier: WindowMenuExtractor.standardWindowActionIdentifier,
+                        index: 0
+                    )
+                ]
+            ) == true
+        )
+
+        // 5. 他アプリの通常サイズ画面外 CGWindow（既定ポリシー .allow）には影響しない
+        let otherAppOffscreenWindow = RawWindowCandidate(
+            id: "cg-910",
+            cgWindowID: 910,
+            pid: 9998,
+            bundleIdentifier: "com.example.other",
+            applicationName: "OtherApp",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 288, y: 47, width: 1280, height: 960),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 30
+        )
+        let otherResult = WindowFilter.filterAndMap(
+            [zoomClosed1280, otherAppOffscreenWindow],
+            screenBounds: screens
+        )
+        #expect(otherResult.map(\.id) == ["cg-910"])
+    }
+
     /// カレンダー（com.apple.iCal）が開いている状態および全閉状態で、
     /// 未表示の裏方 CGWindow（x=0, 346x240）や別サイズの無名画面外 CGWindow が除外され、
     /// 一方で AX 捕捉済み・画面表示中・非空タイトル付きの実ウィンドウは保持されることを検証する
