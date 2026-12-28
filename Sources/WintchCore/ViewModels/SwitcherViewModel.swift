@@ -56,14 +56,23 @@ public final class SwitcherViewModel {
     /// 通常スイッチャーの現在の表示形式（リスト型／アイコン型／キャプチャ表示型）
     public private(set) var normalDisplayStyle: SwitcherDisplayStyle
 
-    /// 検索ランチャーの現在の表示形式（リスト型／キャプチャ表示型／ステージマネージャ型）
+    /// 検索ランチャーの現在の表示形式（検索ランチャー表示中は起動時点の設定で固定し、非表示時は最新設定と一致する）
     public private(set) var launcherDisplayStyle: LauncherDisplayStyle
+
+    /// 検索ランチャーの次回起動時に適用する最新の表示形式設定
+    @ObservationIgnored private var configuredLauncherDisplayStyle: LauncherDisplayStyle
 
     /// 通常スイッチャーのステージマネージャ表示位置設定（左／右／上／下）
     public private(set) var normalStageManagerPosition: StageManagerPosition
 
-    /// 検索ランチャーのステージマネージャ表示位置設定（左／右／上／下）
+    /// 検索ランチャーのステージマネージャ表示位置設定（検索ランチャー表示中は起動時点の設定で固定し、非表示時は最新設定と一致する）
     public private(set) var launcherStageManagerPosition: StageManagerPosition
+
+    /// 検索ランチャーの次回起動時に適用する最新のステージマネージャ表示位置設定
+    @ObservationIgnored private var configuredLauncherStageManagerPosition: StageManagerPosition
+
+    /// キャプチャ使用中の検索ランチャーセッション終了後（元ウィンドウキャプチャ待機がある場合は完了後）に一時キャプチャキャッシュを破棄すべきか
+    @ObservationIgnored private var hasPendingCaptureCacheCleanup: Bool = false
 
     /// 現在の表示モードで有効なステージマネージャ表示位置設定
     public var activeStageManagerPosition: StageManagerPosition {
@@ -147,8 +156,9 @@ public final class SwitcherViewModel {
     }
 
     /// 通常スイッチャーまたは検索ランチャーのいずれかでキャプチャを使用する表示形式（キャプチャ表示型／ステージマネージャ型）が選択されているか
+    /// 検索ランチャー表示中に設定が変更された場合も、次回起動および閉鎖後のバックグラウンドキャプチャ要否として最新設定を反映する
     public var usesCaptureDisplayStyle: Bool {
-        normalDisplayStyle.usesCapture || launcherDisplayStyle.usesCapture
+        normalDisplayStyle.usesCapture || configuredLauncherDisplayStyle.usesCapture
     }
 
     /// 現在の表示モードでキャプチャ表示が有効かどうか
@@ -505,8 +515,10 @@ public final class SwitcherViewModel {
         self.notificationBadgeProvider = notificationBadgeProvider
         self.normalDisplayStyle = normalDisplayStyle
         self.launcherDisplayStyle = launcherDisplayStyle
+        self.configuredLauncherDisplayStyle = launcherDisplayStyle
         self.normalStageManagerPosition = normalStageManagerPosition
         self.launcherStageManagerPosition = launcherStageManagerPosition
+        self.configuredLauncherStageManagerPosition = launcherStageManagerPosition
         self.isNormalSwitcherGroupedByApp = isNormalSwitcherGroupedByApp
         self.isLauncherGroupedByApp = isLauncherGroupedByApp
         self.windowTitleTruncationMode = windowTitleTruncationMode
@@ -817,17 +829,16 @@ public final class SwitcherViewModel {
         }
     }
 
-    /// 検索ランチャーのステージマネージャ表示位置を即時更新する
+    /// 検索ランチャーのステージマネージャ表示位置を更新する
+    /// 検索ランチャー表示中（`mode == .launcher`）はパネルの配置アンカーやスクロール状態の不整合を防ぐため即時反映せず、
+    /// 最新設定のみ保持してパネル閉鎖後および次回起動時から適用する
     /// - Parameter position: 新しい配置位置
     public func updateLauncherStageManagerPosition(_ position: StageManagerPosition) {
-        guard launcherStageManagerPosition != position else { return }
+        guard configuredLauncherStageManagerPosition != position else { return }
+        configuredLauncherStageManagerPosition = position
+        // 検索ランチャー表示中は現在セッションの表示位置とスクロール状態を固定する
+        guard mode != .launcher else { return }
         launcherStageManagerPosition = position
-        if mode == .launcher && launcherDisplayStyle == .stageManager {
-            resetStageManagerLauncherScrollMetrics()
-            if isPanelVisible {
-                onSearchResultsUpdated?()
-            }
-        }
     }
 
     /// ドラムロールのスライドオフセットおよび退場・登場フェード状態を即座にリセットし、進行中の復帰アニメーションを無効化する
@@ -956,19 +967,29 @@ public final class SwitcherViewModel {
     }
 
     /// 通常スイッチャーの表示形式を更新し、通常・ランチャーの双方が非キャプチャとなった場合は一時キャプチャキャッシュを即時破棄する
+    /// ただし検索ランチャーが現在キャプチャ使用形式で表示中の場合は表示中セッションを維持し、閉鎖後にキャッシュを破棄する
     /// - Parameter style: 新しい表示形式
     public func updateNormalDisplayStyle(_ style: SwitcherDisplayStyle) {
         normalDisplayStyle = style
         if !usesCaptureDisplayStyle {
-            cancelPendingActivation()
-            clearCaptureState(clearServiceCache: true)
-        } else if !style.usesCapture {
-            if mode == .normal {
-                clearCaptureState(clearServiceCache: false)
-            }
-            if pendingActivationMode == .normal {
+            if mode == .launcher && isCaptureActiveForCurrentMode {
+                // キャプチャ使用中の検索ランチャー表示を崩さないよう、キャッシュ破棄はセッション終了後へ繰り延べる
+                hasPendingCaptureCacheCleanup = true
+                cancelFocusCaptureTask()
+            } else {
                 cancelPendingActivation()
-                cancelCaptureRefreshTask()
+                clearCaptureState(clearServiceCache: true)
+            }
+        } else {
+            hasPendingCaptureCacheCleanup = false
+            if !style.usesCapture {
+                if mode == .normal {
+                    clearCaptureState(clearServiceCache: false)
+                }
+                if pendingActivationMode == .normal {
+                    cancelPendingActivation()
+                    cancelCaptureRefreshTask()
+                }
             }
         }
         if style.usesGridLayout && !displayedResults.isEmpty {
@@ -982,24 +1003,44 @@ public final class SwitcherViewModel {
         }
     }
 
-    /// 検索ランチャーの表示形式を更新し、通常・ランチャーの双方が非キャプチャとなった場合は一時キャプチャキャッシュを即時破棄する
+    /// 検索ランチャーの表示形式を更新する
+    /// 検索ランチャー表示中（`mode == .launcher`）はパネルの配置・外枠スタイルとの不整合を防ぐため即時反映せず、
+    /// 最新設定のみ保持してパネル閉鎖後（別スペース切替直前の元ウィンドウキャプチャ待機がある場合は完了後）に反映・必要時キャッシュ破棄する
+    /// 検索ランチャー非表示中（`mode != .launcher`）は即座に反映し、双方非キャプチャとなった場合は一時キャプチャキャッシュを即時破棄する
     /// - Parameter style: 新しい検索ランチャー表示形式
     public func updateLauncherDisplayStyle(_ style: LauncherDisplayStyle) {
+        configuredLauncherDisplayStyle = style
+        if mode == .launcher {
+            // 表示中セッションがキャプチャ使用中で最新設定が双方非キャプチャになった場合のみ、終了後のキャッシュ破棄を予約する
+            if !usesCaptureDisplayStyle && isCaptureActiveForCurrentMode {
+                hasPendingCaptureCacheCleanup = true
+                cancelFocusCaptureTask()
+            } else if usesCaptureDisplayStyle {
+                hasPendingCaptureCacheCleanup = false
+            }
+            return
+        }
+
         launcherDisplayStyle = style
         if !usesCaptureDisplayStyle {
             cancelPendingActivation()
             clearCaptureState(clearServiceCache: true)
-        } else if !style.usesCapture {
-            if mode == .launcher {
-                clearCaptureState(clearServiceCache: false)
-            }
-            if pendingActivationMode == .launcher {
+        } else {
+            hasPendingCaptureCacheCleanup = false
+            if !style.usesCapture, pendingActivationMode == .launcher {
                 cancelPendingActivation()
                 cancelCaptureRefreshTask()
             }
         }
-        if mode == .launcher {
-            scheduleStageManagerPreviewUpdate()
+    }
+
+    /// 検索ランチャーの最新設定（表示形式・ステージマネージャ表示位置）を適用中プロパティへ同期する
+    private func syncConfiguredLauncherAppearanceSettings() {
+        if launcherDisplayStyle != configuredLauncherDisplayStyle {
+            launcherDisplayStyle = configuredLauncherDisplayStyle
+        }
+        if launcherStageManagerPosition != configuredLauncherStageManagerPosition {
+            launcherStageManagerPosition = configuredLauncherStageManagerPosition
         }
     }
 
@@ -1075,6 +1116,7 @@ public final class SwitcherViewModel {
         capturedThumbnails.removeAll()
         isScreenRecordingGranted = true
         if clearServiceCache {
+            hasPendingCaptureCacheCleanup = false
             cancelFocusCaptureTask()
             windowCaptureService?.clearCache()
         }
@@ -1928,6 +1970,15 @@ public final class SwitcherViewModel {
         } else {
             cancelPendingActivation()
         }
+        // 次回起動用の最新ランチャー表示設定を確実に同期し、待機中断等で未破棄のキャッシュがあれば整理する
+        syncConfiguredLauncherAppearanceSettings()
+        if hasPendingCaptureCacheCleanup {
+            if !usesCaptureDisplayStyle {
+                clearCaptureState(clearServiceCache: true)
+            } else {
+                hasPendingCaptureCacheCleanup = false
+            }
+        }
 
         guard permissionService.currentStatus() == .granted else {
             onPermissionDenied?()
@@ -2163,6 +2214,7 @@ public final class SwitcherViewModel {
         keepInFlightCaptureForPendingActivation: Bool = false
     ) {
         let shouldNotifyPresentationDismiss = isPanelVisible
+        let hadCaptureActiveInSession = isCaptureActiveForCurrentMode
         presentationGeneration += 1
         cancelPanelPresentationDelayTask()
         isPanelVisible = false
@@ -2205,6 +2257,19 @@ public final class SwitcherViewModel {
         capturedThumbnails = [:]
         isScreenRecordingGranted = true
         selectedIndex = 0
+        // ランチャー表示中に変更された表示形式・表示位置を最新設定へ同期する
+        syncConfiguredLauncherAppearanceSettings()
+        // 表示中に双方非キャプチャへ変更されていた場合は、別スペース切替直前の元ウィンドウ待機がなければ即座にキャッシュを破棄する
+        if !usesCaptureDisplayStyle && (hadCaptureActiveInSession || hasPendingCaptureCacheCleanup) {
+            if keepInFlightCaptureForPendingActivation {
+                hasPendingCaptureCacheCleanup = true
+                cancelFocusCaptureTask()
+            } else {
+                clearCaptureState(clearServiceCache: true)
+            }
+        } else if usesCaptureDisplayStyle {
+            hasPendingCaptureCacheCleanup = false
+        }
         if shouldNotifyPresentationDismiss {
             onPresentationChanged?(false)
             onModePresentationChanged?(.inactive, reason)
@@ -2575,8 +2640,14 @@ public final class SwitcherViewModel {
             if self.captureRefreshGeneration == refreshGeneration {
                 self.cancelCaptureRefreshTask()
             }
-            if let screenRecordingPermissionService = self.screenRecordingPermissionService,
-               screenRecordingPermissionService.currentStatus() != .granted {
+            if self.hasPendingCaptureCacheCleanup {
+                if !self.usesCaptureDisplayStyle && !self.isCaptureActiveForCurrentMode {
+                    self.clearCaptureState(clearServiceCache: true)
+                } else if self.usesCaptureDisplayStyle {
+                    self.hasPendingCaptureCacheCleanup = false
+                }
+            } else if let screenRecordingPermissionService = self.screenRecordingPermissionService,
+                      screenRecordingPermissionService.currentStatus() != .granted {
                 self.windowCaptureService?.clearCache()
             }
 
