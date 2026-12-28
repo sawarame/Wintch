@@ -516,4 +516,409 @@ struct WindowMRUGuardTests {
         viewModel.handleHotKeyEvent(.modifierReleased)
         #expect(windowService.activatedWindows.map(\.id) == ["b-previous"])
     }
+
+    /// 別操作スペースへの段階フォローアップ中（開始から 350ms を超える段階を含む）は同アプリ別窓の一時割り込み通知を抑止し続け、
+    /// 到達完了後の短い猶予時間経過後に通常の手動操作を受理することを検証する
+    @Test("WindowMRUSuppressionGuard は別スペースフォローアップ中（350ms超過含む）と完了後猶予まで同アプリ別窓を抑止する")
+    func guardExtendsSamePIDSuppressionAcrossSteppedSpaceFollowUpAndPostCompletionGrace() {
+        var guardState = WindowMRUSuppressionGuard()
+        let t0 = ContinuousClock.now
+        let grace = Duration.milliseconds(350)
+
+        let targetA = WindowMRUNotificationTarget(pid: 100, windowID: "cg-7001", cgWindowID: 7001)
+        let otherWindowB = WindowMRUNotificationTarget(pid: 100, windowID: "ax-100-b", cgWindowID: 7002)
+        let appOnly = WindowMRUNotificationTarget(pid: 100)
+        let chrome = WindowMRUNotificationTarget(pid: 200, windowID: "ax-200-1", cgWindowID: 8001)
+
+        guardState.recordConfirmedActivation(
+            confirmedTarget: targetA,
+            suppressSamePIDOtherWindows: true,
+            isFollowUpInProgress: true,
+            now: t0,
+            graceDuration: grace
+        )
+
+        // 開始から 450ms（既定 350ms 超過後）でもフォローアップ進行中なら同アプリ別窓とアプリ単位通知を抑止し続ける
+        let tDuringLateFollowUp = t0 + .milliseconds(450)
+        #expect(guardState.isAnySuppressionActive(now: tDuringLateFollowUp) == true)
+        #expect(guardState.shouldSuppressNotification(otherWindowB, eventTimestamp: tDuringLateFollowUp, now: tDuringLateFollowUp) == true)
+        #expect(guardState.shouldSuppressNotification(appOnly, eventTimestamp: tDuringLateFollowUp, now: tDuringLateFollowUp) == true)
+        // 確定先自身や別アプリへのユーザー操作はフォローアップ中でも抑止しない
+        #expect(guardState.shouldSuppressNotification(targetA, eventTimestamp: tDuringLateFollowUp, now: tDuringLateFollowUp) == false)
+        #expect(guardState.shouldSuppressNotification(chrome, eventTimestamp: tDuringLateFollowUp, now: tDuringLateFollowUp) == false)
+
+        // 開始から 500ms でフォローアップが完了し、実 AX 識別子へ解決・同期される
+        let tFollowUpDone = t0 + .milliseconds(500)
+        let resolvedA = WindowMRUNotificationTarget(pid: 100, windowID: "ax-100-a", cgWindowID: nil)
+        guardState.completeActivationFollowUp(
+            resolvedTarget: resolvedA,
+            now: tFollowUpDone,
+            graceDuration: grace
+        )
+
+        // 確定先ターゲットは ax-* と既存の cgWindowID の双方を保持し、どちらの通知も誤抑止されない
+        let tPostDone = tFollowUpDone + .milliseconds(100)
+        let syncedConfirmed = guardState.activeConfirmedTarget(now: tPostDone)
+        #expect(syncedConfirmed == WindowMRUNotificationTarget(pid: 100, windowID: "ax-100-a", cgWindowID: 7001))
+        #expect(guardState.shouldSuppressNotification(resolvedA, eventTimestamp: tPostDone, now: tPostDone) == false)
+        #expect(guardState.shouldSuppressNotification(targetA, eventTimestamp: tPostDone, now: tPostDone) == false)
+        // 完了後猶予（350ms）内は引き続き同アプリ別窓を抑止する
+        #expect(guardState.shouldSuppressNotification(otherWindowB, eventTimestamp: tPostDone, now: tPostDone) == true)
+
+        // 完了後猶予（500ms + 350ms = 850ms）経過後に新しく発生した手動移動は通常どおり受理する
+        let tAfterGrace = tFollowUpDone + grace + .milliseconds(20)
+        #expect(guardState.isAnySuppressionActive(now: tAfterGrace) == false)
+        #expect(guardState.activeConfirmedTarget(now: tAfterGrace) == nil)
+        #expect(guardState.shouldSuppressNotification(otherWindowB, eventTimestamp: tAfterGrace, now: tAfterGrace) == false)
+    }
+
+    /// AX バックグラウンド問い合わせの遅延により保護期限経過後に完了した一時経由通知でも、
+    /// 通知発生時刻（eventTimestamp）が保護期間内であれば抑止されることを検証する
+    @Test("WindowMRUSuppressionGuard は通知発生時刻ベースで保護期限後に遅延完了した一時経由通知を抑止する")
+    func guardSuppressesDelayedNotificationBasedOnEventTimestampAfterGraceExpiry() {
+        var guardState = WindowMRUSuppressionGuard()
+        let t0 = ContinuousClock.now
+        let grace = Duration.milliseconds(350)
+
+        let targetA = WindowMRUNotificationTarget(pid: 100, windowID: "ax-100-a", cgWindowID: 7101)
+        let otherWindowB = WindowMRUNotificationTarget(pid: 100, windowID: "ax-100-b", cgWindowID: 7102)
+        let previewedC = WindowMRUNotificationTarget(pid: 100, windowID: "ax-100-c", cgWindowID: 7103)
+
+        // 1. 切り替え確定後の保護期間中に発生した同アプリ別窓の通知が、期限経過後に完了したケース
+        guardState.recordConfirmedActivation(
+            confirmedTarget: targetA,
+            suppressSamePIDOtherWindows: true,
+            isFollowUpInProgress: true,
+            now: t0,
+            graceDuration: grace
+        )
+        let tFollowUpDone = t0 + .milliseconds(420)
+        guardState.completeActivationFollowUp(resolvedTarget: nil, now: tFollowUpDone, graceDuration: grace)
+
+        let tEventDuringFollowUp = t0 + .milliseconds(180)
+        let tEventDuringPostGrace = tFollowUpDone + .milliseconds(200)
+        let tCompletedAfterExpiry = tFollowUpDone + grace + .milliseconds(150)
+
+        #expect(
+            guardState.shouldSuppressNotification(
+                otherWindowB,
+                eventTimestamp: tEventDuringFollowUp,
+                now: tCompletedAfterExpiry
+            ) == true
+        )
+        #expect(
+            guardState.shouldSuppressNotification(
+                otherWindowB,
+                eventTimestamp: tEventDuringPostGrace,
+                now: tCompletedAfterExpiry
+            ) == true
+        )
+        // 期限経過後に新しく発生した手動操作は抑止しない
+        #expect(
+            guardState.shouldSuppressNotification(
+                otherWindowB,
+                eventTimestamp: tCompletedAfterExpiry,
+                now: tCompletedAfterExpiry
+            ) == false
+        )
+
+        // 2. ライブ前面表示中に発生したプレビュー対象の通知が、キャンセル猶予経過後に遅延完了したケース
+        let tLiveStart = tCompletedAfterExpiry + .seconds(1)
+        guardState.beginLivePreview(for: previewedC, now: tLiveStart)
+        let tLiveEvent = tLiveStart + .milliseconds(30)
+        let tCancel = tLiveStart + .milliseconds(60)
+        guardState.endLivePreview(
+            additionalSuppressedTarget: targetA,
+            now: tCancel,
+            graceDuration: grace
+        )
+        let tAfterCancelGrace = tCancel + grace + .milliseconds(120)
+        #expect(
+            guardState.shouldSuppressNotification(
+                previewedC,
+                eventTimestamp: tLiveEvent,
+                now: tAfterCancelGrace
+            ) == true
+        )
+        #expect(
+            guardState.shouldSuppressNotification(
+                previewedC,
+                eventTimestamp: tAfterCancelGrace,
+                now: tAfterCancelGrace
+            ) == false
+        )
+    }
+
+    /// フォローアップ中にユーザーが別アプリへ明示的に切り替えた場合、確定先優先および以降のフォローアップ保護が即解除され、
+    /// 切り替え以前に発生済みだった一時割り込み通知の遅延完了のみ抑止し続けることを検証する
+    @Test("フォローアップ中の別アプリ手動操作は阻害せず以降の保護を解除し既発生の遅延割り込みのみ抑止する")
+    func guardReleasesFollowUpOnExplicitOtherAppActivationWhileBlockingPriorStaleInterrupt() {
+        var guardState = WindowMRUSuppressionGuard()
+        let t0 = ContinuousClock.now
+        let grace = Duration.milliseconds(350)
+
+        let targetA = WindowMRUNotificationTarget(pid: 100, windowID: "cg-7201", cgWindowID: 7201)
+        let otherWindowB = WindowMRUNotificationTarget(pid: 100, windowID: "ax-100-b", cgWindowID: 7202)
+        let safari = WindowMRUNotificationTarget(pid: 300, windowID: "ax-300-1", cgWindowID: 9001)
+
+        guardState.recordConfirmedActivation(
+            confirmedTarget: targetA,
+            suppressSamePIDOtherWindows: true,
+            isFollowUpInProgress: true,
+            now: t0,
+            graceDuration: grace
+        )
+
+        // フォローアップ中（350ms 超過後の t0 + 380ms）に一時経由ウィンドウ B の通知が発生
+        let tStaleEvent = t0 + .milliseconds(380)
+        // t0 + 400ms にユーザーが別アプリ Safari へ明示的に切り替え
+        let tUserSwitch = t0 + .milliseconds(400)
+        #expect(guardState.shouldSuppressNotification(safari, eventTimestamp: tUserSwitch, now: tUserSwitch) == false)
+        guardState.noteAcceptedUserActivation(of: safari, now: tUserSwitch)
+
+        // 確定先優先保護・フォローアップ状態が即解除される
+        #expect(guardState.activeConfirmedTarget(now: tUserSwitch) == nil)
+        #expect(guardState.isAnySuppressionActive(now: tUserSwitch) == false)
+
+        // ユーザー操作後に古いフォローアップ完了が呼ばれても上書きされない
+        guardState.completeActivationFollowUp(
+            resolvedTarget: WindowMRUNotificationTarget(pid: 100, windowID: "ax-100-a", cgWindowID: 7201),
+            now: tUserSwitch + .milliseconds(20),
+            graceDuration: grace
+        )
+        #expect(guardState.activeConfirmedTarget(now: tUserSwitch + .milliseconds(20)) == nil)
+
+        // ユーザー操作より前に発生していたウィンドウ B の遅延通知は依然として抑止する
+        #expect(
+            guardState.shouldSuppressNotification(
+                otherWindowB,
+                eventTimestamp: tStaleEvent,
+                now: tUserSwitch + .milliseconds(30)
+            ) == true
+        )
+        // ユーザー操作後に手動でウィンドウ B を選んだ新しい通知は通常どおり受理する
+        let tManualB = tUserSwitch + .milliseconds(40)
+        #expect(
+            guardState.shouldSuppressNotification(
+                otherWindowB,
+                eventTimestamp: tManualB,
+                now: tManualB
+            ) == false
+        )
+    }
+
+    /// 別操作スペース切り替え時の活性化計画が、初回メニュー押下の成否に関わらず同アプリ別窓の一時割り込み抑止を
+    /// 有効化し、全体再スキャン時の初回 MRU 書き込みおよび識別子同期もガードと連動することを検証する
+    @Test("WindowService は別スペース切り替え時の同アプリ別窓割り込みと全体再スキャン初回 MRU 書き込みを抑止する")
+    @MainActor
+    func windowServiceSuppressesCrossSpaceInterruptAndFullScanInitialMRU() {
+        // 1. 初回メニュー押下成功時（shouldActivateApplicationImmediately == false）でも、
+        //    usesSteppedSpaceFollowUp == true なら同アプリ別窓の割り込み抑止を有効化する
+        let menuSucceededPlan = WindowService.makeActivationPlan(
+            hasTargetAX: false,
+            isPresentInCurrentSpace: false,
+            menuNavigationSucceeded: true
+        )
+        #expect(menuSucceededPlan.usesSteppedSpaceFollowUp == true)
+        #expect(WindowService.shouldSuppressSamePIDOtherWindowsOnActivation(for: menuSucceededPlan) == true)
+
+        let menuFailedPlan = WindowService.makeActivationPlan(
+            hasTargetAX: false,
+            isPresentInCurrentSpace: false,
+            menuNavigationSucceeded: false
+        )
+        #expect(WindowService.shouldSuppressSamePIDOtherWindowsOnActivation(for: menuFailedPlan) == true)
+
+        // 2. WindowService 上で別スペース未キャッシュウィンドウ（cg-*）へのフォローアップ保護を再現する
+        let service = WindowService()
+        let t0 = ContinuousClock.now
+        let targetEntry = Self.makeEntry(
+            id: "cg-8101",
+            cgWindowID: 8101,
+            pid: 100,
+            bundleIdentifier: "com.microsoft.VSCode",
+            appName: "Code",
+            title: "Project A",
+            isOnScreen: false
+        )
+        service.recordConfirmedActivationForTesting(
+            targetEntry,
+            suppressSamePIDOtherWindows: true,
+            isFollowUpInProgress: true,
+            now: t0
+        )
+
+        // フォローアップ中（350ms 超過時点）に全体バックグラウンド再スキャンで同アプリ別窓 B が先頭に見えても、
+        // markFrontmostAsActive は false に抑止され、B へ初回 MRU 時刻が書き込まれない
+        let tScan = t0 + .milliseconds(420)
+        #expect(
+            service.shouldMarkFrontmostAsActiveInScan(
+                pid: 100,
+                frontmostWindowID: "ax-100-b",
+                frontmostCGWindowID: 8102,
+                isAppActive: true,
+                eventTimestamp: t0 + .milliseconds(150),
+                now: tScan
+            ) == false
+        )
+        // 別アプリ（Chrome）のアクティブ状態は抑止されない
+        #expect(
+            service.shouldMarkFrontmostAsActiveInScan(
+                pid: 200,
+                frontmostWindowID: "ax-200-1",
+                frontmostCGWindowID: 9101,
+                isAppActive: true,
+                eventTimestamp: t0 + .milliseconds(150),
+                now: tScan
+            ) == true
+        )
+
+        // フォローアップで実 AX ウィンドウ（ax-100-a）に到達・識別子同期する
+        let tDone = t0 + .milliseconds(480)
+        service.completeActivationFollowUpForTesting(
+            resolvedTarget: WindowMRUNotificationTarget(pid: 100, windowID: "ax-100-a", cgWindowID: nil),
+            now: tDone
+        )
+
+        // 同期後の確定先（ax-100-a）自身はスキャン・通知ともに許可され、resolvePreferredFrontmostWindowID でも優先一致する
+        let tPost = tDone + .milliseconds(80)
+        #expect(
+            service.shouldMarkFrontmostAsActiveInScan(
+                pid: 100,
+                frontmostWindowID: "ax-100-a",
+                frontmostCGWindowID: nil,
+                isAppActive: true,
+                eventTimestamp: tPost,
+                now: tPost
+            ) == true
+        )
+        let syncedConfirmed = service.activeConfirmedTargetForTesting(now: tPost)
+        #expect(syncedConfirmed == WindowMRUNotificationTarget(pid: 100, windowID: "ax-100-a", cgWindowID: 8101))
+
+        let candidates = [
+            Self.makeCandidate(
+                id: "ax-100-b",
+                cgWindowID: 8102,
+                pid: 100,
+                bundleIdentifier: "com.microsoft.VSCode",
+                appName: "Code",
+                title: "Project B",
+                isOnScreen: true,
+                zOrderIndex: 0
+            ),
+            Self.makeCandidate(
+                id: "ax-100-a",
+                cgWindowID: 8101,
+                pid: 100,
+                bundleIdentifier: "com.microsoft.VSCode",
+                appName: "Code",
+                title: "Project A",
+                isOnScreen: true,
+                zOrderIndex: 1
+            )
+        ]
+        #expect(
+            WindowService.resolvePreferredFrontmostWindowID(
+                from: candidates,
+                frontmostPID: 100,
+                activeConfirmedTarget: syncedConfirmed
+            ) == "ax-100-a"
+        )
+
+        // 保護期限後に遅延完了した一時経由ウィンドウ B の通知は発生時刻ベースで引き続き抑止され、
+        // 保護期限後に新しく発生した手動操作は許可される
+        let tExpired = tDone + WindowService.livePreviewSuppressionGraceDuration + .milliseconds(100)
+        #expect(
+            service.shouldSuppressMRUNotification(
+                pid: 100,
+                windowID: "ax-100-b",
+                cgWindowID: 8102,
+                eventTimestamp: t0 + .milliseconds(200),
+                now: tExpired
+            ) == true
+        )
+        #expect(
+            service.shouldSuppressMRUNotification(
+                pid: 100,
+                windowID: "ax-100-b",
+                cgWindowID: 8102,
+                eventTimestamp: tExpired,
+                now: tExpired
+            ) == false
+        )
+    }
+
+    /// Chrome → 別スペースの複数ウィンドウアプリ（ウィンドウ A・B）のウィンドウ A へ切り替えた後、
+    /// 一時経由したウィンドウ B の通知が抑止されて MRU 2 番目が Chrome のまま維持されている状態で、
+    /// 全 4 表示形式・アプリグルーピング ON / OFF 双方でクイック切り替え先が Chrome になることを検証する
+    @Test("全表示形式（グルーピング ON / OFF 双方）で別スペース複数窓アプリ切替後のクイック切替が直前アプリへ戻る")
+    @MainActor
+    func quickSwitchReturnsToPreviousAppAcrossAllDisplayStylesAndGroupingModes() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        for style in SwitcherDisplayStyle.allCases {
+            for isGrouped in [false, true] {
+                let windowService = MockWindowService()
+                // Chrome（直前: now - 5s）→ VS Code Window A（確定先: now）へ別スペース切替が完了し、
+                // 途中の VS Code Window B（now - 60s）への一時割り込みはガードで抑止された状態
+                windowService.stubbedCandidates = [
+                    Self.makeCandidate(
+                        id: "vscode-a",
+                        cgWindowID: 9201,
+                        pid: 100,
+                        bundleIdentifier: "com.microsoft.VSCode",
+                        appName: "Code",
+                        title: "Workspace A",
+                        isOnScreen: true,
+                        date: now,
+                        zOrderIndex: 0
+                    ),
+                    Self.makeCandidate(
+                        id: "vscode-b",
+                        cgWindowID: 9202,
+                        pid: 100,
+                        bundleIdentifier: "com.microsoft.VSCode",
+                        appName: "Code",
+                        title: "Workspace B",
+                        isOnScreen: false,
+                        date: now.addingTimeInterval(-60),
+                        zOrderIndex: 2
+                    ),
+                    Self.makeCandidate(
+                        id: "chrome-main",
+                        cgWindowID: 9203,
+                        pid: 200,
+                        bundleIdentifier: "com.google.Chrome",
+                        appName: "Google Chrome",
+                        title: "GitHub",
+                        isOnScreen: false,
+                        date: now.addingTimeInterval(-5),
+                        zOrderIndex: 1
+                    )
+                ]
+                windowService.stubbedFrontmostRegularApplicationPID = 100
+                windowService.stubbedPreferredFrontmostWindowID = "vscode-a"
+
+                let viewModel = SwitcherViewModel(
+                    windowService: windowService,
+                    hotKeyMonitor: MockHotKeyMonitor(),
+                    permissionService: MockAccessibilityPermissionService(),
+                    iconProvider: MockIconProvider(),
+                    screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+                    windowCaptureService: MockWindowCaptureService(),
+                    normalDisplayStyle: style,
+                    launcherDisplayStyle: .list,
+                    isNormalSwitcherGroupedByApp: isGrouped,
+                    stageManagerPreviewDebounceDuration: .milliseconds(100),
+                    normalPanelPresentationDelay: .milliseconds(120)
+                )
+
+                viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+                #expect(viewModel.entries[viewModel.selectedIndex].id == "chrome-main")
+
+                viewModel.handleHotKeyEvent(.modifierReleased)
+                #expect(windowService.activatedWindows.map(\.id) == ["chrome-main"])
+            }
+        }
+    }
 }
