@@ -246,6 +246,13 @@ public enum AppWindowProfileRegistry {
             hiddenBackingSignatures: [],
             requiresLiveVerificationWhenOffscreen: true,
             rationale: "LINE は Qt 製であり、ウィンドウ閉鎖後も画面外に非表示の通常サイズ CGWindow を保持するため、AX またはウィンドウメニュー等でタイトルが確定した実ウィンドウのみを許可し、オフスクリーンキャッシュの生存再検証を行う"
+        ),
+        "us.zoom.xos": AppWindowProfile(
+            bundleIdentifier: "us.zoom.xos",
+            offscreenCGPolicy: .requireAXOrMenuTitle,
+            hiddenBackingSignatures: [],
+            requiresLiveVerificationWhenOffscreen: true,
+            rationale: "Zoom はウィンドウ閉鎖後も画面外に非表示の通常サイズ CGWindow を複数保持するため、AX またはウィンドウメニュー等でタイトルが確定した実ウィンドウのみを許可し、オフスクリーンキャッシュの生存再検証を行う"
         )
     ]
 
