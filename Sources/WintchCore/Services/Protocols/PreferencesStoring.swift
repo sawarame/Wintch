@@ -74,6 +74,22 @@ public protocol PreferencesStoring: Sendable {
     /// - Parameter enabled: アプリごとにグルーピングする場合は true
     func saveGroupLauncherByApp(_ enabled: Bool)
 
+    /// 保存されている通常スイッチャーの「現在の操作スペースのみ表示」設定を読み込む
+    /// - Returns: 現在の操作スペースのみ表示する場合は true（未保存時はデフォルト false）
+    func loadNormalSwitcherCurrentSpaceOnly() -> Bool
+
+    /// 通常スイッチャーの「現在の操作スペースのみ表示」設定を保存する
+    /// - Parameter enabled: 現在の操作スペースのみ表示する場合は true
+    func saveNormalSwitcherCurrentSpaceOnly(_ enabled: Bool)
+
+    /// 保存されている検索ランチャーの「現在の操作スペースのみ表示」設定を読み込む
+    /// - Returns: 現在の操作スペースのみ表示する場合は true（未保存時はデフォルト false）
+    func loadLauncherCurrentSpaceOnly() -> Bool
+
+    /// 検索ランチャーの「現在の操作スペースのみ表示」設定を保存する
+    /// - Parameter enabled: 現在の操作スペースのみ表示する場合は true
+    func saveLauncherCurrentSpaceOnly(_ enabled: Bool)
+
     /// 保存されているアプリの表示言語設定を読み込む
     /// - Returns: 保存された言語設定（未保存または不正値時はデフォルトの .system）
     func loadAppLanguage() -> AppLanguage

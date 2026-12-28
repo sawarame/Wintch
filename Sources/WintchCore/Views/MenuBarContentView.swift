@@ -22,6 +22,9 @@ public struct MenuBarDisplaySubmenuDescriptor: Equatable, Sendable {
     /// サブメニュー内に配置するアプリグルーピングトグルの文言
     public let groupByAppTitle: String
 
+    /// サブメニュー内に配置する「現在の操作スペースのみ表示」トグルの文言
+    public let currentSpaceOnlyTitle: String
+
     /// サブメニュー内に表示するステージマネージャ配置位置メニューのタイトル文言
     public let stageManagerPositionTitle: String
 
@@ -34,6 +37,7 @@ public struct MenuBarDisplaySubmenuDescriptor: Equatable, Sendable {
     ///   - title: サブメニューのタイトル文言
     ///   - displayStyleTitles: 表示形式選択肢のタイトル一覧
     ///   - groupByAppTitle: アプリグルーピングトグルの文言
+    ///   - currentSpaceOnlyTitle: 「現在の操作スペースのみ表示」トグルの文言
     ///   - stageManagerPositionTitle: ステージマネージャ配置位置メニューのタイトル文言
     ///   - stageManagerPositionTitles: ステージマネージャ配置位置の選択肢タイトル一覧
     public init(
@@ -41,6 +45,7 @@ public struct MenuBarDisplaySubmenuDescriptor: Equatable, Sendable {
         title: String,
         displayStyleTitles: [String],
         groupByAppTitle: String,
+        currentSpaceOnlyTitle: String = "",
         stageManagerPositionTitle: String = "",
         stageManagerPositionTitles: [String] = []
     ) {
@@ -48,6 +53,7 @@ public struct MenuBarDisplaySubmenuDescriptor: Equatable, Sendable {
         self.title = title
         self.displayStyleTitles = displayStyleTitles
         self.groupByAppTitle = groupByAppTitle
+        self.currentSpaceOnlyTitle = currentSpaceOnlyTitle
         self.stageManagerPositionTitle = stageManagerPositionTitle
         self.stageManagerPositionTitles = stageManagerPositionTitles
     }
@@ -78,6 +84,7 @@ public struct MenuBarContentView: View {
                 title: strings.menuBarNormalSwitcher,
                 displayStyleTitles: SwitcherDisplayStyle.allCases.map { $0.displayName(in: language) },
                 groupByAppTitle: strings.groupByAppToggle,
+                currentSpaceOnlyTitle: strings.currentSpaceOnlyToggle,
                 stageManagerPositionTitle: strings.stageManagerPositionLabel,
                 stageManagerPositionTitles: positionTitles
             ),
@@ -86,6 +93,7 @@ public struct MenuBarContentView: View {
                 title: strings.menuBarSearchLauncher,
                 displayStyleTitles: LauncherDisplayStyle.allCases.map { $0.displayName(in: language) },
                 groupByAppTitle: strings.groupByAppToggle,
+                currentSpaceOnlyTitle: strings.currentSpaceOnlyToggle,
                 stageManagerPositionTitle: strings.stageManagerPositionLabel,
                 stageManagerPositionTitles: positionTitles
             )
@@ -121,6 +129,22 @@ public struct MenuBarContentView: View {
         Binding(
             get: { coordinator.isLauncherGroupedByApp },
             set: { coordinator.updateLauncherGrouping($0) }
+        )
+    }
+
+    /// メニューバーと設定画面で共有される通常スイッチャーの「現在の操作スペースのみ表示」設定の双方向バインディング
+    internal var normalCurrentSpaceOnlyBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.isNormalSwitcherCurrentSpaceOnly },
+            set: { coordinator.updateNormalSwitcherCurrentSpaceOnly($0) }
+        )
+    }
+
+    /// メニューバーと設定画面で共有される検索ランチャーの「現在の操作スペースのみ表示」設定の双方向バインディング
+    internal var launcherCurrentSpaceOnlyBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.isLauncherCurrentSpaceOnly },
+            set: { coordinator.updateLauncherCurrentSpaceOnly($0) }
         )
     }
 
@@ -220,6 +244,7 @@ public struct MenuBarContentView: View {
             Divider()
 
             Toggle(strings.groupByAppToggle, isOn: normalGroupingBinding)
+            Toggle(strings.currentSpaceOnlyToggle, isOn: normalCurrentSpaceOnlyBinding)
         }
     }
 
@@ -259,6 +284,7 @@ public struct MenuBarContentView: View {
             Divider()
 
             Toggle(strings.groupByAppToggle, isOn: launcherGroupingBinding)
+            Toggle(strings.currentSpaceOnlyToggle, isOn: launcherCurrentSpaceOnlyBinding)
         }
     }
 }

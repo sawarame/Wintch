@@ -67,6 +67,16 @@ public final class AppCoordinator {
         settingsViewModel.isLauncherGroupedByApp
     }
 
+    /// 現在の通常スイッチャーの「現在の操作スペースのみ表示」設定
+    public var isNormalSwitcherCurrentSpaceOnly: Bool {
+        settingsViewModel.isNormalSwitcherCurrentSpaceOnly
+    }
+
+    /// 現在の検索ランチャーの「現在の操作スペースのみ表示」設定
+    public var isLauncherCurrentSpaceOnly: Bool {
+        settingsViewModel.isLauncherCurrentSpaceOnly
+    }
+
     /// 現在のウィンドウタイトル省略位置設定
     public var windowTitleTruncationMode: WindowTitleTruncationMode {
         settingsViewModel.windowTitleTruncationMode
@@ -231,6 +241,8 @@ public final class AppCoordinator {
         let initialLauncherStageManagerPosition = preferencesStore.loadLauncherStageManagerPosition()
         let initialNormalGrouping = preferencesStore.loadGroupNormalSwitcherByApp()
         let initialLauncherGrouping = preferencesStore.loadGroupLauncherByApp()
+        let initialNormalCurrentSpaceOnly = preferencesStore.loadNormalSwitcherCurrentSpaceOnly()
+        let initialLauncherCurrentSpaceOnly = preferencesStore.loadLauncherCurrentSpaceOnly()
         let initialWindowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
         let initialShowNotificationBadges = preferencesStore.loadShowNotificationBadges()
         let initialCaptureExclusionRules = preferencesStore.loadCaptureExclusionRules()
@@ -262,6 +274,8 @@ public final class AppCoordinator {
             launcherStageManagerPosition: initialLauncherStageManagerPosition,
             isNormalSwitcherGroupedByApp: initialNormalGrouping,
             isLauncherGroupedByApp: initialLauncherGrouping,
+            isNormalSwitcherCurrentSpaceOnly: initialNormalCurrentSpaceOnly,
+            isLauncherCurrentSpaceOnly: initialLauncherCurrentSpaceOnly,
             windowTitleTruncationMode: initialWindowTitleTruncationMode,
             isShowNotificationBadgesEnabled: initialShowNotificationBadges,
             captureExclusionRules: initialCaptureExclusionRules,
@@ -298,6 +312,8 @@ public final class AppCoordinator {
         let savedLauncherStageManagerPosition = preferencesStore.loadLauncherStageManagerPosition()
         let savedNormalGrouping = preferencesStore.loadGroupNormalSwitcherByApp()
         let savedLauncherGrouping = preferencesStore.loadGroupLauncherByApp()
+        let savedNormalCurrentSpaceOnly = preferencesStore.loadNormalSwitcherCurrentSpaceOnly()
+        let savedLauncherCurrentSpaceOnly = preferencesStore.loadLauncherCurrentSpaceOnly()
         let savedWindowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
         let savedShowNotificationBadges = preferencesStore.loadShowNotificationBadges()
         let savedCaptureExclusionRules = preferencesStore.loadCaptureExclusionRules()
@@ -311,6 +327,8 @@ public final class AppCoordinator {
         switcherViewModel.updateLauncherStageManagerPosition(savedLauncherStageManagerPosition)
         switcherViewModel.updateNormalSwitcherGrouping(savedNormalGrouping)
         switcherViewModel.updateLauncherGrouping(savedLauncherGrouping)
+        switcherViewModel.updateNormalSwitcherCurrentSpaceOnly(savedNormalCurrentSpaceOnly)
+        switcherViewModel.updateLauncherCurrentSpaceOnly(savedLauncherCurrentSpaceOnly)
         switcherViewModel.updateWindowTitleTruncationMode(savedWindowTitleTruncationMode)
         switcherViewModel.updateShowNotificationBadges(savedShowNotificationBadges)
         switcherViewModel.updateCaptureExclusionRules(savedCaptureExclusionRules)
@@ -456,6 +474,18 @@ public final class AppCoordinator {
     /// - Parameter enabled: アプリごとにグルーピングする場合は true
     public func updateLauncherGrouping(_ enabled: Bool) {
         settingsViewModel.updateLauncherGrouping(enabled)
+    }
+
+    /// 通常スイッチャーの「現在の操作スペースのみ表示」設定を更新し、永続化・スイッチャー状態・設定画面を即時同期する
+    /// - Parameter enabled: 現在の操作スペースのウィンドウのみを表示する場合は true
+    public func updateNormalSwitcherCurrentSpaceOnly(_ enabled: Bool) {
+        settingsViewModel.updateNormalSwitcherCurrentSpaceOnly(enabled)
+    }
+
+    /// 検索ランチャーの「現在の操作スペースのみ表示」設定を更新し、永続化・スイッチャー状態・設定画面を即時同期する
+    /// - Parameter enabled: 現在の操作スペースのウィンドウのみを表示する場合は true
+    public func updateLauncherCurrentSpaceOnly(_ enabled: Bool) {
+        settingsViewModel.updateLauncherCurrentSpaceOnly(enabled)
     }
 
     /// アプリの表示言語設定を更新し、永続化・全 ViewModel・ウィンドウタイトルへ即時同期する
@@ -654,6 +684,14 @@ public final class AppCoordinator {
 
         settingsViewModel.onLauncherGroupingChanged = { [weak self] isGrouped in
             self?.switcherViewModel.updateLauncherGrouping(isGrouped)
+        }
+
+        settingsViewModel.onNormalSwitcherCurrentSpaceOnlyChanged = { [weak self] isCurrentSpaceOnly in
+            self?.switcherViewModel.updateNormalSwitcherCurrentSpaceOnly(isCurrentSpaceOnly)
+        }
+
+        settingsViewModel.onLauncherCurrentSpaceOnlyChanged = { [weak self] isCurrentSpaceOnly in
+            self?.switcherViewModel.updateLauncherCurrentSpaceOnly(isCurrentSpaceOnly)
         }
 
         settingsViewModel.onWindowTitleTruncationModeChanged = { [weak self] newMode in

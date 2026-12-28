@@ -27,6 +27,8 @@ public enum AppStringKey: String, CaseIterable, Equatable, Sendable {
     case menuBarSearchLauncher
     /// メニューバー・設定共通: アプリごとにグルーピング
     case groupByAppToggle
+    /// メニューバー・設定共通: 現在の操作スペースのみ表示
+    case currentSpaceOnlyToggle
     /// メニューバー: 設定を開く
     case menuBarOpenSettings
 
@@ -405,6 +407,14 @@ public struct AppStrings: Equatable, Sendable {
                 zhHans: "按应用分组",
                 zhHant: "依應用程式分組",
                 ko: "앱별로 그룹화"
+            )
+        case .currentSpaceOnlyToggle:
+            LocalizedEntry(
+                ja: "現在の操作スペースのみ表示",
+                en: "Current Space Only",
+                zhHans: "仅显示当前空间",
+                zhHant: "僅顯示目前空間",
+                ko: "현재 스페이스만 표시"
             )
         case .menuBarOpenSettings:
             LocalizedEntry(
@@ -1295,6 +1305,8 @@ public struct AppStrings: Equatable, Sendable {
     public var menuBarSearchLauncher: String { text(for: .menuBarSearchLauncher) }
     /// 共通: アプリごとにグルーピングトグル
     public var groupByAppToggle: String { text(for: .groupByAppToggle) }
+    /// 共通: 現在の操作スペースのみ表示トグル
+    public var currentSpaceOnlyToggle: String { text(for: .currentSpaceOnlyToggle) }
     /// メニューバー: 設定を開く
     public var menuBarOpenSettings: String { text(for: .menuBarOpenSettings) }
     /// 設定一般: ログイン時に自動起動

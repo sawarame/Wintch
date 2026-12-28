@@ -92,6 +92,12 @@ public final class SwitcherViewModel {
     /// 検索ランチャーでウィンドウをアプリごとにグルーピングするかどうか
     public private(set) var isLauncherGroupedByApp: Bool
 
+    /// 通常スイッチャーで現在の操作スペースのウィンドウのみを表示するかどうか
+    public private(set) var isNormalSwitcherCurrentSpaceOnly: Bool
+
+    /// 検索ランチャーで現在の操作スペースのウィンドウのみを表示するかどうか
+    public private(set) var isLauncherCurrentSpaceOnly: Bool
+
     /// ウィンドウタイトルの省略位置設定（スイッチャー・ランチャー共通）
     public private(set) var windowTitleTruncationMode: WindowTitleTruncationMode
 
@@ -122,6 +128,18 @@ public final class SwitcherViewModel {
             isNormalSwitcherGroupedByApp
         case .launcher:
             isLauncherGroupedByApp
+        case .inactive:
+            false
+        }
+    }
+
+    /// 現在の表示モードで「現在の操作スペースのみ表示」が有効かどうか
+    public var isCurrentSpaceOnlyActiveForCurrentMode: Bool {
+        switch mode {
+        case .normal:
+            isNormalSwitcherCurrentSpaceOnly
+        case .launcher:
+            isLauncherCurrentSpaceOnly
         case .inactive:
             false
         }
@@ -316,7 +334,10 @@ public final class SwitcherViewModel {
         )
     }
 
-    /// 起動時に取得した全有効ウィンドウ一覧（MRU ソート済み）
+    /// 起動時に取得したスペース絞り込み前の全有効ウィンドウ一覧（MRU ソート済み・終了操作の枚数判定およびキャッシュ保護に使用）
+    private var allValidEntries: [WindowEntry] = []
+
+    /// 現在の表示モードおよびスペース絞り込み設定を適用した表示対象のウィンドウ一覧（MRU ソート済み）
     private var allEntries: [WindowEntry] = []
 
     /// 現在クローズ／終了処理の完了待ち（ローディング表示中）となっているウィンドウ項目 ID 集合
@@ -463,6 +484,8 @@ public final class SwitcherViewModel {
     ///   - launcherStageManagerPosition: 検索ランチャーのステージマネージャ初期表示位置（既定値は `.left`）
     ///   - isNormalSwitcherGroupedByApp: 通常スイッチャーの初期アプリグルーピング設定（既定値は true）
     ///   - isLauncherGroupedByApp: 検索ランチャーの初期アプリグルーピング設定（既定値は true）
+    ///   - isNormalSwitcherCurrentSpaceOnly: 通常スイッチャーの「現在の操作スペースのみ表示」初期設定（既定値は false）
+    ///   - isLauncherCurrentSpaceOnly: 検索ランチャーの「現在の操作スペースのみ表示」初期設定（既定値は false）
     ///   - windowTitleTruncationMode: ウィンドウタイトルの初期省略位置設定（既定値は .middle）
     ///   - isShowNotificationBadgesEnabled: 通知バッジ表示の初期設定（既定値は true）
     ///   - captureExclusionRules: 初期適用するキャプチャ除外ルール一覧（既定値は空配列）
@@ -491,6 +514,8 @@ public final class SwitcherViewModel {
         launcherStageManagerPosition: StageManagerPosition = .default,
         isNormalSwitcherGroupedByApp: Bool = true,
         isLauncherGroupedByApp: Bool = true,
+        isNormalSwitcherCurrentSpaceOnly: Bool = false,
+        isLauncherCurrentSpaceOnly: Bool = false,
         windowTitleTruncationMode: WindowTitleTruncationMode = .default,
         isShowNotificationBadgesEnabled: Bool = true,
         captureExclusionRules: [CaptureExclusionRule] = [],
@@ -521,6 +546,8 @@ public final class SwitcherViewModel {
         self.configuredLauncherStageManagerPosition = launcherStageManagerPosition
         self.isNormalSwitcherGroupedByApp = isNormalSwitcherGroupedByApp
         self.isLauncherGroupedByApp = isLauncherGroupedByApp
+        self.isNormalSwitcherCurrentSpaceOnly = isNormalSwitcherCurrentSpaceOnly
+        self.isLauncherCurrentSpaceOnly = isLauncherCurrentSpaceOnly
         self.windowTitleTruncationMode = windowTitleTruncationMode
         self.isShowNotificationBadgesEnabled = isShowNotificationBadgesEnabled
         self.captureExclusionRules = captureExclusionRules
@@ -1109,6 +1136,112 @@ public final class SwitcherViewModel {
         scheduleStageManagerPreviewUpdate()
     }
 
+    /// 通常スイッチャーの「現在の操作スペースのみ表示」設定を更新し、通常モード表示中であれば候補一覧を即時再構築する
+    /// - Parameter enabled: 現在の操作スペースのウィンドウのみを表示する場合は true
+    public func updateNormalSwitcherCurrentSpaceOnly(_ enabled: Bool) {
+        guard isNormalSwitcherCurrentSpaceOnly != enabled else { return }
+        isNormalSwitcherCurrentSpaceOnly = enabled
+        guard mode == .normal else { return }
+
+        let selectedWindowID = displayedResults.indices.contains(selectedIndex)
+            ? displayedResults[selectedIndex].entry.id
+            : nil
+        allEntries = WindowFilter.filterBySpace(allValidEntries, currentSpaceOnly: enabled)
+        if allEntries.isEmpty {
+            dismiss(reason: .cancelled)
+            windowService.endLivePreviewSuppression()
+            return
+        }
+
+        rebuildNormalDisplayedResults()
+        if let selectedWindowID,
+           let nextIndex = displayedResults.firstIndex(where: { $0.entry.id == selectedWindowID }) {
+            selectedIndex = nextIndex
+        } else {
+            selectedIndex = SwitcherSelection.indexAfterRemoval(
+                current: selectedIndex,
+                remainingCount: activeResultCount
+            )
+        }
+        if normalDisplayStyle.usesGridLayout {
+            recalculateGridColumnCount()
+        }
+        resetDrumRollSlideOffset()
+        if isPanelVisible {
+            if !enabled {
+                refreshThumbnailsForRevealedEntriesIfNeeded()
+            }
+            onSearchResultsUpdated?()
+            scheduleStageManagerPreviewUpdate()
+        }
+    }
+
+    /// 検索ランチャーの「現在の操作スペースのみ表示」設定を更新し、ランチャーモード表示中であれば検索結果・起動候補を即時再構築する
+    /// - Parameter enabled: 現在の操作スペースのウィンドウのみを表示する場合は true
+    public func updateLauncherCurrentSpaceOnly(_ enabled: Bool) {
+        guard isLauncherCurrentSpaceOnly != enabled else { return }
+        isLauncherCurrentSpaceOnly = enabled
+        guard mode == .launcher else { return }
+
+        let selectedWindowID = displayedResults.indices.contains(selectedIndex)
+            ? displayedResults[selectedIndex].entry.id
+            : nil
+        let selectedAppID: String?
+        if selectedWindowID == nil {
+            let appIndex = selectedIndex - displayedResults.count
+            selectedAppID = displayedAppResults.indices.contains(appIndex) ? displayedAppResults[appIndex].id : nil
+        } else {
+            selectedAppID = nil
+        }
+
+        allEntries = WindowFilter.filterBySpace(allValidEntries, currentSpaceOnly: enabled)
+        updateLauncherSearchResults(for: searchQuery)
+        if let selectedWindowID,
+           let nextIndex = displayedResults.firstIndex(where: { $0.entry.id == selectedWindowID }) {
+            selectedIndex = nextIndex
+        } else if let selectedAppID,
+                  let appIndex = displayedAppResults.firstIndex(where: { $0.id == selectedAppID }) {
+            selectedIndex = displayedResults.count + appIndex
+        } else {
+            selectedIndex = SwitcherSelection.indexAfterRemoval(
+                current: selectedIndex,
+                remainingCount: activeResultCount
+            )
+        }
+        if !enabled {
+            refreshThumbnailsForRevealedEntriesIfNeeded()
+        }
+        onSearchResultsUpdated?()
+        scheduleStageManagerPreviewUpdate()
+    }
+
+    /// パネル表示中にスペース絞り込み解除で新たに表示対象へ加わったウィンドウのキャッシュ参照およびキャプチャ更新を行う
+    private func refreshThumbnailsForRevealedEntriesIfNeeded() {
+        guard isPanelVisible,
+              isCaptureActiveForCurrentMode,
+              isScreenRecordingGranted,
+              let windowCaptureService else {
+            return
+        }
+        for entry in allEntries.reversed() {
+            guard !captureExclusionMatcher.isExcluded(entry),
+                  let windowID = entry.cgWindowID,
+                  capturedThumbnails[windowID] == nil,
+                  let cached = windowCaptureService.cachedThumbnail(for: windowID) else {
+                continue
+            }
+            capturedThumbnails[windowID] = cached
+        }
+        let prioritySourceWindowID = Self.sourceWindowIDForCapture(
+            from: allEntries,
+            excluding: captureExclusionMatcher
+        )
+        scheduleWindowCaptureRefresh(
+            for: allEntries,
+            prioritySourceWindowID: prioritySourceWindowID
+        )
+    }
+
     /// 進行中のキャプチャ取得タスクと画面保持サムネイルを破棄する
     /// - Parameter clearServiceCache: キャプチャサービス側の共有メモリキャッシュも全破棄する場合は true
     private func clearCaptureState(clearServiceCache: Bool) {
@@ -1325,8 +1458,9 @@ public final class SwitcherViewModel {
         closingWindowIDs.insert(target.id)
         closeMonitorTasksByWindowID.removeValue(forKey: target.id)?.cancel()
 
-        // ランチャー検索による絞り込みに左右されないよう、全候補一覧を基準に同アプリの残余ウィンドウ数を判定する
-        let isSingleWindowForApp = allEntries.filter { $0.pid == target.pid }.count <= 1
+        // ランチャー検索および現在の操作スペースのみ表示による絞り込みに左右されないよう、
+        // スペース絞り込み前の全有効ウィンドウ一覧を基準に同アプリの残余ウィンドウ数を判定する
+        let isSingleWindowForApp = allValidEntries.filter { $0.pid == target.pid }.count <= 1
 
         let requestResult: WindowCloseRequestResult
         if isSingleWindowForApp {
@@ -1705,7 +1839,21 @@ public final class SwitcherViewModel {
     /// - Parameter predicate: 除外対象とみなすウィンドウ項目の判定クロージャ
     private func applyEntriesRemoval(where predicate: (WindowEntry) -> Bool) {
         guard mode != .inactive else { return }
+        let removedValidEntries = allValidEntries.filter(predicate)
         let removedEntries = allEntries.filter(predicate)
+        guard !removedValidEntries.isEmpty || !removedEntries.isEmpty else { return }
+
+        // 別スペースのウィンドウが閉じられた場合も、全有効ウィンドウ一覧とキャプチャキャッシュを整合更新する
+        if !removedValidEntries.isEmpty {
+            let removedValidIDs = Set(removedValidEntries.map(\.id))
+            allValidEntries.removeAll { removedValidIDs.contains($0.id) }
+            for entry in removedValidEntries {
+                if let windowID = entry.cgWindowID {
+                    windowCaptureService?.invalidateThumbnail(for: windowID)
+                }
+            }
+        }
+
         guard !removedEntries.isEmpty else { return }
 
         let currentMode = mode
@@ -1996,14 +2144,23 @@ public final class SwitcherViewModel {
             preferredFrontmostWindowID: windowService.preferredFrontmostWindowIDForAlignment()
         )
 
-        // 通常スイッチャーは有効ウィンドウ 0 件時は起動せず、検索ランチャーは 0 件でもアプリ起動用に開く
-        if sorted.isEmpty && targetMode != .launcher {
+        let shouldFilterCurrentSpaceOnly = targetMode == .launcher
+            ? isLauncherCurrentSpaceOnly
+            : isNormalSwitcherCurrentSpaceOnly
+        let scopedEntries = WindowFilter.filterBySpace(
+            sorted,
+            currentSpaceOnly: shouldFilterCurrentSpaceOnly
+        )
+
+        // 通常スイッチャーは表示対象ウィンドウが 0 件時は起動せず、検索ランチャーは 0 件でもアプリ起動用に開く
+        if scopedEntries.isEmpty && targetMode != .launcher {
             return
         }
 
-        allEntries = sorted
+        allValidEntries = sorted
+        allEntries = scopedEntries
         searchQuery = ""
-        let baseResults = sorted.map { WindowSearchResult(entry: $0) }
+        let baseResults = scopedEntries.map { WindowSearchResult(entry: $0) }
         let shouldGroup = targetMode == .launcher ? isLauncherGroupedByApp : isNormalSwitcherGroupedByApp
         if shouldGroup {
             let groups = WindowAppGrouping.group(baseResults)
@@ -2018,7 +2175,7 @@ public final class SwitcherViewModel {
             selectedIndex = 0
         } else {
             selectedIndex = WindowAppGrouping.resolveInitialIndexForNormalSwitcher(
-                mruSortedEntries: sorted,
+                mruSortedEntries: scopedEntries,
                 displayedResults: displayedResults,
                 isGrouped: isNormalSwitcherGroupedByApp
             ) ?? 0
@@ -2030,7 +2187,7 @@ public final class SwitcherViewModel {
         resetStageManagerLauncherScrollMetrics()
         hoveredWindowID = nil
         cancelStageManagerPreviewTask()
-        livePreviewOriginalWindow = StageManagerPreviewPolicy.resolveOriginalFrontmostWindow(from: sorted)
+        livePreviewOriginalWindow = StageManagerPreviewPolicy.resolveOriginalFrontmostWindow(from: scopedEntries)
         didLivePreviewInCurrentSession = false
         // スペース切替保護期間中の起動では初期スナップショットの isOnScreen を信用できないため、
         // 保護解除後の初回選択で必ずリアルタイム再検証を通過させる
@@ -2147,11 +2304,11 @@ public final class SwitcherViewModel {
             // キャプチャ表示型では起動直後にキャッシュ済みサムネイルのみ即時反映し、表示遅延を起こさない
             var initialThumbnails: [UInt32: NSImage] = [:]
             if granted, let windowCaptureService {
-                // OS 生存 ID・フィルタ前候補を基準に閉じ済み分のみ安全に整理し、
+                // OS 生存 ID・フィルタ前候補およびスペース絞り込み前の全有効ウィンドウを基準に閉じ済み分のみ安全に整理し、
                 // MRU 最古→最新の順で参照して直近アクティブウィンドウが LRU 追い出し優先位置へ押し出されないようにする
                 pruneCaptureCacheSafely(
                     rawCandidates: rawCandidates,
-                    filteredEntries: allEntries,
+                    filteredEntries: allValidEntries,
                     context: "present"
                 )
                 for entry in allEntries.reversed() {
@@ -2249,6 +2406,7 @@ public final class SwitcherViewModel {
         isDragSessionForCurrentPresentation = false
         mode = .inactive
         hotKeyMonitor.activeMode = .inactive
+        allValidEntries = []
         allEntries = []
         searchQuery = ""
         displayedResults = []
@@ -2987,6 +3145,13 @@ public final class SwitcherViewModel {
         )
         guard updatedEntry != result.entry else {
             return
+        }
+
+        if let index = allValidEntries.firstIndex(where: { $0.id == targetID }) {
+            allValidEntries[index] = allValidEntries[index].updatingVisibility(
+                isOnScreen: updatedIsOnScreen,
+                isMinimized: updatedIsMinimized
+            )
         }
 
         if let index = allEntries.firstIndex(where: { $0.id == targetID }) {
