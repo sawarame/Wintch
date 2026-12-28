@@ -480,6 +480,10 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     var storedDragTabSwitcherEnabled: Bool = true
     /// メモリ上に保持している検索ランチャーのアプリグルーピング設定
     var storedGroupLauncherByApp: Bool = true
+    /// メモリ上に保持している通常スイッチャーの「現在の操作スペースのみ表示」設定
+    var storedNormalSwitcherCurrentSpaceOnly: Bool = false
+    /// メモリ上に保持している検索ランチャーの「現在の操作スペースのみ表示」設定
+    var storedLauncherCurrentSpaceOnly: Bool = false
     /// メモリ上に保持しているアプリ表示言語設定
     var storedAppLanguage: AppLanguage = .default
     /// メモリ上に保持しているウィンドウタイトル省略位置設定
@@ -510,6 +514,10 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     var saveDragTabSwitcherEnabledCallCount = 0
     /// saveGroupLauncherByApp が呼ばれた回数
     var saveGroupLauncherByAppCallCount = 0
+    /// saveNormalSwitcherCurrentSpaceOnly が呼ばれた回数
+    var saveNormalSwitcherCurrentSpaceOnlyCallCount = 0
+    /// saveLauncherCurrentSpaceOnly が呼ばれた回数
+    var saveLauncherCurrentSpaceOnlyCallCount = 0
     /// saveAppLanguage が呼ばれた回数
     var saveAppLanguageCallCount = 0
     /// saveWindowTitleTruncationMode が呼ばれた回数
@@ -638,6 +646,32 @@ final class MockPreferencesStore: PreferencesStoring, @unchecked Sendable {
     func saveGroupLauncherByApp(_ enabled: Bool) {
         storedGroupLauncherByApp = enabled
         saveGroupLauncherByAppCallCount += 1
+    }
+
+    /// メモリ上の通常スイッチャーの「現在の操作スペースのみ表示」設定を読み込む
+    /// - Returns: 保持している設定値
+    func loadNormalSwitcherCurrentSpaceOnly() -> Bool {
+        storedNormalSwitcherCurrentSpaceOnly
+    }
+
+    /// メモリ上の通常スイッチャーの「現在の操作スペースのみ表示」設定を保存する
+    /// - Parameter enabled: 保存する設定値
+    func saveNormalSwitcherCurrentSpaceOnly(_ enabled: Bool) {
+        storedNormalSwitcherCurrentSpaceOnly = enabled
+        saveNormalSwitcherCurrentSpaceOnlyCallCount += 1
+    }
+
+    /// メモリ上の検索ランチャーの「現在の操作スペースのみ表示」設定を読み込む
+    /// - Returns: 保持している設定値
+    func loadLauncherCurrentSpaceOnly() -> Bool {
+        storedLauncherCurrentSpaceOnly
+    }
+
+    /// メモリ上の検索ランチャーの「現在の操作スペースのみ表示」設定を保存する
+    /// - Parameter enabled: 保存する設定値
+    func saveLauncherCurrentSpaceOnly(_ enabled: Bool) {
+        storedLauncherCurrentSpaceOnly = enabled
+        saveLauncherCurrentSpaceOnlyCallCount += 1
     }
 
     /// メモリ上のアプリ表示言語設定を読み込む

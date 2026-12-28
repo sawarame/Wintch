@@ -141,6 +141,12 @@ public final class SettingsViewModel {
     /// 検索ランチャーでウィンドウをアプリごとにグルーピングするかどうか（初期値: true）
     public private(set) var isLauncherGroupedByApp: Bool
 
+    /// 通常スイッチャーで現在の操作スペースのウィンドウのみを表示するかどうか（初期値: false）
+    public private(set) var isNormalSwitcherCurrentSpaceOnly: Bool
+
+    /// 検索ランチャーで現在の操作スペースのウィンドウのみを表示するかどうか（初期値: false）
+    public private(set) var isLauncherCurrentSpaceOnly: Bool
+
     /// スイッチャー・ランチャー共通のウィンドウタイトル省略位置設定（初期値: .middle）
     public private(set) var windowTitleTruncationMode: WindowTitleTruncationMode
 
@@ -197,6 +203,12 @@ public final class SettingsViewModel {
 
     /// 検索ランチャーのアプリグルーピング設定が変更された際に上位コーディネーターへ通知するコールバック
     public var onLauncherGroupingChanged: ((Bool) -> Void)?
+
+    /// 通常スイッチャーの「現在の操作スペースのみ表示」設定が変更された際に上位コーディネーターへ通知するコールバック
+    public var onNormalSwitcherCurrentSpaceOnlyChanged: ((Bool) -> Void)?
+
+    /// 検索ランチャーの「現在の操作スペースのみ表示」設定が変更された際に上位コーディネーターへ通知するコールバック
+    public var onLauncherCurrentSpaceOnlyChanged: ((Bool) -> Void)?
 
     /// ウィンドウタイトルの省略位置設定が変更された際に上位コーディネーターへ通知するコールバック
     public var onWindowTitleTruncationModeChanged: ((WindowTitleTruncationMode) -> Void)?
@@ -291,6 +303,8 @@ public final class SettingsViewModel {
         self.isNormalSwitcherGroupedByApp = preferencesStore.loadGroupNormalSwitcherByApp()
         self.isDragTabSwitcherEnabled = preferencesStore.loadDragTabSwitcherEnabled()
         self.isLauncherGroupedByApp = preferencesStore.loadGroupLauncherByApp()
+        self.isNormalSwitcherCurrentSpaceOnly = preferencesStore.loadNormalSwitcherCurrentSpaceOnly()
+        self.isLauncherCurrentSpaceOnly = preferencesStore.loadLauncherCurrentSpaceOnly()
         self.windowTitleTruncationMode = preferencesStore.loadWindowTitleTruncationMode()
         self.isShowNotificationBadgesEnabled = preferencesStore.loadShowNotificationBadges()
         self.captureExclusionRules = preferencesStore.loadCaptureExclusionRules()
@@ -569,6 +583,24 @@ public final class SettingsViewModel {
         isLauncherGroupedByApp = enabled
         preferencesStore.saveGroupLauncherByApp(enabled)
         onLauncherGroupingChanged?(enabled)
+    }
+
+    /// 通常スイッチャーの「現在の操作スペースのみ表示」設定を変更して永続化し、上位へ即時通知する
+    /// - Parameter enabled: 現在の操作スペースのみ表示する場合は true
+    public func updateNormalSwitcherCurrentSpaceOnly(_ enabled: Bool) {
+        guard isNormalSwitcherCurrentSpaceOnly != enabled else { return }
+        isNormalSwitcherCurrentSpaceOnly = enabled
+        preferencesStore.saveNormalSwitcherCurrentSpaceOnly(enabled)
+        onNormalSwitcherCurrentSpaceOnlyChanged?(enabled)
+    }
+
+    /// 検索ランチャーの「現在の操作スペースのみ表示」設定を変更して永続化し、上位へ即時通知する
+    /// - Parameter enabled: 現在の操作スペースのみ表示する場合は true
+    public func updateLauncherCurrentSpaceOnly(_ enabled: Bool) {
+        guard isLauncherCurrentSpaceOnly != enabled else { return }
+        isLauncherCurrentSpaceOnly = enabled
+        preferencesStore.saveLauncherCurrentSpaceOnly(enabled)
+        onLauncherCurrentSpaceOnlyChanged?(enabled)
     }
 
     /// ウィンドウタイトルの省略位置設定を変更して永続化し、上位へ即時通知する

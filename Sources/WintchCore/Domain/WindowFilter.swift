@@ -225,6 +225,26 @@ public enum WindowFilter {
         return keptIndices.sorted().map { makeEntry(from: prefiltered[$0]) }
     }
 
+    /// ウィンドウ項目が現在の操作スペース上に実表示中かどうかを判定する
+    /// - Parameter entry: 判定対象のウィンドウ項目
+    /// - Returns: 現在表示中の操作スペース上にあって最小化されていない場合は true
+    public static func isInCurrentSpace(_ entry: WindowEntry) -> Bool {
+        entry.isOnScreen == true && !entry.isMinimized
+    }
+
+    /// 現在の操作スペースのみ表示設定に応じてウィンドウ項目一覧を絞り込む
+    /// - Parameters:
+    ///   - entries: 絞り込み対象の有効ウィンドウ項目一覧（元の並び順は保持される）
+    ///   - currentSpaceOnly: 現在の操作スペース上に実表示中のウィンドウのみへ絞る場合は true
+    /// - Returns: 設定に応じた表示対象ウィンドウ項目一覧
+    public static func filterBySpace(
+        _ entries: [WindowEntry],
+        currentSpaceOnly: Bool
+    ) -> [WindowEntry] {
+        guard currentSpaceOnly else { return entries }
+        return entries.filter { isInCurrentSpace($0) }
+    }
+
     /// RawWindowCandidate から UI 表示用の WindowEntry を生成する
     /// - Parameter candidate: フィルタを通過したウィンドウ候補
     /// - Returns: 生成された WindowEntry

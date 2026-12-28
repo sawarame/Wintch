@@ -198,6 +198,22 @@ public struct SettingsDetailView: View {
         )
     }
 
+    /// 通常スイッチャーの「現在の操作スペースのみ表示」用の双方向バインディング
+    private var normalCurrentSpaceOnlyBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.isNormalSwitcherCurrentSpaceOnly },
+            set: { viewModel.updateNormalSwitcherCurrentSpaceOnly($0) }
+        )
+    }
+
+    /// 検索ランチャーの「現在の操作スペースのみ表示」用の双方向バインディング
+    private var launcherCurrentSpaceOnlyBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.isLauncherCurrentSpaceOnly },
+            set: { viewModel.updateLauncherCurrentSpaceOnly($0) }
+        )
+    }
+
     /// アプリ表示言語設定用の双方向バインディング
     private var appLanguageBinding: Binding<AppLanguage> {
         Binding(
@@ -387,6 +403,8 @@ public struct SettingsDetailView: View {
 
             Toggle(strings.groupByAppToggle, isOn: normalGroupingBinding)
 
+            Toggle(strings.currentSpaceOnlyToggle, isOn: normalCurrentSpaceOnlyBinding)
+
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(strings.settingsDragTabSwitcherToggle, isOn: dragTabSwitcherEnabledBinding)
 
@@ -461,6 +479,8 @@ public struct SettingsDetailView: View {
             }
 
             Toggle(strings.groupByAppToggle, isOn: launcherGroupingBinding)
+
+            Toggle(strings.currentSpaceOnlyToggle, isOn: launcherCurrentSpaceOnlyBinding)
 
             if viewModel.launcherDisplayStyle.usesCapture {
                 if viewModel.screenRecordingStatus == .denied {

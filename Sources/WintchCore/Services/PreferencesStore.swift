@@ -29,6 +29,12 @@ public final class PreferencesStore: PreferencesStoring {
     /// 検索ランチャーのアプリグルーピング設定の永続化に使用する UserDefaults キー
     private static let groupLauncherByAppKey = "dev.wintch.groupLauncherByApp"
 
+    /// 通常スイッチャーの「現在の操作スペースのみ表示」設定の永続化に使用する UserDefaults キー
+    private static let normalSwitcherCurrentSpaceOnlyKey = "dev.wintch.normalSwitcherCurrentSpaceOnly"
+
+    /// 検索ランチャーの「現在の操作スペースのみ表示」設定の永続化に使用する UserDefaults キー
+    private static let launcherCurrentSpaceOnlyKey = "dev.wintch.launcherCurrentSpaceOnly"
+
     /// アプリの表示言語設定の永続化に使用する UserDefaults キー
     private static let appLanguageKey = "dev.wintch.appLanguage"
 
@@ -205,6 +211,30 @@ public final class PreferencesStore: PreferencesStoring {
     /// - Parameter enabled: アプリごとにグルーピングする場合は true
     public func saveGroupLauncherByApp(_ enabled: Bool) {
         resolveDefaults().set(enabled, forKey: Self.groupLauncherByAppKey)
+    }
+
+    /// 保存されている通常スイッチャーの「現在の操作スペースのみ表示」設定を読み込む
+    /// - Returns: 現在の操作スペースのみ表示する場合は true（未保存時はデフォルトの false）
+    public func loadNormalSwitcherCurrentSpaceOnly() -> Bool {
+        resolveDefaults().bool(forKey: Self.normalSwitcherCurrentSpaceOnlyKey)
+    }
+
+    /// 通常スイッチャーの「現在の操作スペースのみ表示」設定を保存する
+    /// - Parameter enabled: 現在の操作スペースのみ表示する場合は true
+    public func saveNormalSwitcherCurrentSpaceOnly(_ enabled: Bool) {
+        resolveDefaults().set(enabled, forKey: Self.normalSwitcherCurrentSpaceOnlyKey)
+    }
+
+    /// 保存されている検索ランチャーの「現在の操作スペースのみ表示」設定を読み込む
+    /// - Returns: 現在の操作スペースのみ表示する場合は true（未保存時はデフォルトの false）
+    public func loadLauncherCurrentSpaceOnly() -> Bool {
+        resolveDefaults().bool(forKey: Self.launcherCurrentSpaceOnlyKey)
+    }
+
+    /// 検索ランチャーの「現在の操作スペースのみ表示」設定を保存する
+    /// - Parameter enabled: 現在の操作スペースのみ表示する場合は true
+    public func saveLauncherCurrentSpaceOnly(_ enabled: Bool) {
+        resolveDefaults().set(enabled, forKey: Self.launcherCurrentSpaceOnlyKey)
     }
 
     /// 保存されているアプリの表示言語設定を読み込む
