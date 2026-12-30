@@ -9,6 +9,34 @@
 
 > **Status**: Unreleased（未タグ付け・未公開）
 
+### Fixed
+
+- **macOS 標準ウィンドウタブ（`AXTabGroup`）に基づく非アクティブ裏タブの重複表示統合**: Finder・プレビュー・ターミナル・テキストエディット等の macOS 標準ウィンドウタブ機能（AppKit `NSWindowTabGroup`）を使用するアプリで、1 つのウィンドウに複数タブを開き別の独立ウィンドウも併用した際に非アクティブな裏タブが別ウィンドウとして重複表示される不具合を修正（バックグラウンド AX スキャンでの `AXTabGroup` タブタイトル一覧収集・別スペース退避中のキャッシュ維持、`WindowTabDeduplication` による移動／リサイズによる座標ズレや最大化／フルスクリーン時の統合、表示中 AX 独立ウィンドウ・最小化ウィンドウ・同名別ウィンドウ保護、および `WindowMenuCandidatePairing` でのメニュータイトル誤奪取・二重消費防止を実装） ([PR #184](https://github.com/sawarame/Wintch/pull/184), [Issue #183](https://github.com/sawarame/Wintch/issues/183))
+- **ウィンドウフィルタ（画面共有）**: macOS 標準の「画面共有」アプリ（`com.apple.ScreenSharing`）で全ウィンドウを閉じたあとも、画面外に残存する未表示・無名の通常サイズ `CGWindow` が通常スイッチャーおよび検索ランチャーへ「`(タイトルなし)`」のゴースト候補として残る不具合を修正（`AppWindowProfileRegistry` へ `requireAXOrMenuTitle` プロファイルを追加し、AX 捕捉済み・画面表示中・メニュー確定済み実ウィンドウは保持） ([PR #182](https://github.com/sawarame/Wintch/pull/182), [Issue #181](https://github.com/sawarame/Wintch/issues/181))
+
+## [v0.6.12] - 2026-12-29
+
+> **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.12) | Tag: `v0.6.12`）
+
+### Added
+
+- **「現在の操作スペースのみ表示」設定の追加（通常スイッチャー／検索ランチャー独立）**: 通常スイッチャーと検索ランチャーそれぞれに対して、現在表示中の操作スペース上にある非最小化ウィンドウ（`isOnScreen == true && !isMinimized`、マルチディスプレイ含む）のみへ絞り込めるトグル設定を追加（Apple 公開 API のみ・追加権限不要、`WindowFilter.isInCurrentSpace` / `filterBySpace`、`dev.wintch.normalSwitcherCurrentSpaceOnly` / `dev.wintch.launcherCurrentSpaceOnly` 永続化、設定画面「スイッチャー」「ランチャー」タブおよびメニューバー各サブメニュー間の双方向即時同期・5 言語対応、全表示形式・グルーピング ON/OFF・短押しクイックスイッチ・ファイルドラッグ中 `Tab` 起動・ウィンドウ終了枚数判定との整合に対応） ([PR #180](https://github.com/sawarame/Wintch/pull/180), [Issue #174](https://github.com/sawarame/Wintch/issues/174))
+
+### Fixed
+
+- **ウィンドウフィルタ（Zoom）**: macOS 版 Zoom（`us.zoom.xos`）でウィンドウをすべて閉じたあとも画面外に残存する非表示・無名の通常サイズ `CGWindow` が「`(タイトルなし)`」のゴースト候補として残る不具合を修正（`AppWindowProfileRegistry` へ `requireAXOrMenuTitle` + オフスクリーンキャッシュ生存再検証プロファイルを追加） ([PR #179](https://github.com/sawarame/Wintch/pull/179), [Issue #177](https://github.com/sawarame/Wintch/issues/177))
+- **別操作スペースの複数ウィンドウを持つアプリ切替後のクイック復帰修正**: 別操作スペース（フルスクリーン空間含む）の複数ウィンドウを持つアプリ（VS Code / Antigravity 等）へ切り替えた直後にクイック切り替えを行っても直前のウィンドウへ戻らない不具合を修正（`WindowMRUSuppressionGuard` を段階フォローアップ進行中および完了後猶予まで延長し、初回メニュー押下成否に関わらず同アプリ別窓の一時フォーカス割り込みを抑止するとともに、通知発生時刻ベースでの遅延通知抑止・到達時の確定先識別子同期・全体バックグラウンド再スキャン時の初回 MRU 書き込みガードを導入） ([PR #178](https://github.com/sawarame/Wintch/pull/178), [Issue #176](https://github.com/sawarame/Wintch/issues/176))
+- **検索ランチャー起動中の表示形式・ステージマネージャ表示位置変更を次回起動時反映へ変更**: 検索ランチャー表示中に設定画面またはメニューバーから表示形式やステージマネージャ配置位置を変更した際のパネル配置・外枠スタイル不整合やスクロール状態破綻を防止するため、表示中セッションは起動時点の表示設定を固定維持しつつ設定 UI・永続化を即時同期し次回起動時から反映するよう修正（キャプチャ使用形式から双方非キャプチャ設定へ変更した場合はパネル閉鎖後［別スペース切替元キャプチャ待機時は完了後］に一時キャプチャキャッシュを確実に破棄） ([PR #175](https://github.com/sawarame/Wintch/pull/175), [Issue #173](https://github.com/sawarame/Wintch/issues/173))
+- **ウィンドウフィルタ（LINE）**: macOS 版 LINE（`jp.naver.line.mac`、Qt 製）でウィンドウをすべて閉じたあとも画面外に残存する非表示・無名の通常サイズ `CGWindow` が「`(タイトルなし)`」のゴースト候補として表示される不具合を修正（`AppWindowProfileRegistry` へ `requireAXOrMenuTitle` + オフスクリーンキャッシュ生存再検証プロファイルを追加） ([PR #172](https://github.com/sawarame/Wintch/pull/172), [Issue #171](https://github.com/sawarame/Wintch/issues/171))
+
+## [v0.6.11] - 2026-12-26
+
+> **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.11) | Tag: `v0.6.11`）
+
+### Fixed
+
+- **ステージマネージャ型等の同一アプリ複数窓で直前ウィンドウへ戻らない不具合を修正**: 通常スイッチャーのステージマネージャ型（アプリグルーピング ON/OFF 双方）等で同一アプリの複数ウィンドウを切り替えた直後やライブ前面表示直後にクイック切り替えを行っても直前のウィンドウへ戻らない不具合を修正（`WindowMRUSuppressionGuard` によるウィンドウ単位の遅延 OS 通知抑止、キャッシュ照合時の `cgWindowID` 補助照合および `AXApplication` 通知時のフォーカス窓フォールバック解決、ならびにスイッチャー起動時の OS 最前面通常ウィンドウ先頭整合補正を導入） ([PR #170](https://github.com/sawarame/Wintch/pull/170), [Issue #169](https://github.com/sawarame/Wintch/issues/169))
+
 ## [v0.6.10] - 2026-12-21
 
 > **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.6.10) | Tag: `v0.6.10`）
@@ -429,7 +457,9 @@
 - **検索ランチャーとショートカットレコーダー**: トグル式のウィンドウ検索ランチャーモード（デフォルト `Option + Space`、スペース区切り AND ファジー検索）およびキャプチャ式ショートカット設定（双方向競合防止付き）を追加 ([PR #2](https://github.com/sawarame/Wintch/pull/2))
 - **Wintch MVP 初回実装**: macOS 14.0+ 向け軽量ウィンドウ単位スイッチャー（デフォルト `Option + Tab`、画面収録権限不要のリスト表示、複数スペース横断切り替え、MRU＋Z オーダーソート、メニューバー常駐、`scripts/build-app.sh`、ユニットテストおよびドキュメント）を実装 ([PR #1](https://github.com/sawarame/Wintch/pull/1))
 
-[Unreleased]: https://github.com/sawarame/Wintch/compare/v0.6.10...HEAD
+[Unreleased]: https://github.com/sawarame/Wintch/compare/v0.6.12...HEAD
+[v0.6.12]: https://github.com/sawarame/Wintch/compare/v0.6.11...v0.6.12
+[v0.6.11]: https://github.com/sawarame/Wintch/compare/v0.6.10...v0.6.11
 [v0.6.10]: https://github.com/sawarame/Wintch/compare/v0.6.9...v0.6.10
 [v0.6.9]: https://github.com/sawarame/Wintch/compare/v0.6.8...v0.6.9
 [v0.6.8]: https://github.com/sawarame/Wintch/compare/v0.6.7...v0.6.8
