@@ -18,8 +18,8 @@ struct AppWindowProfileTests {
         #expect(unknownProfile.hiddenBackingSignatures.isEmpty)
     }
 
-    /// 登録済みアプリ（システム設定・メモ・カレンダー・メール・ミュージック・iPhoneミラーリング・Xcode・Google Chrome・Figma・Gemini・LINE・Zoom）の個別プロファイルが正しく解決されることを検証する
-    @Test("システム設定・メモ・カレンダー・メール・ミュージック・iPhoneミラーリング・Xcode・Google Chrome・Figma・Gemini・LINE・Zoomの個別プロファイルを正しく解決する")
+    /// 登録済みアプリ（システム設定・メモ・カレンダー・メール・ミュージック・iPhoneミラーリング・画面共有・Xcode・Google Chrome・Figma・Gemini・LINE・Zoom）の個別プロファイルが正しく解決されることを検証する
+    @Test("システム設定・メモ・カレンダー・メール・ミュージック・iPhoneミラーリング・画面共有・Xcode・Google Chrome・Figma・Gemini・LINE・Zoomの個別プロファイルを正しく解決する")
     func registeredProfilesResolveExpectedPolicies() {
         let settingsProfile = AppWindowProfileRegistry.profile(for: "com.apple.systempreferences")
         #expect(settingsProfile.bundleIdentifier == "com.apple.systempreferences")
@@ -75,6 +75,12 @@ struct AppWindowProfileTests {
                 HiddenBackingWindowSignature(width: 640, height: 662, requiresZeroOriginX: false)
             )
         )
+
+        let screenSharingProfile = AppWindowProfileRegistry.profile(for: "com.apple.ScreenSharing")
+        #expect(screenSharingProfile.bundleIdentifier == "com.apple.ScreenSharing")
+        #expect(screenSharingProfile.offscreenCGPolicy == .requireAXOrMenuTitle)
+        #expect(screenSharingProfile.hiddenBackingSignatures.isEmpty)
+        #expect(screenSharingProfile.requiresLiveVerificationWhenOffscreen == false)
 
         let xcodeProfile = AppWindowProfileRegistry.profile(for: "com.apple.dt.Xcode")
         #expect(xcodeProfile.bundleIdentifier == "com.apple.dt.Xcode")

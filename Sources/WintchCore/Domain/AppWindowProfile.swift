@@ -200,6 +200,12 @@ public enum AppWindowProfileRegistry {
             ],
             rationale: "iPhoneミラーリングはウインドウメニューに makeKeyAndOrderFront: 一覧を持たず、未表示の 640x662 内部補助 CGWindow（ようこそiPhoneミラーリングへ等）を保持するため、AX またはメニュー確定タイトルを持つ実ウィンドウのみを残す"
         ),
+        "com.apple.ScreenSharing": AppWindowProfile(
+            bundleIdentifier: "com.apple.ScreenSharing",
+            offscreenCGPolicy: .requireAXOrMenuTitle,
+            hiddenBackingSignatures: [],
+            rationale: "画面共有は全ウィンドウ閉鎖後も画面外に未表示・無名の通常サイズ CGWindow を複数保持するため、AX またはウィンドウメニュー等でタイトルが確定した実ウィンドウのみを許可する"
+        ),
         "com.apple.dt.Xcode": AppWindowProfile(
             bundleIdentifier: "com.apple.dt.Xcode",
             offscreenCGPolicy: .requireAXOrMenuTitle,
