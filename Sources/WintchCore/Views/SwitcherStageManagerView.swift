@@ -651,307 +651,122 @@ public struct SwitcherStageManagerView: View {
     }
 
     /// 通常スイッチャー用の選択カード中央固定・無限ループ（ドラムロール）ビュー
-    /// マウスホイールによる手動スクロールを無効化し、キー移動時にキャプチャ列全体の上下スライドと対称ソフトフェード・奥行き縮小ロールを行う
+    /// Core Animation（`CALayer`）ホストビューへ最新スナップショットを渡し、単一ターン内で GPU 主導の 3D スライド・フェードを実行する
     /// - Parameter layout: 現在の表示状態から 1 回のみ算出されたドラムロールレイアウト
     private func drumRollStageView(layout: SwitcherStageManagerDrumRollLayout) -> some View {
-        let fadeGeometry = SwitcherStageManagerLayout.drumRollFadeGeometry(for: layout)
-        let activeTransition = activeDrumRollTransition
-        let currentSlideOffset = activeDrumRollSlideOffsetY
-        let startSlideOffset = viewModel.drumRollSlideStartOffsetY
-        let layoutMetrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: layout.sections, position: position)
-        let perspectiveContext = StageManagerPerspectiveContext(
-            viewportHeight: layout.viewportHeight,
-            contentOriginY: layout.contentTopOffsetY,
-            dynamicOffsetY: currentSlideOffset,
-            layoutMetrics: layoutMetrics,
-            position: position
+        let snapshot = makeDrumRollRenderSnapshot(layout: layout)
+        return StageManagerDrumRollCALayerView(
+            snapshot: snapshot,
+            onHoverChanged: { windowID, isHovered in
+                viewModel.updateHoveredWindow(id: windowID, isHovered: isHovered)
+            },
+            onSelectAndActivate: { index in
+                viewModel.selectAndActivate(at: index)
+            }
         )
-
-        return Color.clear
-            .frame(width: panelWidth, height: layout.viewportHeight)
-            .overlay(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) {
-                    // 最背面スポットライト層: 選択カード中心（ビューポート縦中央）へ固定配置し、キー移動時はカード列が中へ滑り込む
-                    if let spotlight = SwitcherStageManagerLayout.drumRollSpotlightGeometry(for: layout) {
-                        StageManagerSpotlightHighlightView(height: spotlight.height, position: position)
-                            .frame(
-                                width: panelWidth,
-                                height: spotlight.height,
-                                alignment: position.isTrailingAligned ? .trailing : .leading
-                            )
-                            .offset(y: spotlight.topY)
-                            .allowsHitTesting(false)
-                    }
-
-                    // 背面レイヤー: すべてのグループ背面枠および 3D パース付きウィンドウキャプチャ
-                    VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
-                        ForEach(layout.sections) { section in
-                            sectionView(
-                                for: section,
-                                perspectiveContext: perspectiveContext,
-                                renderLayer: .captureOnly,
-                                drumRollTransition: activeTransition,
-                                drumRollFadeGeometry: fadeGeometry,
-                                drumRollStartSlideOffset: startSlideOffset
-                            )
-                            .zIndex(
-                                SwitcherStageManagerLayout.captureSectionZIndex(
-                                    containsSelected: section.containsSelectedIndex(viewModel.selectedIndex)
-                                )
-                            )
-                        }
-                    }
-                    .padding(.leading, verticalLeadingPadding)
-                    .padding(.trailing, verticalTrailingPadding)
-                    .frame(width: panelWidth, alignment: .topLeading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .offset(y: layout.contentTopOffsetY + currentSlideOffset)
-
-                    // 中間独立合成レイヤー: 退場カードおよび個別半透明フェードイン中の登場カードを
-                    // 単一合成グループ（.compositingGroup()）で描画し、自身のサムネイルとタイトル間の二重透けを解消しつつ
-                    // 他カードの 3D キャプチャより前面・他カードのタイトルより背面に配置する
-                    if let activeTransition, let exitingCard = activeTransition.exitingCard {
-                        let exitingAnchor = StageManagerCardPerspectiveAnchor(
-                            viewportHeight: layout.viewportHeight,
-                            baseThumbnailBottomY: activeTransition.exitingCardTargetY + SwitcherStageManagerLayout.previewHeight,
-                            dynamicOffsetY: currentSlideOffset
-                        )
-                        let exitingEffect = SwitcherStageManagerDrumRollCardEdgeEffect(
-                            role: .exiting,
-                            usesOpacityFade: activeTransition.usesExitingOpacity,
-                            scaleIntensity: 1.0
-                        )
-                        compositeDrumRollTransitionCardView(
-                            item: exitingCard,
-                            presentation: activeTransition.exitingCardPresentation,
-                            perspectiveAnchor: exitingAnchor,
-                            edgeEffect: exitingEffect,
-                            isSelected: false
-                        )
-                        .offset(y: activeTransition.exitingCardTargetY + currentSlideOffset)
-                        .allowsHitTesting(false)
-                        .id("stage-drumroll-exiting-\(viewModel.drumRollSlideToken)-\(exitingCard.id)")
-                    }
-
-                    if let activeTransition,
-                       activeTransition.usesCompositeEnteringCard,
-                       let enteringCard = activeTransition.enteringCard {
-                        let enteringAnchor = StageManagerCardPerspectiveAnchor(
-                            viewportHeight: layout.viewportHeight,
-                            baseThumbnailBottomY: activeTransition.enteringCardTargetY + SwitcherStageManagerLayout.previewHeight,
-                            dynamicOffsetY: currentSlideOffset
-                        )
-                        let enteringEffect = SwitcherStageManagerDrumRollCardEdgeEffect(
-                            role: .entering,
-                            usesOpacityFade: activeTransition.usesEnteringOpacity,
-                            scaleIntensity: 1.0
-                        )
-                        compositeDrumRollTransitionCardView(
-                            item: enteringCard,
-                            presentation: activeTransition.enteringCardPresentation,
-                            perspectiveAnchor: enteringAnchor,
-                            edgeEffect: enteringEffect,
-                            isSelected: enteringCard.index == viewModel.selectedIndex
-                        )
-                        .offset(y: activeTransition.enteringCardTargetY + currentSlideOffset)
-                        .allowsHitTesting(false)
-                        .id("stage-drumroll-entering-\(viewModel.drumRollSlideToken)-\(enteringCard.id)")
-                    }
-
-                    // 前面レイヤー: すべての正面向きアプリアイコンおよびウィンドウタイトル（上下カードの 3D キャプチャより必ず前面に描画）
-                    VStack(spacing: SwitcherStageManagerLayout.sectionSpacing) {
-                        ForEach(layout.sections) { section in
-                            sectionView(
-                                for: section,
-                                perspectiveContext: perspectiveContext,
-                                renderLayer: .overlayOnly,
-                                drumRollTransition: activeTransition,
-                                drumRollFadeGeometry: fadeGeometry,
-                                drumRollStartSlideOffset: startSlideOffset
-                            )
-                        }
-                    }
-                    .padding(.leading, verticalLeadingPadding)
-                    .padding(.trailing, verticalTrailingPadding)
-                    .frame(width: panelWidth, alignment: .topLeading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .offset(y: layout.contentTopOffsetY + currentSlideOffset)
-                    .allowsHitTesting(false)
-                }
-            }
-            .contentShape(Rectangle())
-            .clipped()
-            .mask {
-                drumRollViewportMask(for: fadeGeometry)
-            }
-            .onAppear {
-                if viewModel.selectionStepSequence == 0 {
-                    resetDrumRollSlideImmediately()
-                }
-            }
-            .onChange(of: viewModel.mode) { _, _ in
+        .frame(width: snapshot.viewportSize.width, height: snapshot.viewportSize.height)
+        .onAppear {
+            if viewModel.selectionStepSequence == 0 {
                 resetDrumRollSlideImmediately()
             }
-            .onChange(of: viewModel.selectionStepSequence) { _, newSequence in
-                triggerDrumRollSlide(forSequence: newSequence)
-            }
+        }
+        .onChange(of: viewModel.mode) { _, _ in
+            resetDrumRollSlideImmediately()
+        }
     }
 
     /// 通常スイッチャー用（上・下配置）の選択カード水平中央固定・無限ループ（横向きドラムロール）ビュー
+    /// Core Animation（`CALayer`）ホストビューへ最新スナップショットを渡し、単一ターン内で GPU 主導の横向き 3D スライド・フェードを実行する
     /// - Parameter layout: 現在の表示状態から 1 回のみ算出されたドラムロールレイアウト
     private func horizontalDrumRollStageView(layout: SwitcherStageManagerDrumRollLayout) -> some View {
-        let fadeGeometry = SwitcherStageManagerLayout.drumRollFadeGeometry(for: layout)
-        let activeTransition = activeDrumRollTransition
-        let currentSlideOffset = activeDrumRollSlideOffsetY
-        let startSlideOffset = viewModel.drumRollSlideStartOffsetY
-        let layoutMetrics = SwitcherStageManagerLayout.contentLayoutMetrics(for: layout.sections, position: position)
-        let perspectiveContext = StageManagerPerspectiveContext(
-            viewportHeight: layout.viewportHeight,
-            contentOriginY: layout.contentTopOffsetY,
-            dynamicOffsetY: currentSlideOffset,
-            layoutMetrics: layoutMetrics,
-            position: position
+        let snapshot = makeDrumRollRenderSnapshot(layout: layout)
+        return StageManagerDrumRollCALayerView(
+            snapshot: snapshot,
+            onHoverChanged: { windowID, isHovered in
+                viewModel.updateHoveredWindow(id: windowID, isHovered: isHovered)
+            },
+            onSelectAndActivate: { index in
+                viewModel.selectAndActivate(at: index)
+            }
         )
-        let bandHeight = SwitcherStageManagerLayout.horizontalStageBandHeight
-        let bandTopPadding = position == .top
-            ? SwitcherStageManagerLayout.scrollLeadingPadding
-            : SwitcherStageManagerLayout.scrollTrailingPadding
-        let bandBottomPadding = position == .top
-            ? SwitcherStageManagerLayout.scrollTrailingPadding
-            : SwitcherStageManagerLayout.scrollLeadingPadding
-        let verticalStackAlignment: VerticalAlignment = position == .top ? .top : .bottom
-        let frameAlignment: Alignment = position == .top ? .topLeading : .bottomLeading
-
-        return Color.clear
-            .frame(width: layout.viewportHeight, height: bandHeight)
-            .overlay(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) {
-                    // 最背面スポットライト層: 選択カード中心（ビューポート水平中央）へ横向きアクセントバーを固定配置する
-                    if let spotlight = SwitcherStageManagerLayout.drumRollSpotlightGeometry(for: layout) {
-                        StageManagerSpotlightHighlightView(height: spotlight.height, position: position)
-                            .frame(
-                                width: spotlight.height,
-                                height: bandHeight,
-                                alignment: position == .top ? .top : .bottom
-                            )
-                            .offset(x: spotlight.topY)
-                            .allowsHitTesting(false)
-                    }
-
-                    // 背面レイヤー: すべてのグループ背面枠および X 軸 3D パース付きウィンドウキャプチャ
-                    HStack(alignment: verticalStackAlignment, spacing: SwitcherStageManagerLayout.sectionSpacing) {
-                        ForEach(layout.sections) { section in
-                            sectionView(
-                                for: section,
-                                perspectiveContext: perspectiveContext,
-                                renderLayer: .captureOnly,
-                                drumRollTransition: activeTransition,
-                                drumRollFadeGeometry: fadeGeometry,
-                                drumRollStartSlideOffset: startSlideOffset
-                            )
-                            .zIndex(
-                                SwitcherStageManagerLayout.captureSectionZIndex(
-                                    containsSelected: section.containsSelectedIndex(viewModel.selectedIndex)
-                                )
-                            )
-                        }
-                    }
-                    .padding(.top, bandTopPadding)
-                    .padding(.bottom, bandBottomPadding)
-                    .frame(height: bandHeight, alignment: frameAlignment)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .offset(x: layout.contentTopOffsetY + currentSlideOffset)
-
-                    // 中間独立合成レイヤー: 退場カードおよび個別半透明フェードイン中の登場カード
-                    if let activeTransition, let exitingCard = activeTransition.exitingCard {
-                        let exitingAnchor = StageManagerCardPerspectiveAnchor(
-                            viewportHeight: layout.viewportHeight,
-                            baseThumbnailBottomY: activeTransition.exitingCardTargetY + SwitcherStageManagerLayout.horizontalCardBodyWidth / 2.0,
-                            dynamicOffsetY: currentSlideOffset
-                        )
-                        let exitingEffect = SwitcherStageManagerDrumRollCardEdgeEffect(
-                            role: .exiting,
-                            usesOpacityFade: activeTransition.usesExitingOpacity,
-                            scaleIntensity: 1.0
-                        )
-                        compositeHorizontalDrumRollTransitionCardView(
-                            item: exitingCard,
-                            presentation: activeTransition.exitingCardPresentation,
-                            perspectiveAnchor: exitingAnchor,
-                            edgeEffect: exitingEffect,
-                            isSelected: false,
-                            bandTopPadding: bandTopPadding,
-                            bandBottomPadding: bandBottomPadding
-                        )
-                        .offset(x: activeTransition.exitingCardTargetY + currentSlideOffset)
-                        .allowsHitTesting(false)
-                        .id("stage-hdrumroll-exiting-\(viewModel.drumRollSlideToken)-\(exitingCard.id)")
-                    }
-
-                    if let activeTransition,
-                       activeTransition.usesCompositeEnteringCard,
-                       let enteringCard = activeTransition.enteringCard {
-                        let enteringAnchor = StageManagerCardPerspectiveAnchor(
-                            viewportHeight: layout.viewportHeight,
-                            baseThumbnailBottomY: activeTransition.enteringCardTargetY + SwitcherStageManagerLayout.horizontalCardBodyWidth / 2.0,
-                            dynamicOffsetY: currentSlideOffset
-                        )
-                        let enteringEffect = SwitcherStageManagerDrumRollCardEdgeEffect(
-                            role: .entering,
-                            usesOpacityFade: activeTransition.usesEnteringOpacity,
-                            scaleIntensity: 1.0
-                        )
-                        compositeHorizontalDrumRollTransitionCardView(
-                            item: enteringCard,
-                            presentation: activeTransition.enteringCardPresentation,
-                            perspectiveAnchor: enteringAnchor,
-                            edgeEffect: enteringEffect,
-                            isSelected: enteringCard.index == viewModel.selectedIndex,
-                            bandTopPadding: bandTopPadding,
-                            bandBottomPadding: bandBottomPadding
-                        )
-                        .offset(x: activeTransition.enteringCardTargetY + currentSlideOffset)
-                        .allowsHitTesting(false)
-                        .id("stage-hdrumroll-entering-\(viewModel.drumRollSlideToken)-\(enteringCard.id)")
-                    }
-
-                    // 前面レイヤー: すべての正面向きアプリアイコンおよびウィンドウタイトル
-                    HStack(alignment: verticalStackAlignment, spacing: SwitcherStageManagerLayout.sectionSpacing) {
-                        ForEach(layout.sections) { section in
-                            sectionView(
-                                for: section,
-                                perspectiveContext: perspectiveContext,
-                                renderLayer: .overlayOnly,
-                                drumRollTransition: activeTransition,
-                                drumRollFadeGeometry: fadeGeometry,
-                                drumRollStartSlideOffset: startSlideOffset
-                            )
-                        }
-                    }
-                    .padding(.top, bandTopPadding)
-                    .padding(.bottom, bandBottomPadding)
-                    .frame(height: bandHeight, alignment: frameAlignment)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .offset(x: layout.contentTopOffsetY + currentSlideOffset)
-                    .allowsHitTesting(false)
-                }
-            }
-            .contentShape(Rectangle())
-            .clipped()
-            .mask {
-                drumRollViewportMask(for: fadeGeometry)
-            }
-            .onAppear {
-                if viewModel.selectionStepSequence == 0 {
-                    resetDrumRollSlideImmediately()
-                }
-            }
-            .onChange(of: viewModel.mode) { _, _ in
+        .frame(width: snapshot.viewportSize.width, height: snapshot.viewportSize.height)
+        .onAppear {
+            if viewModel.selectionStepSequence == 0 {
                 resetDrumRollSlideImmediately()
             }
-            .onChange(of: viewModel.selectionStepSequence) { _, newSequence in
-                triggerDrumRollSlide(forSequence: newSequence)
+        }
+        .onChange(of: viewModel.mode) { _, _ in
+            resetDrumRollSlideImmediately()
+        }
+    }
+
+    /// 現在の ViewModel 状態および算出済みレイアウトから Core Animation ドラムロール用のスナップショットを構築する
+    /// - Parameter layout: 算出済みのドラムロールレイアウト
+    /// - Returns: `StageManagerDrumRollCALayerView` へ渡すイミュータブルスナップショット
+    private func makeDrumRollRenderSnapshot(
+        layout: SwitcherStageManagerDrumRollLayout
+    ) -> StageManagerDrumRollRenderSnapshot {
+        let isCaptureActive = viewModel.isCaptureActiveForCurrentMode
+        let activeTransition = activeDrumRollTransition
+        var thumbnailsByWindowID: [String: NSImage] = [:]
+        var iconsByPID: [Int32: NSImage] = [:]
+        var badgesByWindowID: [String: String] = [:]
+        var badgesBySectionID: [String: String] = [:]
+
+        func collectAssets(for entry: WindowEntry) {
+            if isCaptureActive, thumbnailsByWindowID[entry.id] == nil, let thumb = viewModel.thumbnail(for: entry) {
+                thumbnailsByWindowID[entry.id] = thumb
             }
+            if iconsByPID[entry.pid] == nil, let icon = viewModel.icon(for: entry.pid) {
+                iconsByPID[entry.pid] = icon
+            }
+            if badgesByWindowID[entry.id] == nil, let badge = viewModel.badgeLabel(for: entry) {
+                badgesByWindowID[entry.id] = badge
+            }
+        }
+
+        for section in layout.sections {
+            if section.showsGroupOverlayAppIcon {
+                let rep = section.representativeEntry
+                if iconsByPID[rep.pid] == nil, let icon = viewModel.icon(for: rep.pid) {
+                    iconsByPID[rep.pid] = icon
+                }
+                if let badge = viewModel.badgeLabel(for: rep) {
+                    badgesBySectionID[section.id] = badge
+                }
+            }
+            for item in section.items {
+                collectAssets(for: item.result.entry)
+            }
+        }
+        if let exitingCard = activeTransition?.exitingCard {
+            collectAssets(for: exitingCard.result.entry)
+        }
+        if let enteringCard = activeTransition?.enteringCard {
+            collectAssets(for: enteringCard.result.entry)
+        }
+
+        return StageManagerDrumRollRenderSnapshot(
+            position: position,
+            panelWidth: panelWidth,
+            layout: layout,
+            selectedIndex: viewModel.selectedIndex,
+            selectionStepSequence: viewModel.selectionStepSequence,
+            lastSelectionStepDirection: viewModel.lastSelectionStepDirection,
+            drumRollSlideStartOffsetY: viewModel.drumRollSlideStartOffsetY,
+            drumRollTransition: activeTransition,
+            hoveredWindowID: viewModel.hoveredWindowID,
+            closingWindowIDs: viewModel.closingWindowIDs,
+            isCaptureActive: isCaptureActive,
+            isDarkMode: colorScheme == .dark,
+            reduceMotion: reduceMotion,
+            titleTruncationMode: viewModel.windowTitleTruncationMode,
+            language: viewModel.resolvedLanguage,
+            thumbnailsByWindowID: thumbnailsByWindowID,
+            iconsByPID: iconsByPID,
+            badgesByWindowID: badgesByWindowID,
+            badgesBySectionID: badgesBySectionID
+        )
     }
 
     /// 横向きドラムロール移動中の退場・登場カードを単一合成グループで描画するビュー
