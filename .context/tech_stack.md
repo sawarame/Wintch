@@ -146,6 +146,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │           ├── SettingsSplitViewController.swift # 設定画面用 OS 標準分割ウィンドウ・統合タイトルバーコントローラ
 │           ├── SettingsView.swift               # 設定画面 SwiftUI ビュー（サイドバー・5 メニュー設定フォーム・バージョン情報・手動更新統合）
 │           ├── ShortcutRecorderView.swift       # ショートカットキー入力キャプチャビュー
+│           ├── StageManagerDrumRollCALayerView.swift # 通常スイッチャーのステージマネージャ型ドラムロール専用 Core Animation（CALayer）描画ビュー
 │           ├── SwitcherCaptureGridView.swift    # キャプチャ表示型グリッドビュー
 │           ├── SwitcherClosingIndicatorView.swift # ウィンドウ／アプリ終了処理中の円形スピナービュー
 │           ├── SwitcherContentView.swift        # モード・表示形式に応じたコンテナ分岐ビュー
