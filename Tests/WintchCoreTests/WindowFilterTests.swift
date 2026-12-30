@@ -3349,4 +3349,239 @@ struct WindowFilterTests {
         )
         #expect(WindowFilter.filterAndMap([otherApp640Offscreen]).map(\.id) == ["cg-9640"])
     }
+
+    /// 画面共有（com.apple.ScreenSharing）の全ウィンドウ閉鎖時に残る複数の無名画面外 CGWindow が除外され、実ウィンドウは保持されることを検証する
+    @Test("画面共有の全ウィンドウ閉鎖後に残る無名画面外CGWindowを除外し実ウィンドウは保持する")
+    func screenSharingExcludesUntitledOffscreenCGWindowsAndKeepsRealWindows() {
+        let screens = [WindowBounds(x: 0, y: 0, width: 1680, height: 1050)]
+
+        // 実測された画面中央付近の未表示・無名通常サイズ CGWindow 2 件（715x487 / 430x266）
+        let closedWindow715 = RawWindowCandidate(
+            id: "cg-10130",
+            cgWindowID: 10130,
+            pid: 74000,
+            bundleIdentifier: "com.apple.ScreenSharing",
+            applicationName: "画面共有",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 482, y: 163, width: 715, height: 487),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 10
+        )
+        let closedWindow430 = RawWindowCandidate(
+            id: "cg-10148",
+            cgWindowID: 10148,
+            pid: 74000,
+            bundleIdentifier: "com.apple.ScreenSharing",
+            applicationName: "画面共有",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 625, y: 252, width: 430, height: 266),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 11
+        )
+        // 空白のみタイトルおよび任意リサイズ寸法の未表示・無名 CGWindow も同様に除外される
+        let closedWindowWhitespaceTitle = RawWindowCandidate(
+            id: "cg-10149",
+            cgWindowID: 10149,
+            pid: 74000,
+            bundleIdentifier: "com.apple.ScreenSharing",
+            applicationName: "画面共有",
+            title: "   ",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 320, y: 120, width: 960, height: 640),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 12
+        )
+        // 併存する小サイズフローティング補助窓および上端ストリップ
+        let smallFloatingAux = RawWindowCandidate(
+            id: "cg-10134",
+            cgWindowID: 10134,
+            pid: 74000,
+            bundleIdentifier: "com.apple.ScreenSharing",
+            applicationName: "画面共有",
+            title: nil,
+            cgWindowName: nil,
+            layer: 3,
+            bounds: WindowBounds(x: 753, y: 404, width: 84, height: 77),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 13
+        )
+        let topStrip = RawWindowCandidate(
+            id: "cg-10128",
+            cgWindowID: 10128,
+            pid: 74000,
+            bundleIdentifier: "com.apple.ScreenSharing",
+            applicationName: "画面共有",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 0, width: 1680, height: 30),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 14
+        )
+
+        // 1. 全ウィンドウ閉鎖状態では無名画面外 CGWindow がすべて除外され 0 件となる
+        #expect(
+            WindowFilter.filterAndMap(
+                [closedWindow715, closedWindow430, closedWindowWhitespaceTitle, smallFloatingAux, topStrip],
+                screenBounds: screens
+            ).isEmpty
+        )
+
+        // 2. AX 捕捉済み実ウィンドウ（現在スペース・別スペース）およびメニュー確定タイトル付き別スペース CGWindow は保持する
+        let openAXWindow = RawWindowCandidate(
+            id: "ax-74000-main",
+            cgWindowID: 10130,
+            pid: 74000,
+            bundleIdentifier: "com.apple.ScreenSharing",
+            applicationName: "画面共有",
+            title: "画面共有",
+            cgWindowName: "画面共有",
+            layer: 0,
+            bounds: WindowBounds(x: 482, y: 163, width: 715, height: 487),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: true,
+            zOrderIndex: 1
+        )
+        let otherSpaceAXWindow = RawWindowCandidate(
+            id: "ax-74000-other-space",
+            cgWindowID: 10200,
+            pid: 74000,
+            bundleIdentifier: "com.apple.ScreenSharing",
+            applicationName: "画面共有",
+            title: "Mac Studio",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 120, y: 80, width: 1280, height: 800),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axRole: "AXWindow",
+            axSubrole: "AXStandardWindow",
+            hasAXInfo: true,
+            isOnScreen: false,
+            zOrderIndex: 2
+        )
+        let otherSpaceMenuTitledCG = RawWindowCandidate(
+            id: "cg-10201",
+            cgWindowID: 10201,
+            pid: 74000,
+            bundleIdentifier: "com.apple.ScreenSharing",
+            applicationName: "画面共有",
+            title: "Mac mini",
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 160, y: 100, width: 1200, height: 760),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 3
+        )
+        let activeResult = WindowFilter.filterAndMap(
+            [openAXWindow, otherSpaceAXWindow, otherSpaceMenuTitledCG, closedWindow430, closedWindowWhitespaceTitle],
+            screenBounds: screens
+        )
+        #expect(activeResult.map(\.id) == ["ax-74000-main", "ax-74000-other-space", "cg-10201"])
+
+        // 3. AX 未捕捉でも画面表示中（isOnScreen == true）の実サイズウィンドウは救済対象として保持する
+        let backing500Window = RawWindowCandidate(
+            id: "cg-10199",
+            cgWindowID: 10199,
+            pid: 74000,
+            bundleIdentifier: "com.apple.ScreenSharing",
+            applicationName: "画面共有",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 0, y: 550, width: 500, height: 500),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 9
+        )
+        let onScreenCGOnlyWindow = RawWindowCandidate(
+            id: "cg-10202",
+            cgWindowID: 10202,
+            pid: 74000,
+            bundleIdentifier: "com.apple.ScreenSharing",
+            applicationName: "画面共有",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 482, y: 163, width: 715, height: 487),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: true,
+            zOrderIndex: 4
+        )
+        let rescueResult = WindowFilter.filterAndMap(
+            [backing500Window, onScreenCGOnlyWindow],
+            screenBounds: screens
+        )
+        #expect(rescueResult.map(\.id) == ["cg-10202"])
+
+        // 4. 他アプリ（既定ポリシー .allow）の同サイズ画面外 CGWindow 候補には影響しない
+        let otherAppOffscreen = RawWindowCandidate(
+            id: "cg-9715",
+            cgWindowID: 9715,
+            pid: 55559,
+            bundleIdentifier: "com.example.other",
+            applicationName: "Other",
+            title: nil,
+            cgWindowName: nil,
+            layer: 0,
+            bounds: WindowBounds(x: 482, y: 163, width: 715, height: 487),
+            alpha: 1.0,
+            isRegularApplication: true,
+            isSelf: false,
+            axSubrole: nil,
+            hasAXInfo: false,
+            isOnScreen: false,
+            zOrderIndex: 20
+        )
+        #expect(WindowFilter.filterAndMap([otherAppOffscreen], screenBounds: screens).map(\.id) == ["cg-9715"])
+    }
 }
