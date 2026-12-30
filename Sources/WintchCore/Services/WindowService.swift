@@ -22,6 +22,8 @@ public final class WindowService: WindowServicing {
         let isMinimized: Bool
         /// `kAXWindowsAttribute` 本体（現在操作スペース一覧）に直接含まれていたか
         let isInPrimaryAXWindowsList: Bool
+        /// macOS 標準ウィンドウタブバー（AXTabGroup）から取得した全タブタイトル一覧
+        let windowTabTitles: [String]
     }
 
     /// バックグラウンド／オンデマンドで取得した Window メニュー項目と AXUIElement の組
@@ -68,6 +70,8 @@ public final class WindowService: WindowServicing {
         var isPresentInLatestAXScan: Bool
         /// 直近の AX スキャンで `kAXWindowsAttribute` 本体に直接含まれていたか
         var isInPrimaryAXWindowsList: Bool
+        /// macOS 標準ウィンドウタブバー（AXTabGroup）から取得した全タブタイトル一覧（別スペース移動後も前回値を維持）
+        var windowTabTitles: [String]
         var lastActivatedAt: Date?
     }
 
@@ -690,7 +694,8 @@ public final class WindowService: WindowServicing {
                         isOnScreen: matchedCG?.info.isOnscreen ?? (resolvedCGID != nil ? resolvedCGIsOnscreen : nil),
                         lastActivatedAt: cached.lastActivatedAt,
                         zOrderIndex: matchedCG?.zOrder ?? Int.max,
-                        isElectronApp: isElectronApp
+                        isElectronApp: isElectronApp,
+                        windowTabTitles: cached.windowTabTitles
                     )
                 )
             }
@@ -2183,6 +2188,8 @@ public final class WindowService: WindowServicing {
                 existing[matchIdx].isMinimized = snapshot.isMinimized
                 existing[matchIdx].isPresentInLatestAXScan = true
                 existing[matchIdx].isInPrimaryAXWindowsList = snapshot.isInPrimaryAXWindowsList
+                // 現在スペースで再スキャンされたウィンドウは最新のタブ構成へ更新する（単一タブ化時は空配列へクリア）
+                existing[matchIdx].windowTabTitles = snapshot.windowTabTitles
                 if markFrontmostAsActive && index == 0 && existing[matchIdx].lastActivatedAt == nil {
                     existing[matchIdx].lastActivatedAt = now
                 }
@@ -2200,6 +2207,7 @@ public final class WindowService: WindowServicing {
                         isMinimized: snapshot.isMinimized,
                         isPresentInLatestAXScan: true,
                         isInPrimaryAXWindowsList: snapshot.isInPrimaryAXWindowsList,
+                        windowTabTitles: snapshot.windowTabTitles,
                         lastActivatedAt: (markFrontmostAsActive && index == 0) ? now : nil
                     )
                 )
@@ -4042,6 +4050,22 @@ public final class WindowService: WindowServicing {
                 break
             }
 
+            // 標準ウィンドウかつ非最小化の場合のみ、ウィンドウタブバー（AXTabGroup）のタブタイトル一覧を軽量収集する
+            let windowTabTitles: [String]
+            if minimizedResult.value != true,
+               subroleResult.value == "AXStandardWindow" {
+                let tabTitlesResult = fetchWindowTabTitlesWithError(
+                    for: axWin,
+                    windowTitle: titleResult.value
+                )
+                if isAXCommunicationAbortError(tabTitlesResult.error) {
+                    break
+                }
+                windowTabTitles = tabTitlesResult.titles
+            } else {
+                windowTabTitles = []
+            }
+
             snapshots.append(
                 ScannedAXWindowSnapshot(
                     uniqueID: "ax-\(pid)-\(CFHash(axWin))",
@@ -4051,7 +4075,8 @@ public final class WindowService: WindowServicing {
                     subrole: subroleResult.value,
                     bounds: boundsResult.value,
                     isMinimized: minimizedResult.value ?? false,
-                    isInPrimaryAXWindowsList: isInPrimaryAXWindowsList
+                    isInPrimaryAXWindowsList: isInPrimaryAXWindowsList,
+                    windowTabTitles: windowTabTitles
                 )
             )
         }
@@ -4621,14 +4646,209 @@ public final class WindowService: WindowServicing {
         }
     }
 
+    /// ウィンドウ直下の浅い階層から macOS 標準ウィンドウタブバー（AXTabGroup）を探し、検証済みタブタイトル一覧を返す
+    /// （コンテンツ領域への深い探索を避け、IPC コストと一般タブ UI の誤認識を最小限に抑える）
+    /// - Parameters:
+    ///   - axWindow: 対象のウィンドウ AXUIElement
+    ///   - windowTitle: 対象ウィンドウ自身のタイトル（妥当性検証用）
+    /// - Returns: 検証済みタブタイトル一覧と最終 AXError のタプル
+    private nonisolated static func fetchWindowTabTitlesWithError(
+        for axWindow: AXUIElement,
+        windowTitle: String?
+    ) -> (titles: [String], error: AXError) {
+        // ウィンドウタイトルが取得できない場合はタブバー妥当性検証ができないため即座にスキップする
+        guard let trimmedTitle = windowTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmedTitle.isEmpty else {
+            return ([], .success)
+        }
+
+        let directChildrenResult = copyAXChildrenWithError(axWindow)
+        if isAXCommunicationAbortError(directChildrenResult.error) {
+            return ([], directChildrenResult.error)
+        }
+        guard let directChildren = directChildrenResult.children, !directChildren.isEmpty else {
+            return ([], .success)
+        }
+
+        // 深さ 2 までの探索を許可するコンテナロール（コンテンツ領域の AXScrollArea / AXSplitGroup / AXWebArea 等は除外）
+        let allowedWrapperRoles: Set<String> = ["AXGroup", "AXToolbar"]
+        let maxWrapperInspections = 8
+        var inspectedWrappers = 0
+        var wrapperElements: [AXUIElement] = []
+
+        // 第 1 パス：ウィンドウ直下の AXTabGroup を最優先で検査し、ラッパーコンテナは後続パス用に収集する
+        for child in directChildren {
+            applyMessagingTimeout(to: child)
+            let roleResult = copyStringAttributeWithError(child, attribute: kAXRoleAttribute as CFString)
+            if isAXCommunicationAbortError(roleResult.error) {
+                return ([], roleResult.error)
+            }
+            guard let role = roleResult.value else { continue }
+
+            if role == "AXTabGroup" {
+                let extractResult = extractValidatedTabTitles(from: child, windowTitle: trimmedTitle)
+                if isAXCommunicationAbortError(extractResult.error) {
+                    return ([], extractResult.error)
+                }
+                if !extractResult.titles.isEmpty {
+                    return (extractResult.titles, .success)
+                }
+            } else if allowedWrapperRoles.contains(role), inspectedWrappers < maxWrapperInspections {
+                inspectedWrappers += 1
+                wrapperElements.append(child)
+            }
+        }
+
+        // 第 2 パス：AXGroup / AXToolbar 直下の AXTabGroup のみを検査する
+        for wrapper in wrapperElements {
+            let nestedChildrenResult = copyAXChildrenWithError(wrapper)
+            if isAXCommunicationAbortError(nestedChildrenResult.error) {
+                return ([], nestedChildrenResult.error)
+            }
+            guard let nestedChildren = nestedChildrenResult.children else { continue }
+
+            for nested in nestedChildren {
+                applyMessagingTimeout(to: nested)
+                let roleResult = copyStringAttributeWithError(nested, attribute: kAXRoleAttribute as CFString)
+                if isAXCommunicationAbortError(roleResult.error) {
+                    return ([], roleResult.error)
+                }
+                guard roleResult.value == "AXTabGroup" else { continue }
+
+                let extractResult = extractValidatedTabTitles(from: nested, windowTitle: trimmedTitle)
+                if isAXCommunicationAbortError(extractResult.error) {
+                    return ([], extractResult.error)
+                }
+                if !extractResult.titles.isEmpty {
+                    return (extractResult.titles, .success)
+                }
+            }
+        }
+
+        return ([], .success)
+    }
+
+    /// 単一の AXTabGroup 要素からタブボタン群のタイトルを読み取り、ウィンドウタブバーとして妥当であれば配列を返す
+    /// - Parameters:
+    ///   - tabGroup: 検査対象の AXTabGroup 要素
+    ///   - windowTitle: 親ウィンドウ自身のタイトル（検証用）
+    /// - Returns: 検証済みタブタイトル一覧と最終 AXError のタプル
+    private nonisolated static func extractValidatedTabTitles(
+        from tabGroup: AXUIElement,
+        windowTitle: String
+    ) -> (titles: [String], error: AXError) {
+        let maxTabInspectionCount = 64
+
+        // 1. まず標準属性 kAXTabsAttribute からタブ要素一覧を取得する
+        var tabsRef: CFTypeRef?
+        let tabsStatus = AXUIElementCopyAttributeValue(tabGroup, kAXTabsAttribute as CFString, &tabsRef)
+        if isAXCommunicationAbortError(tabsStatus) {
+            return ([], tabsStatus)
+        }
+
+        let tabElements: [AXUIElement]
+        if tabsStatus == .success, let tabs = tabsRef as? [AXUIElement], !tabs.isEmpty {
+            tabElements = Array(tabs.prefix(maxTabInspectionCount))
+        } else {
+            // 2. フォールバック：子要素から AXRadioButton 要素のみを抽出する
+            let childrenResult = copyAXChildrenWithError(tabGroup)
+            if isAXCommunicationAbortError(childrenResult.error) {
+                return ([], childrenResult.error)
+            }
+            guard let children = childrenResult.children, children.count >= 2 else {
+                return ([], .success)
+            }
+            var radioButtons: [AXUIElement] = []
+            radioButtons.reserveCapacity(min(children.count, maxTabInspectionCount))
+            for child in children.prefix(maxTabInspectionCount) {
+                applyMessagingTimeout(to: child)
+                let roleResult = copyStringAttributeWithError(child, attribute: kAXRoleAttribute as CFString)
+                if isAXCommunicationAbortError(roleResult.error) {
+                    return ([], roleResult.error)
+                }
+                if roleResult.value == "AXRadioButton" {
+                    radioButtons.append(child)
+                }
+            }
+            tabElements = radioButtons
+        }
+
+        guard tabElements.count >= 2 else {
+            return ([], .success)
+        }
+
+        var rawTitles: [String] = []
+        rawTitles.reserveCapacity(tabElements.count)
+        for tabElement in tabElements {
+            applyMessagingTimeout(to: tabElement)
+            let titleResult = copyStringAttributeWithError(tabElement, attribute: kAXTitleAttribute as CFString)
+            if isAXCommunicationAbortError(titleResult.error) {
+                return ([], titleResult.error)
+            }
+            if let title = titleResult.value,
+               !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                rawTitles.append(title)
+                continue
+            }
+            // kAXTitleAttribute が空のアプリ向けに kAXDescriptionAttribute を補助参照する（後段で親タイトル一致を必須検証）
+            let descResult = copyStringAttributeWithError(tabElement, attribute: kAXDescriptionAttribute as CFString)
+            if isAXCommunicationAbortError(descResult.error) {
+                return ([], descResult.error)
+            }
+            if let desc = descResult.value,
+               !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                rawTitles.append(desc)
+                continue
+            }
+            // 一部アプリでタブボタン配下の AXStaticText にタイトルが格納される場合の軽量フォールバック
+            let tabChildrenResult = copyAXChildrenWithError(tabElement)
+            if isAXCommunicationAbortError(tabChildrenResult.error) {
+                return ([], tabChildrenResult.error)
+            }
+            if let tabChildren = tabChildrenResult.children {
+                for subChild in tabChildren.prefix(4) {
+                    applyMessagingTimeout(to: subChild)
+                    let subRoleResult = copyStringAttributeWithError(subChild, attribute: kAXRoleAttribute as CFString)
+                    if isAXCommunicationAbortError(subRoleResult.error) {
+                        return ([], subRoleResult.error)
+                    }
+                    guard subRoleResult.value == "AXStaticText" else { continue }
+                    let valueResult = copyStringAttributeWithError(subChild, attribute: kAXValueAttribute as CFString)
+                    if isAXCommunicationAbortError(valueResult.error) {
+                        return ([], valueResult.error)
+                    }
+                    if let text = valueResult.value,
+                       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        rawTitles.append(text)
+                        break
+                    }
+                }
+            }
+        }
+
+        let validated = WindowTabDeduplication.validateWindowTabTitles(
+            rawTitles,
+            windowTitle: windowTitle
+        )
+        return (validated, .success)
+    }
+
     /// 指定 AXUIElement の kAXChildrenAttribute 配列を読み取る
     /// - Parameter element: 親 AXUIElement
     /// - Returns: 子 AXUIElement 配列（取得失敗時は nil）
     private nonisolated static func copyAXChildren(_ element: AXUIElement) -> [AXUIElement]? {
+        copyAXChildrenWithError(element).children
+    }
+
+    /// 指定 AXUIElement の kAXChildrenAttribute 配列と AXError をあわせて読み取る
+    /// - Parameter element: 親 AXUIElement
+    /// - Returns: 子 AXUIElement 配列と AXError のタプル
+    private nonisolated static func copyAXChildrenWithError(
+        _ element: AXUIElement
+    ) -> (children: [AXUIElement]?, error: AXError) {
         var childrenRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success else {
-            return nil
-        }
-        return childrenRef as? [AXUIElement]
+        let status = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef)
+        guard status == .success else { return (nil, status) }
+        return (childrenRef as? [AXUIElement], status)
     }
 }

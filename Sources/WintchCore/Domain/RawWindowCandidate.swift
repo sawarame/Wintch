@@ -87,6 +87,9 @@ public struct RawWindowCandidate: Equatable, Sendable {
     /// 所有アプリケーションが Electron 製アプリケーションであるか
     public let isElectronApp: Bool
 
+    /// macOS 標準ウィンドウタブバー（AXTabGroup）から取得した同一ウィンドウ内の全タブタイトル一覧（重複含む、タブバー未検出時は空配列）
+    public let windowTabTitles: [String]
+
     /// 生のウィンドウ候補データを初期化する
     /// - Parameters:
     ///   - id: 一意識別子
@@ -109,6 +112,7 @@ public struct RawWindowCandidate: Equatable, Sendable {
     ///   - lastActivatedAt: 直近アクティブ日時
     ///   - zOrderIndex: システム上の重なり順
     ///   - isElectronApp: Electron 製アプリケーションかどうか（既定値 false）
+    ///   - windowTabTitles: ウィンドウタブバーから取得した全タブタイトル一覧（既定値 空配列）
     public init(
         id: String,
         cgWindowID: UInt32? = nil,
@@ -129,7 +133,8 @@ public struct RawWindowCandidate: Equatable, Sendable {
         isOnScreen: Bool? = nil,
         lastActivatedAt: Date? = nil,
         zOrderIndex: Int = 0,
-        isElectronApp: Bool = false
+        isElectronApp: Bool = false,
+        windowTabTitles: [String] = []
     ) {
         self.id = id
         self.cgWindowID = cgWindowID
@@ -151,5 +156,6 @@ public struct RawWindowCandidate: Equatable, Sendable {
         self.lastActivatedAt = lastActivatedAt
         self.zOrderIndex = zOrderIndex
         self.isElectronApp = isElectronApp
+        self.windowTabTitles = windowTabTitles
     }
 }
