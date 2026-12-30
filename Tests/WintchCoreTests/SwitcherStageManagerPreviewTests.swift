@@ -1396,4 +1396,92 @@ struct SwitcherStageManagerPreviewTests {
         #expect(windowService.skippedRestoreAfterPreviewWindows.map(\.id) == ["w-orig-remote"])
         #expect(windowService.endLivePreviewSuppressionCallCount >= 1)
     }
+
+    /// 既定のライブ前面表示デバウンス時間がドラムロールのスライド所要時間（160ms）より大きい 180ms であることを検証する
+    @Test("StageManagerPreviewPolicy.defaultPreviewDebounceDuration がドラムロール完了後の 180ms に設定されている")
+    func defaultPreviewDebounceDurationExceedsDrumRollSlideDuration() {
+        #expect(StageManagerPreviewPolicy.defaultPreviewDebounceDuration == .milliseconds(180))
+        let drumRollDuration = Duration.seconds(SwitcherStageManagerLayout.drumRollSlideDuration)
+        #expect(StageManagerPreviewPolicy.defaultPreviewDebounceDuration > drumRollDuration)
+    }
+
+    /// デバウンス有効時に直近前面化済みウィンドウへ戻った際、キー押下直後に同期再検証が走らずデバウンス完了後に非同期再検証されることを検証する
+    @Test("デバウンス有効時は直近前面化済みウィンドウ復帰時の再検証が同期実行されずデバウンス後に実行される")
+    @MainActor
+    func revisitLastLivePreviewedWindowDefersVerificationUntilDebounceCompletes() async {
+        let now = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            Self.makeCandidate(
+                id: "w-first",
+                cgWindowID: 1501,
+                pid: 600,
+                bundleIdentifier: "com.example.first",
+                appName: "FirstApp",
+                title: "First Window",
+                isOnScreen: true,
+                date: now.addingTimeInterval(20)
+            ),
+            Self.makeCandidate(
+                id: "w-second",
+                cgWindowID: 1502,
+                pid: 601,
+                bundleIdentifier: "com.example.second",
+                appName: "SecondApp",
+                title: "Second Window",
+                isOnScreen: true,
+                date: now.addingTimeInterval(10)
+            )
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .list,
+            isNormalSwitcherGroupedByApp: false,
+            stageManagerPreviewDebounceDuration: .milliseconds(50),
+            normalPanelPresentationDelay: .zero
+        )
+
+        // 起動時点では初期選択 w-second へのデバウンス待機中（同期再検証・前面化はまだ走らない）
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.selectedIndex == 1)
+        #expect(windowService.verifyWindowForLivePreviewCallCount == 0)
+
+        // 起動直前の最前面ウィンドウ（lastLivePreviewedWindowID == w-first）へ戻った直後は
+        // キー押下ハンドラ内で同期再検証が走らないこと
+        viewModel.moveSelection(.up)
+        #expect(viewModel.selectedIndex == 0)
+        #expect(windowService.verifyWindowForLivePreviewCallCount == 0)
+
+        // デバウンス満了前に別候補へ移動した場合は、w-first の再検証タスクがキャンセルされて実行されないこと
+        viewModel.moveSelection(.down)
+        #expect(viewModel.selectedIndex == 1)
+        #expect(windowService.verifyWindowForLivePreviewCallCount == 0)
+
+        // 再び w-first へ戻してデバウンス満了まで待つと、初めて非同期で再検証が 1 回だけ実行されること
+        viewModel.moveSelection(.up)
+        #expect(windowService.verifyWindowForLivePreviewCallCount == 0)
+        await Self.waitUntil { windowService.verifyWindowForLivePreviewCallCount == 1 }
+        #expect(windowService.verifyWindowForLivePreviewCallCount == 1)
+        // w-first はすでに最前面済みのため不要な重複前面化は行われないこと
+        #expect(windowService.previewedWindows.isEmpty)
+
+        // 続いて再検証で別スペース退避と判定されるケースでも、デバウンス後に状態同期されること
+        windowService.stubbedLivePreviewVerificationResults["w-first"] = .blocked(
+            updatedIsOnScreen: false,
+            updatedIsMinimized: nil
+        )
+        viewModel.moveSelection(.down)
+        viewModel.moveSelection(.up)
+        #expect(viewModel.displayedResults[0].entry.isOnScreen == true)
+        await Self.waitUntil { windowService.verifyWindowForLivePreviewCallCount == 2 }
+        #expect(windowService.verifyWindowForLivePreviewCallCount == 2)
+        #expect(viewModel.displayedResults[0].entry.isOnScreen == false)
+    }
 }

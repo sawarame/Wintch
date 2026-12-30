@@ -497,7 +497,7 @@ public final class SwitcherViewModel {
     ///   - focusCaptureDebounceDuration: フォーカス遷移契機キャプチャ実行前のデバウンス待機時間（既定値は 300ms）
     ///   - spaceChangeCaptureCooldownDuration: スペース切替後（視覚効果あり／視差効果を減らす ON 共通）にフォーカス遷移キャプチャを待機するクールダウン時間（既定値は 600ms）
     ///   - partialClipRetryDelay: パネル表示中・フォーカス遷移時の異常フレーム検知に対する 1 回限定リトライ待機時間（既定値は 380ms）
-    ///   - stageManagerPreviewDebounceDuration: ステージマネージャ型のライブ前面表示発動前デバウンス時間（既定値は 100ms）
+    ///   - stageManagerPreviewDebounceDuration: ステージマネージャ型のライブ前面表示発動前デバウンス時間（既定値は 180ms）
     ///   - normalPanelPresentationDelay: 通常スイッチャー起動後にパネルの実表示を開始するまでの遅延時間（既定値は 120ms）
     public init(
         windowService: any WindowServicing,
@@ -3031,25 +3031,8 @@ public final class SwitcherViewModel {
                 return
             }
 
-            // 直近の前面化済みウィンドウへ戻った場合でも、別スペース退避や最小化をリアルタイム再検証してからスキップを確定する
-            if lastLivePreviewedWindowID == entry.id {
-                let verification = windowService.verifyWindowForLivePreview(entry)
-                switch verification {
-                case .eligible:
-                    return
-                case let .blocked(updatedIsOnScreen, updatedIsMinimized):
-                    updateEntryVisibility(
-                        for: selectedResult,
-                        updatedIsOnScreen: updatedIsOnScreen,
-                        updatedIsMinimized: updatedIsMinimized
-                    )
-                    lastLivePreviewedWindowID = nil
-                    return
-                }
-            }
-
             if stageManagerPreviewDebounceDuration <= .zero {
-                performLivePreview(for: selectedResult)
+                performOrVerifyLivePreview(for: selectedResult)
                 return
             }
 
@@ -3082,10 +3065,36 @@ public final class SwitcherViewModel {
                     selectedWindowResult: latestResult
                 )
                 if case .liveBringToFront = latestAction {
-                    self.performLivePreview(for: latestResult)
+                    self.performOrVerifyLivePreview(for: latestResult)
                 }
             }
         }
+    }
+
+    /// 直近の前面化済みウィンドウへ戻った場合はリアルタイム再検証のみを行い、
+    /// それ以外の場合は公開 API によるライブ前面表示を実行する
+    /// - Parameter result: 検証またはライブ前面表示の対象となるウィンドウ検索結果
+    private func performOrVerifyLivePreview(for result: WindowSearchResult) {
+        let entry = result.entry
+
+        // 直近の前面化済みウィンドウへ戻った場合でも、別スペース退避や最小化をリアルタイム再検証してからスキップを確定する
+        if lastLivePreviewedWindowID == entry.id {
+            let verification = windowService.verifyWindowForLivePreview(entry)
+            switch verification {
+            case .eligible:
+                return
+            case let .blocked(updatedIsOnScreen, updatedIsMinimized):
+                updateEntryVisibility(
+                    for: result,
+                    updatedIsOnScreen: updatedIsOnScreen,
+                    updatedIsMinimized: updatedIsMinimized
+                )
+                lastLivePreviewedWindowID = nil
+                return
+            }
+        }
+
+        performLivePreview(for: result)
     }
 
     /// 公開 API のみを用いて対象ウィンドウが現在操作スペース上に実表示中かを実行直前に再検証し、

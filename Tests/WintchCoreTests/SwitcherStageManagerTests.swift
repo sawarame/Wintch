@@ -4580,6 +4580,117 @@ struct SwitcherStageManagerTests {
         launcherHost.layoutSubtreeIfNeeded()
         #expect(launcherHost.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
     }
+
+    /// 端遷移エフェクトが `.none` のカードでは実効進捗が常に 1.0 へ固定され、
+    /// `.exiting` / `.entering` の端遷移カードでのみ生進捗が透過されることを検証する
+    @Test("ドラムロール端遷移モディファイアの実効進捗が .none カードで定数 1.0 に固定される")
+    @MainActor
+    func effectiveDrumRollEdgeTransitionProgressLocksNoneRoleToOne() {
+        #expect(
+            SwitcherStageManagerView.effectiveDrumRollEdgeTransitionProgress(
+                rawProgress: 0.0,
+                effect: .none
+            ) == 1.0
+        )
+        #expect(
+            SwitcherStageManagerView.effectiveDrumRollEdgeTransitionProgress(
+                rawProgress: 0.35,
+                effect: .none
+            ) == 1.0
+        )
+
+        let exitingEffect = SwitcherStageManagerDrumRollCardEdgeEffect(
+            role: .exiting,
+            usesOpacityFade: true,
+            scaleIntensity: 1.0
+        )
+        let enteringEffect = SwitcherStageManagerDrumRollCardEdgeEffect(
+            role: .entering,
+            usesOpacityFade: false,
+            scaleIntensity: 0.8
+        )
+        #expect(
+            SwitcherStageManagerView.effectiveDrumRollEdgeTransitionProgress(
+                rawProgress: 0.25,
+                effect: exitingEffect
+            ) == 0.25
+        )
+        #expect(
+            SwitcherStageManagerView.effectiveDrumRollEdgeTransitionProgress(
+                rawProgress: 0.75,
+                effect: enteringEffect
+            ) == 0.75
+        )
+    }
+
+    /// GPU 合成（.drawingGroup）適用後のサムネイルカード・終了処理中スピナー付きカード・スケルトンカードがいずれも安全にレイアウト計測できることを検証する
+    @Test("StageManagerWindowCardView がサムネイル・終了スピナー・スケルトン各状態で正常にレイアウト描画される")
+    @MainActor
+    func stageManagerCardDrawingGroupAndClosingOverlayLayoutSafely() {
+        let entry = WindowEntry(
+            id: "w-gpu-card",
+            cgWindowID: 9901,
+            pid: 900,
+            applicationName: "Safari",
+            windowTitle: "GPU Rendered Window"
+        )
+        let result = WindowSearchResult(entry: entry)
+        let thumbnail = NSImage(size: CGSize(width: 320, height: 200))
+
+        // 通常サムネイルカード（.drawingGroup 適用パス）
+        let thumbnailCard = StageManagerWindowCardView(
+            result: result,
+            thumbnail: thumbnail,
+            icon: NSImage(size: CGSize(width: 32, height: 32)),
+            badgeLabel: "3",
+            isSelected: true,
+            isHovered: false,
+            isClosing: false,
+            showsAppNameHighlight: false,
+            titleTruncationMode: .middle,
+            language: .japanese,
+            onHoverChanged: { _ in }
+        )
+        let thumbnailHost = NSHostingView(rootView: thumbnailCard)
+        thumbnailHost.layoutSubtreeIfNeeded()
+        #expect(thumbnailHost.fittingSize.height == SwitcherStageManagerLayout.cardBodyHeight)
+
+        // 終了処理中スピナー付きサムネイルカード（closingOverlay が .drawingGroup の外側で描画されるパス）
+        let closingCard = StageManagerWindowCardView(
+            result: result,
+            thumbnail: thumbnail,
+            icon: NSImage(size: CGSize(width: 32, height: 32)),
+            badgeLabel: nil,
+            isSelected: true,
+            isHovered: false,
+            isClosing: true,
+            showsAppNameHighlight: false,
+            titleTruncationMode: .middle,
+            language: .japanese,
+            onHoverChanged: { _ in }
+        )
+        let closingHost = NSHostingView(rootView: closingCard)
+        closingHost.layoutSubtreeIfNeeded()
+        #expect(closingHost.fittingSize.height == SwitcherStageManagerLayout.cardBodyHeight)
+
+        // サムネイル未取得時のスケルトンカード（.ultraThinMaterial を含み .drawingGroup 非適用パス）
+        let skeletonCard = StageManagerWindowCardView(
+            result: result,
+            thumbnail: nil,
+            icon: nil,
+            badgeLabel: nil,
+            isSelected: false,
+            isHovered: true,
+            isClosing: false,
+            showsAppNameHighlight: false,
+            titleTruncationMode: .tail,
+            language: .japanese,
+            onHoverChanged: { _ in }
+        )
+        let skeletonHost = NSHostingView(rootView: skeletonCard)
+        skeletonHost.layoutSubtreeIfNeeded()
+        #expect(skeletonHost.fittingSize.height == SwitcherStageManagerLayout.cardBodyHeight)
+    }
 }
 
 private extension ProjectionTransform {

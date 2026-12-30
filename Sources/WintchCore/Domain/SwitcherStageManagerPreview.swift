@@ -25,8 +25,8 @@ public enum StageManagerPreviewPolicy {
     /// 全キャプチャ使用表示形式（キャプチャ表示型・ステージマネージャ型）共通の上限ピクセルサイズ
     public static let standardCaptureMaxPixelSize = CGSize(width: 432, height: 270)
 
-    /// 瞬時切り替えや連続移動時のチラつきを防ぐためのライブ前面表示デバウンス時間（既定値 100ms）
-    public static let defaultPreviewDebounceDuration: Duration = .milliseconds(100)
+    /// 瞬時切り替えや連続移動時のチラつき、およびドラムロール移動中（160ms）の割り込みを防ぐためのライブ前面表示デバウンス時間（既定値 180ms）
+    public static let defaultPreviewDebounceDuration: Duration = .milliseconds(180)
 
     /// 指定ウィンドウが現在操作スペース（別ディスプレイ含む）で実表示中かどうかを判定する
     /// - Parameter entry: 判定対象のウィンドウ項目

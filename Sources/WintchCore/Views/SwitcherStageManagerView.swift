@@ -158,7 +158,9 @@ public struct SwitcherStageManagerView: View {
 
     /// 縦配置（左・右）用の本体コンテナ
     private var verticalBodyContent: some View {
-        VStack(spacing: 8) {
+        let resolvedDrumRollLayout: SwitcherStageManagerDrumRollLayout? =
+            (usesDrumRollLayout && viewModel.emptyState == nil) ? drumRollLayout : nil
+        return VStack(spacing: 8) {
             if viewModel.mode == .launcher {
                 searchHeaderView
                     .padding(.leading, verticalLeadingPadding)
@@ -179,15 +181,15 @@ public struct SwitcherStageManagerView: View {
                     .padding(.leading, verticalLeadingPadding)
                     .padding(.trailing, verticalTrailingPadding)
                     .padding(.bottom, 16)
-            } else if usesDrumRollLayout {
-                drumRollStageView
+            } else if let resolvedDrumRollLayout {
+                drumRollStageView(layout: resolvedDrumRollLayout)
             } else {
                 stageScrollView
             }
         }
         .frame(width: panelWidth)
         .background {
-            let geometry = backdropGeometry
+            let geometry = backdropGeometry(for: resolvedDrumRollLayout)
             stageBackdropGradient
                 .padding(.top, geometry.topInset)
                 .padding(.bottom, geometry.bottomInset)
@@ -204,7 +206,9 @@ public struct SwitcherStageManagerView: View {
     /// 上配置は「上端密着カード列 → 下側検索バー＆起動候補縦リスト」、下配置は「上側起動候補縦リスト＆検索バー → 下端密着カード列」で画面端へ常にカード列を密着させる
     /// 背面グラデーションはカード帯のみへ適用し、検索バーやアプリ起動候補の開閉時に背景が引き伸ばされてガタつくのを防ぐ
     private var horizontalBodyContent: some View {
-        let hasWindowBand = viewModel.emptyState == nil && (usesDrumRollLayout || !sections.isEmpty)
+        let resolvedDrumRollLayout: SwitcherStageManagerDrumRollLayout? =
+            (usesDrumRollLayout && viewModel.emptyState == nil) ? drumRollLayout : nil
+        let hasWindowBand = viewModel.emptyState == nil && (resolvedDrumRollLayout != nil || !sections.isEmpty)
         return VStack(spacing: 8) {
             if position == .bottom {
                 horizontalAuxiliaryControls(hasWindowBand: hasWindowBand)
@@ -212,14 +216,14 @@ public struct SwitcherStageManagerView: View {
 
             if hasWindowBand {
                 Group {
-                    if usesDrumRollLayout {
-                        horizontalDrumRollStageView
+                    if let resolvedDrumRollLayout {
+                        horizontalDrumRollStageView(layout: resolvedDrumRollLayout)
                     } else {
                         horizontalStageScrollView
                     }
                 }
                 .background {
-                    let geometry = backdropGeometry
+                    let geometry = backdropGeometry(for: resolvedDrumRollLayout)
                     stageBackdropGradient
                         .padding(.leading, geometry.topInset)
                         .padding(.trailing, geometry.bottomInset)
@@ -500,6 +504,8 @@ public struct SwitcherStageManagerView: View {
                 endPoint: maskPoints.end
             )
         }
+        // 二重グラデーションマスクの合成結果を GPU（Metal）テクスチャへ事前合成してフレームごとの負荷を抑える
+        .drawingGroup()
         .allowsHitTesting(false)
     }
 
@@ -585,11 +591,22 @@ public struct SwitcherStageManagerView: View {
     /// 現在の表示モード・候補構成に応じた背面薄い灰色グラデーションの描画範囲（上下インセット）
     /// 通常スイッチャーのドラムロール表示時はカード列の上下端＋均等余白へフィットさせ、ランチャー・空状態時はパネル全面とする
     internal var backdropGeometry: SwitcherStageManagerBackdropGeometry {
-        guard usesDrumRollLayout, viewModel.emptyState == nil else {
+        backdropGeometry(
+            for: (usesDrumRollLayout && viewModel.emptyState == nil) ? drumRollLayout : nil
+        )
+    }
+
+    /// 計算済みのドラムロールレイアウトから背面薄い灰色グラデーションの描画範囲を算出する
+    /// - Parameter resolvedDrumRollLayout: 1 回の body 評価内で事前算出したドラムロールレイアウト（非ドラムロール・空状態時は nil）
+    /// - Returns: 背面グラデーションの上下／左右インセット
+    private func backdropGeometry(
+        for resolvedDrumRollLayout: SwitcherStageManagerDrumRollLayout?
+    ) -> SwitcherStageManagerBackdropGeometry {
+        guard let resolvedDrumRollLayout else {
             return .full()
         }
         return SwitcherStageManagerLayout.drumRollBackdropGeometry(
-            for: drumRollLayout,
+            for: resolvedDrumRollLayout,
             hasPermissionBanner: position.isVertical && showsScreenRecordingPermissionBanner
         )
     }
@@ -635,8 +652,8 @@ public struct SwitcherStageManagerView: View {
 
     /// 通常スイッチャー用の選択カード中央固定・無限ループ（ドラムロール）ビュー
     /// マウスホイールによる手動スクロールを無効化し、キー移動時にキャプチャ列全体の上下スライドと対称ソフトフェード・奥行き縮小ロールを行う
-    private var drumRollStageView: some View {
-        let layout = drumRollLayout
+    /// - Parameter layout: 現在の表示状態から 1 回のみ算出されたドラムロールレイアウト
+    private func drumRollStageView(layout: SwitcherStageManagerDrumRollLayout) -> some View {
         let fadeGeometry = SwitcherStageManagerLayout.drumRollFadeGeometry(for: layout)
         let activeTransition = activeDrumRollTransition
         let currentSlideOffset = activeDrumRollSlideOffsetY
@@ -781,8 +798,8 @@ public struct SwitcherStageManagerView: View {
     }
 
     /// 通常スイッチャー用（上・下配置）の選択カード水平中央固定・無限ループ（横向きドラムロール）ビュー
-    private var horizontalDrumRollStageView: some View {
-        let layout = drumRollLayout
+    /// - Parameter layout: 現在の表示状態から 1 回のみ算出されたドラムロールレイアウト
+    private func horizontalDrumRollStageView(layout: SwitcherStageManagerDrumRollLayout) -> some View {
         let fadeGeometry = SwitcherStageManagerLayout.drumRollFadeGeometry(for: layout)
         let activeTransition = activeDrumRollTransition
         let currentSlideOffset = activeDrumRollSlideOffsetY
@@ -2068,11 +2085,16 @@ public struct SwitcherStageManagerView: View {
                 viewModel.updateHoveredWindow(id: item.result.entry.id, isHovered: hovering)
             }
         )
+        let effectiveEdgeEffect = isHiddenForCompositeLayer ? .none : edgeEffect
+        let edgeTransitionProgress = Self.effectiveDrumRollEdgeTransitionProgress(
+            rawProgress: viewModel.drumRollTransitionProgress,
+            effect: effectiveEdgeEffect
+        )
         let card = baseCard
             .modifier(
                 StageManagerDrumRollEdgeTransitionModifier(
-                    progress: viewModel.drumRollTransitionProgress,
-                    effect: isHiddenForCompositeLayer ? .none : edgeEffect,
+                    progress: edgeTransitionProgress,
+                    effect: effectiveEdgeEffect,
                     reduceMotion: reduceMotion,
                     position: position
                 )
@@ -2089,6 +2111,19 @@ public struct SwitcherStageManagerView: View {
                     viewModel.selectAndActivate(at: item.index)
                 }
         }
+    }
+
+    /// 端遷移エフェクトが不要（`.none`）なカードで不要な毎フレーム `Animatable` 補間を避けるため、
+    /// モディファイアへ渡す実効進捗値を解決する
+    /// - Parameters:
+    ///   - rawProgress: ViewModel が保持する現在のドラムロール遷移進捗（0.0〜1.0）
+    ///   - effect: 対象カードへ適用する端遷移エフェクト
+    /// - Returns: `.none` の場合は定数 `1.0`、端遷移対象カードの場合は `rawProgress`
+    internal static func effectiveDrumRollEdgeTransitionProgress(
+        rawProgress: Double,
+        effect: SwitcherStageManagerDrumRollCardEdgeEffect
+    ) -> Double {
+        effect.role == .none ? 1.0 : rawProgress
     }
 
     /// ランチャーのアプリ起動候補セクション見出し
@@ -2830,7 +2865,7 @@ internal struct StageManagerOverlayAppIconView: View {
             if let icon {
                 Image(nsImage: icon)
                     .resizable()
-                    .interpolation(.high)
+                    .interpolation(.medium)
                     .frame(width: iconSize, height: iconSize)
             } else {
                 ZStack {
@@ -3129,18 +3164,24 @@ internal struct StageManagerWindowCardView: View {
                 maxWidth: maxPreviewWidth,
                 maxHeight: SwitcherStageManagerLayout.previewHeight
             )
-            // 元画像比率と完全一致する実描画サイズへ角丸クリップ・枠線・クローズオーバーレイを適用し、縦長ウィンドウでも枠が右へはみ出さないようにする
+            // 元画像比率と完全一致する実描画サイズへ角丸クリップ・枠線オーバーレイを適用し、
+            // GPU（Metal）テクスチャへ事前合成してから 3D 射影へ渡すことで毎フレームの描画負荷を軽減する
+            // （AppKit スピナーを含む closingOverlay は .drawingGroup() の外側へ配置して描画崩れを防ぐ）
             Image(nsImage: thumbnail)
                 .resizable()
-                .interpolation(.high)
+                .interpolation(.medium)
                 .frame(width: fittedSize.width, height: fittedSize.height)
-                .overlay { closingOverlay }
                 .clipShape(shape)
                 .overlay {
                     // 枠線の選択・ホバー変化のみを 3D 射影エフェクトの内側で独立アニメーションさせる
                     thumbnailBorderOverlay(shape: shape)
                         .animation(selectionHighlightAnimation, value: isSelected)
                         .animation(hoverHighlightAnimation, value: isHovered)
+                }
+                .drawingGroup()
+                .overlay {
+                    closingOverlay
+                        .clipShape(shape)
                 }
         } else {
             ZStack {
