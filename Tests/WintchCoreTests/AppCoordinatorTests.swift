@@ -472,6 +472,10 @@ struct AppCoordinatorTests {
             settingsWindow.contentViewController as? SettingsSplitViewController
         )
 
+        // 初回レイアウト時の実サイドバー右端位置（macOS 14/15 は 170pt、macOS 26 は浮遊サイドバー外側マージンを含む）を基準値とし、
+        // 全サイズ・タブ・言語・外観切替を通じて幅が変動しないことを検証する
+        var baselineSidebarMaxX: CGFloat?
+
         /// 指定状態でウィンドウを再レイアウトし、右ペインヘッダ背景帯および水平セパレータの左端が
         /// サイドバー縦区切り線（右ペイン左端）と厳密に一致することを検証する
         /// - Parameter context: 検証中の状態説明
@@ -493,9 +497,24 @@ struct AppCoordinatorTests {
                 to: nil
             )
 
-            // サイドバー幅 170pt および右ペイン左端の縦区切り線との連続性を確認する
+            // サイドバー固定幅制約（170pt）および実幅の不変性・右ペイン左端の縦区切り線との連続性を確認する
+            // （macOS 26 では浮遊角丸サイドバーの外側マージンが OS 側で加算されるため下限・上限と不変性で検証する）
+            #expect(
+                splitViewController.sidebarSplitViewItem.minimumThickness == SettingsView.sidebarWidth,
+                Comment(rawValue: context)
+            )
+            #expect(
+                splitViewController.sidebarSplitViewItem.maximumThickness == SettingsView.sidebarWidth,
+                Comment(rawValue: context)
+            )
             #expect(sidebarFrame.minX == 0, Comment(rawValue: context))
-            #expect(sidebarFrame.maxX == SettingsView.sidebarWidth, Comment(rawValue: context))
+            #expect(sidebarFrame.maxX >= SettingsView.sidebarWidth, Comment(rawValue: context))
+            #expect(sidebarFrame.maxX <= SettingsView.sidebarWidth + 16, Comment(rawValue: context))
+            if let expectedSidebarMaxX = baselineSidebarMaxX {
+                #expect(sidebarFrame.maxX == expectedSidebarMaxX, Comment(rawValue: context))
+            } else {
+                baselineSidebarMaxX = sidebarFrame.maxX
+            }
             let expectedDetailMinXWithDivider = sidebarFrame.maxX + splitViewController.splitView.dividerThickness
             #expect(
                 detailFrame.minX == expectedDetailMinXWithDivider || detailFrame.minX == sidebarFrame.maxX,

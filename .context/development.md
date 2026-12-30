@@ -80,10 +80,11 @@ open .build/Wintch_dev.app
 アプリバージョンはリポジトリルートの [`VERSION`](../VERSION) ファイルでセマンティックバージョニング（`MAJOR.MINOR.PATCH` または `MAJOR.MINOR.PATCH-<prerelease>`）により一元管理しています。
 
 1. 機能追加や修正の反映後、[`VERSION`](../VERSION) を更新して `main` ブランチへプッシュする（または手動で `v<VERSION>` タグを作成・プッシュする）。
-2. [`.github/workflows/release.yml`](../.github/workflows/release.yml) が自動で以下を実行する。
-   - `VERSION` の SemVer 形式検証・タグ重複／整合性チェック
-   - `macos-15` ランナー上での `swift test` 実行
+2. [`.github/workflows/release.yml`](../.github/workflows/release.yml) が単一ジョブ構成（既定ランナー `macos-26`、`timeout-minutes: 60`）で以下を一貫実行する。
+   - `VERSION` の SemVer 形式検証・タグ重複／整合性チェック（`workflow_dispatch` で既存タグを再利用する場合は該当タグのコミットへ切り替え）
+   - 必須 GitHub Secrets の検証および `swift test --no-parallel` 実行
    - `v<VERSION>` タグの自動作成（`main` push 時）
    - Universal Binary ビルド、Developer ID 署名（Hardened Runtime）、Apple 公証（`notarytool`）・Staple
    - `ditto` による `Wintch-v<VERSION>.zip` 生成、`scripts/build-dmg.sh` による `Wintch-v<VERSION>.dmg`（`Wintch.app` + `/Applications` シンボリックリンク）生成・署名・Apple 公証・Staple、および ZIP／DMG 双方を添付した GitHub Release 公開（プレリリース識別子付きの場合は Prerelease 扱い）
    - 安定版リリース時のみ `Wintch-v<VERSION>.zip` の SHA256 を用いた `sawarame/homebrew-tap` の Homebrew Cask 自動更新 PR／コミット作成
+3. GitHub ホスト型 macOS ランナーが混雑して待機時間が長引く場合は、GitHub Actions の **Release** ワークフローを手動実行（`workflow_dispatch`）し、`runner` 入力から `macos-26` / `macos-26-intel` / `macos-15` / `macos-15-intel` のいずれかを選択して別プールで実行できる（Intel ランナー選択時も `--universal` により `arm64` + `x86_64` の Universal Binary を生成する）。

@@ -12,22 +12,32 @@ on:
     types:
       - published
   workflow_dispatch:
+    inputs:
+      runner:
+        description: '実行に使用する macOS ランナー（混雑時の回避先選択用）'
+        required: false
+        default: 'macos-26'
+        type: choice
+        options:
+          - macos-26
+          - macos-26-intel
+          - macos-15
+          - macos-15-intel
 
 permissions:
   contents: write
 
 jobs:
-  prepare:
-    name: Validate Version, Test, and Tag
-    runs-on: macos-15
-    outputs:
-      version: ${{ steps.resolve.outputs.version }}
-      tag_name: ${{ steps.resolve.outputs.tag_name }}
-      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
-      target_sha: ${{ steps.resolve.outputs.target_sha }}
+  release:
+    name: Validate, Test, Build, Notarize, and Publish Release
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 60
+    concurrency:
+      group: release
+      cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -54,6 +64,8 @@ jobs:
           TARGET_VERSION="${FILE_VERSION}"
           TAG_NAME="v${FILE_VERSION}"
           SHOULD_CREATE_TAG="false"
+          SHOULD_CHECKOUT_TAG="false"
+          TARGET_SHA="$(git rev-parse HEAD)"
 
           if [ "${EVENT_NAME}" = "release" ]; then
             TAG_NAME="${{ github.event.release.tag_name }}"
@@ -87,6 +99,8 @@ jobs:
                 exit 1
               fi
               echo "既存タグ ${TAG_NAME} を使用してリリース処理を継続します。"
+              SHOULD_CHECKOUT_TAG="true"
+              TARGET_SHA="$(git rev-parse "refs/tags/${TAG_NAME}^{commit}")"
             else
               SHOULD_CREATE_TAG="true"
             fi
@@ -101,34 +115,16 @@ jobs:
           echo "tag_name=${TAG_NAME}" >> "${GITHUB_OUTPUT}"
           echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
           echo "should_create_tag=${SHOULD_CREATE_TAG}" >> "${GITHUB_OUTPUT}"
-          echo "target_sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+          echo "should_checkout_tag=${SHOULD_CHECKOUT_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "target_sha=${TARGET_SHA}" >> "${GITHUB_OUTPUT}"
 
-      - name: Run unit tests
-        run: swift test --no-parallel
-
-      - name: Create and push tag
-        if: steps.resolve.outputs.should_create_tag == 'true'
+      - name: Checkout existing tag commit
+        if: steps.resolve.outputs.should_checkout_tag == 'true'
         run: |
           set -euo pipefail
           TAG_NAME="${{ steps.resolve.outputs.tag_name }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
-          git push origin "refs/tags/${TAG_NAME}"
-
-  release:
-    name: Build, Notarize, and Publish Release
-    needs: prepare
-    runs-on: macos-15
-    concurrency:
-      group: release-${{ needs.prepare.outputs.tag_name }}
-      cancel-in-progress: false
-    steps:
-      - name: Checkout tagged commit
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.tag_name }}
-          fetch-depth: 0
+          echo "既存タグ ${TAG_NAME} のコミットへ切り替えます。"
+          git checkout --detach "refs/tags/${TAG_NAME}"
 
       - name: Validate required secrets
         env:
@@ -146,10 +142,23 @@ jobs:
               exit 1
             fi
           done
-          if [ "${{ needs.prepare.outputs.is_prerelease }}" != "true" ] && [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
+          if [ "${{ steps.resolve.outputs.is_prerelease }}" != "true" ] && [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
             echo "::error::安定版リリースには HOMEBREW_TAP_TOKEN が必要です。"
             exit 1
           fi
+
+      - name: Run unit tests
+        run: swift test --no-parallel
+
+      - name: Create and push tag
+        if: steps.resolve.outputs.should_create_tag == 'true'
+        run: |
+          set -euo pipefail
+          TAG_NAME="${{ steps.resolve.outputs.tag_name }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG_NAME}" -m "Release ${TAG_NAME}"
+          git push origin "refs/tags/${TAG_NAME}"
 
       - name: Import Developer ID certificate
         env:
@@ -182,7 +191,7 @@ jobs:
       - name: Verify bundle metadata and architectures
         run: |
           set -euo pipefail
-          EXPECTED_VERSION="${{ needs.prepare.outputs.version }}"
+          EXPECTED_VERSION="${{ steps.resolve.outputs.version }}"
           ACTUAL_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ./.build/Wintch.app/Contents/Info.plist)"
           if [ "${ACTUAL_VERSION}" != "${EXPECTED_VERSION}" ]; then
             echo "::error::Info.plist のバージョン (${ACTUAL_VERSION}) が期待値 (${EXPECTED_VERSION}) と一致しません。"
@@ -205,7 +214,7 @@ jobs:
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
           set -euo pipefail
-          TAG_NAME="${{ needs.prepare.outputs.tag_name }}"
+          TAG_NAME="${{ steps.resolve.outputs.tag_name }}"
           NOTARIZE_ZIP="./.build/Wintch-notarize.zip"
           FINAL_ZIP="./.build/Wintch-${TAG_NAME}.zip"
           FINAL_DMG="./.build/Wintch-${TAG_NAME}.dmg"
@@ -297,7 +306,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG_NAME="${{ needs.prepare.outputs.tag_name }}"
+          TAG_NAME="${{ steps.resolve.outputs.tag_name }}"
           ZIP_PATH="./.build/Wintch-${TAG_NAME}.zip"
           DMG_PATH="./.build/Wintch-${TAG_NAME}.dmg"
 
@@ -308,22 +317,22 @@ jobs:
               "${TAG_NAME}"
               "${ZIP_PATH}"
               "${DMG_PATH}"
-              --target "${{ needs.prepare.outputs.target_sha }}"
+              --target "${{ steps.resolve.outputs.target_sha }}"
               --title "Wintch ${TAG_NAME}"
               --generate-notes
             )
-            if [ "${{ needs.prepare.outputs.is_prerelease }}" = "true" ]; then
+            if [ "${{ steps.resolve.outputs.is_prerelease }}" = "true" ]; then
               CREATE_ARGS+=(--prerelease)
             fi
             gh release create "${CREATE_ARGS[@]}"
           fi
 
       - name: Update Homebrew Tap Cask
-        if: needs.prepare.outputs.is_prerelease != 'true'
+        if: steps.resolve.outputs.is_prerelease != 'true'
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAP_OWNER: ${{ github.repository_owner }}
-          VERSION: ${{ needs.prepare.outputs.version }}
+          VERSION: ${{ steps.resolve.outputs.version }}
           SHA256: ${{ steps.package.outputs.sha256 }}
         run: |
           set -euo pipefail
