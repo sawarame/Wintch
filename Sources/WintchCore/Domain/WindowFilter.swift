@@ -168,14 +168,20 @@ public enum WindowFilter {
             prefiltered.append(candidate)
         }
 
-        // 2. 単一ウィンドウ構成アプリが AX 未捕捉（!hasAXInfo のみ）の場合、PID ごとに最良の代表 1 件へ絞る
-        let singleWindowBestCGIndexByPID = selectBestSingleWindowCGIndices(in: prefiltered)
+        // 2. macOS 標準ウィンドウタブ（AXTabGroup）の情報に基づき、座標ズレや最大化時も含めて非アクティブ裏タブを統合除外する
+        let suppressedTabIndices = WindowTabDeduplication.suppressedInactiveTabIndices(in: prefiltered)
+        let afterTabDeduplication = prefiltered.indices.compactMap { index in
+            suppressedTabIndices.contains(index) ? nil : prefiltered[index]
+        }
 
-        // 3. 同一 PID・非ディスプレイ占有級の同一矩形候補（Finder の複数タブや二重生成 CGWindow）を統合する
+        // 3. 単一ウィンドウ構成アプリが AX 未捕捉（!hasAXInfo のみ）の場合、PID ごとに最良の代表 1 件へ絞る
+        let singleWindowBestCGIndexByPID = selectBestSingleWindowCGIndices(in: afterTabDeduplication)
+
+        // 4. 同一 PID・非ディスプレイ占有級の同一矩形候補（未スキャンの別スペース複数タブや二重生成 CGWindow）を統合する
         var keptIndices: [Int] = []
-        keptIndices.reserveCapacity(prefiltered.count)
+        keptIndices.reserveCapacity(afterTabDeduplication.count)
 
-        for (index, candidate) in prefiltered.enumerated() {
+        for (index, candidate) in afterTabDeduplication.enumerated() {
             // 単一ウィンドウ構成アプリの !hasAXInfo 候補は代表 1 件のみ許可する
             if !candidate.hasAXInfo,
                AppWindowProfileRegistry.profile(
@@ -194,7 +200,7 @@ public enum WindowFilter {
 
             // 同じスペースに同時表示中の独立ウィンドウや未照合の別 AX ウィンドウ同士は重複統合しない
             if let existingPos = keptIndices.firstIndex(where: { keptIdx in
-                let existing = prefiltered[keptIdx]
+                let existing = afterTabDeduplication[keptIdx]
                 guard existing.pid == candidate.pid,
                       !isDisplaySpanningBounds(existing.bounds, screenBounds: screenBounds),
                       areBoundsNearlyEqual(existing.bounds, candidate.bounds) else {
@@ -212,7 +218,7 @@ public enum WindowFilter {
                 return true
             }) {
                 let existingIdx = keptIndices[existingPos]
-                let existing = prefiltered[existingIdx]
+                let existing = afterTabDeduplication[existingIdx]
                 if isHigherPriorityRepresentative(candidate, than: existing) {
                     keptIndices[existingPos] = index
                 }
@@ -222,7 +228,7 @@ public enum WindowFilter {
             keptIndices.append(index)
         }
 
-        return keptIndices.sorted().map { makeEntry(from: prefiltered[$0]) }
+        return keptIndices.sorted().map { makeEntry(from: afterTabDeduplication[$0]) }
     }
 
     /// ウィンドウ項目が現在の操作スペース上に実表示中かどうかを判定する

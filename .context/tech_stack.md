@@ -117,6 +117,7 @@ OS 依存 API の漏洩防止とユニットテスト容易性を両立するた
 │       │   ├── WindowSearchEngine.swift         # ウィンドウ候補のファジー検索・スコア/MRU ソート
 │       │   ├── WindowSearchResult.swift         # ウィンドウ検索結果・ハイライト範囲モデル
 │       │   ├── WindowSorter.swift               # MRU 記録・Z オーダー併用ソートおよび起動時最前面ウィンドウ整合補正ロジック
+│       │   ├── WindowTabDeduplication.swift     # macOS 標準ウィンドウタブ（AXTabGroup）に基づく非アクティブ裏タブ判定・統合ロジック
 │       │   └── WindowTitleTruncationMode.swift  # 長いウィンドウタイトルの省略位置設定（途中省略 / 末尾省略）
 │       ├── Services/
 │       │   ├── Protocols/                       # テスト用モック差し替えのためのプロトコル群

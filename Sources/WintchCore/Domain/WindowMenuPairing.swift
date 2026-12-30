@@ -183,17 +183,29 @@ public enum WindowMenuCandidatePairing {
             }
         }
 
-        // すでに AX 情報で捕捉済みのウィンドウタイトルを消費し、別スペース等にしかない未捕捉項目のみ残す
+        // macOS 標準ウィンドウタブ（AXTabGroup）に属する非アクティブ裏タブの AX キャッシュおよび cg-* 候補を特定する
+        let tabContext = WindowTabDeduplication.menuPairingTabContext(
+            axCandidates: axCandidates,
+            cgCandidates: cgCandidates
+        )
+        let activeAXCandidates = axCandidates.indices.compactMap { idx in
+            tabContext.suppressedAXIndices.contains(idx) ? nil : axCandidates[idx]
+        }
+
+        // すでに AX 情報で捕捉済みの実ウィンドウタイトルを消費し、別スペース等にしかない未捕捉項目のみ残す
         var unmatchedMenuItems = consumeCoveredMenuItems(
             menuItems: menuItems,
-            axCandidates: axCandidates
+            axCandidates: activeAXCandidates
         )
 
         // タイトルが空の標準 AX 候補がある場合、空き殻 cg-* へタイトルが流出しないようメニューまたは cgWindowName から補完する
-        let pairableCGNames = cgCandidates
-            .filter { WindowFilter.isValid($0, screenBounds: screenBounds) }
-            .compactMap { trimmedNonEmpty($0.cgWindowName) }
-        for idx in axCandidates.indices {
+        let pairableCGNames = cgCandidates.indices
+            .filter {
+                !tabContext.suppressedCGIndices.contains($0)
+                    && WindowFilter.isValid(cgCandidates[$0], screenBounds: screenBounds)
+            }
+            .compactMap { trimmedNonEmpty(cgCandidates[$0].cgWindowName) }
+        for idx in axCandidates.indices where !tabContext.suppressedAXIndices.contains(idx) {
             let candidate = axCandidates[idx]
             guard isMenuTrackedAXWindow(candidate),
                   trimmedNonEmpty(candidate.title) == nil else {
@@ -227,6 +239,35 @@ public enum WindowMenuCandidatePairing {
             }
         }
 
+        // WindowFilter の通常判定を通過できる実質的な CGWindow 補完候補（既知の裏タブ cg-* は除外）のみをペアリング対象にする
+        // （極小 1x1 やツールバー帯・無名空き殻窓・極端画面外退避窓・裏タブに貴重なメニュータイトルが奪われるのを防ぐ）
+        let pairableCGIndices = cgCandidates.indices.filter {
+            !tabContext.suppressedCGIndices.contains($0)
+                && WindowFilter.isValid(cgCandidates[$0], screenBounds: screenBounds)
+        }
+
+        // 「ウィンドウ」メニューに非アクティブタブ項目まで掲載されているアプリでは、
+        // 独立 CGWindow 候補数を超過する余剰メニュー項目の中から既知の非アクティブタブ名分を優先消費する
+        var consumedInactiveTabMenuCount = 0
+        if unmatchedMenuItems.count > pairableCGIndices.count, !tabContext.inactiveTabTitles.isEmpty {
+            var remainingExcess = unmatchedMenuItems.count - pairableCGIndices.count
+            for inactiveTab in tabContext.inactiveTabTitles where remainingExcess > 0 {
+                if let exactIdx = unmatchedMenuItems.firstIndex(where: {
+                    trimmedNonEmpty($0.title) == inactiveTab.title
+                }) {
+                    unmatchedMenuItems.remove(at: exactIdx)
+                    consumedInactiveTabMenuCount += 1
+                    remainingExcess -= 1
+                } else if let fuzzyIdx = unmatchedMenuItems.firstIndex(where: {
+                    titlesMatch($0.title, inactiveTab.title, applicationName: inactiveTab.applicationName)
+                }) {
+                    unmatchedMenuItems.remove(at: fuzzyIdx)
+                    consumedInactiveTabMenuCount += 1
+                    remainingExcess -= 1
+                }
+            }
+        }
+
         // チェックマーク付きの項目（アプリ内の直近アクティブウィンドウ）を優先し、残りはメニュー順を保持する
         unmatchedMenuItems.sort { lhs, rhs in
             if lhs.isChecked != rhs.isChecked {
@@ -235,16 +276,14 @@ public enum WindowMenuCandidatePairing {
             return lhs.index < rhs.index
         }
 
-        // Window メニューに載る標準 AX ウィンドウで既に捕捉済みの件数を差し引き、
+        // Window メニューに載る標準 AX ウィンドウ（裏タブ AX キャッシュを除く実ウィンドウ）で既に捕捉済みの件数を差し引き、
         // タイトル不一致（別スペース滞在中の遷移や末尾表記差など）があっても実ウィンドウ総数を超えて cg-* が増殖しないよう制限する
-        let coveredAXWindowCount = axCandidates.filter { isMenuTrackedAXWindow($0) }.count
-        let remainingMenuCapacity = max(0, menuItems.count - coveredAXWindowCount)
+        let coveredAXWindowCount = axCandidates.indices
+            .filter { !tabContext.suppressedAXIndices.contains($0) && isMenuTrackedAXWindow(axCandidates[$0]) }
+            .count
+        let effectiveMenuWindowCount = max(0, menuItems.count - consumedInactiveTabMenuCount)
+        let remainingMenuCapacity = max(0, effectiveMenuWindowCount - coveredAXWindowCount)
 
-        // WindowFilter の通常判定を通過できる実質的な CGWindow 補完候補のみをペアリング対象にする
-        // （極小 1x1 やツールバー帯・無名空き殻窓・極端画面外退避窓に貴重なメニュータイトルが奪われるのを防ぐ）
-        let pairableCGIndices = cgCandidates.indices.filter {
-            WindowFilter.isValid(cgCandidates[$0], screenBounds: screenBounds)
-        }
         let sortedPairableIndices = pairableCGIndices.sorted { lhsIdx, rhsIdx in
             cgCandidatePriority(cgCandidates[lhsIdx], unmatchedMenuItems: unmatchedMenuItems)
                 < cgCandidatePriority(cgCandidates[rhsIdx], unmatchedMenuItems: unmatchedMenuItems)
@@ -254,6 +293,12 @@ public enum WindowMenuCandidatePairing {
         let selectedCGs = sortedPairableIndices.prefix(pairCount).map { cgCandidates[$0] }
         // unmatchedMenuItems 全体を渡して cgWindowName 一致を優先解決し、先頭切り捨てによるタイトル取り違えを防ぐ
         let pairedCGCandidates = pairCGsWithMenuItems(selectedCGs, menuItems: unmatchedMenuItems)
+
+        // メニュー補完段階で既に除外した CG 裏タブ分をオーナーの残り windowTabTitles へ反映し、
+        // 後段の WindowFilter で別スペースの同名独立ウィンドウが二重消費されるのを防ぐ
+        for (ownerIdx, remainingTabs) in tabContext.remainingWindowTabTitlesByAXIndex where axCandidates.indices.contains(ownerIdx) {
+            axCandidates[ownerIdx] = replacingWindowTabTitles(of: axCandidates[ownerIdx], with: remainingTabs)
+        }
 
         // Window メニューで全実ウィンドウを把握できるアプリにおいて、
         // ペア数を超過して残った cg-* 候補は裏方の不可視/ゴーストウィンドウであるため除外する
@@ -565,6 +610,40 @@ public enum WindowMenuCandidatePairing {
         })
     }
 
+    /// RawWindowCandidate の windowTabTitles のみを差し替えた新しいインスタンスを返す
+    /// - Parameters:
+    ///   - candidate: 元の候補
+    ///   - windowTabTitles: 設定する新しいタブタイトル一覧
+    /// - Returns: タブタイトル一覧更新済みの RawWindowCandidate
+    private static func replacingWindowTabTitles(
+        of candidate: RawWindowCandidate,
+        with windowTabTitles: [String]
+    ) -> RawWindowCandidate {
+        RawWindowCandidate(
+            id: candidate.id,
+            cgWindowID: candidate.cgWindowID,
+            pid: candidate.pid,
+            bundleIdentifier: candidate.bundleIdentifier,
+            applicationName: candidate.applicationName,
+            title: candidate.title,
+            cgWindowName: candidate.cgWindowName,
+            layer: candidate.layer,
+            bounds: candidate.bounds,
+            alpha: candidate.alpha,
+            isRegularApplication: candidate.isRegularApplication,
+            isSelf: candidate.isSelf,
+            isMinimized: candidate.isMinimized,
+            axRole: candidate.axRole,
+            axSubrole: candidate.axSubrole,
+            hasAXInfo: candidate.hasAXInfo,
+            isOnScreen: candidate.isOnScreen,
+            lastActivatedAt: candidate.lastActivatedAt,
+            zOrderIndex: candidate.zOrderIndex,
+            isElectronApp: candidate.isElectronApp,
+            windowTabTitles: windowTabTitles
+        )
+    }
+
     /// RawWindowCandidate の title のみを差し替えた新しいインスタンスを返す
     /// - Parameters:
     ///   - candidate: 元の候補
@@ -591,7 +670,8 @@ public enum WindowMenuCandidatePairing {
             isOnScreen: candidate.isOnScreen,
             lastActivatedAt: candidate.lastActivatedAt,
             zOrderIndex: candidate.zOrderIndex,
-            isElectronApp: candidate.isElectronApp
+            isElectronApp: candidate.isElectronApp,
+            windowTabTitles: candidate.windowTabTitles
         )
     }
 
