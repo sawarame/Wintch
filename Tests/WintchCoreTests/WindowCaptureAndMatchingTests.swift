@@ -1736,4 +1736,264 @@ struct WindowCaptureAndMatchingTests {
         #expect(enrichedClosed[0].isElectronApp == true)
         #expect(WindowFilter.filterAndMap(enrichedClosed).isEmpty)
     }
+
+    /// 同一アプリ・同一矩形・タイトル区別不可（cgWindowName == nil および同名タイトル双方）の 2 ウィンドウで、
+    /// キャッシュ配列上で奥の未確定ウィンドウ（cgWindowID == nil）が手前の確定済みウィンドウ（cgWindowID != nil）より前に並んでも、
+    /// 奥ウィンドウが手前の cgWindowID を横取りせず正しく照合されることを検証する
+    @Test("matchAXWindowsToCGWindows は未確定の奥ウィンドウによる確定済み手前CGWindowIDの横取りを防ぐ")
+    func matchAXWindowsToCGWindowsPreventsUnmatchedBackWindowFromStealingConfirmedFrontCGID() {
+        let rect = CGRect(x: 80, y: 60, width: 1280, height: 820)
+
+        // ケース 1: 画面収録権限なし（cgWindowName == nil）
+        // 配列順は [奥(未確定, scanOrder=1), 手前(確定済み=202, scanOrder=0)]
+        let unnamedCGEntries: [(zOrder: Int, info: WindowService.CGWindowMeta)] = [
+            (zOrder: 0, info: .init(windowID: 202, pid: 500, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: nil)),
+            (zOrder: 1, info: .init(windowID: 101, pid: 500, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: nil))
+        ]
+        let unnamedAXWindows: [WindowService.AXWindowMatchInput] = [
+            .init(
+                bounds: rect,
+                title: "Page A - Google Chrome",
+                isMinimized: false,
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 1,
+                preferredCGWindowID: nil
+            ),
+            .init(
+                bounds: rect,
+                title: "Page B - Google Chrome",
+                isMinimized: false,
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 0,
+                preferredCGWindowID: 202
+            )
+        ]
+
+        let unnamedMatches = WindowService.matchAXWindowsToCGWindows(
+            unnamedAXWindows,
+            applicationName: "Google Chrome",
+            cgEntries: unnamedCGEntries
+        )
+        #expect(unnamedMatches[0]?.info.windowID == 101)
+        #expect(unnamedMatches[1]?.info.windowID == 202)
+
+        // ケース 2: 両方とも同名タイトル（「新しいタブ」）でタイトル一致が同点になる場合
+        let sameTitleCGEntries: [(zOrder: Int, info: WindowService.CGWindowMeta)] = [
+            (zOrder: 0, info: .init(windowID: 202, pid: 500, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: "新しいタブ")),
+            (zOrder: 1, info: .init(windowID: 101, pid: 500, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: "新しいタブ"))
+        ]
+        let sameTitleAXWindows: [WindowService.AXWindowMatchInput] = [
+            .init(
+                bounds: rect,
+                title: "新しいタブ - Google Chrome",
+                isMinimized: false,
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 1,
+                preferredCGWindowID: nil
+            ),
+            .init(
+                bounds: rect,
+                title: "新しいタブ - Google Chrome",
+                isMinimized: false,
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 0,
+                preferredCGWindowID: 202
+            )
+        ]
+
+        let sameTitleMatches = WindowService.matchAXWindowsToCGWindows(
+            sameTitleAXWindows,
+            applicationName: "Google Chrome",
+            cgEntries: sameTitleCGEntries
+        )
+        #expect(sameTitleMatches[0]?.info.windowID == 101)
+        #expect(sameTitleMatches[1]?.info.windowID == 202)
+    }
+
+    /// 双方 cgWindowID == nil かつタイトル区別不可・キャッシュ配列順が [奥, 手前] であっても、
+    /// 直近 AX スキャン順（未設定時は MRU 降順）に基づき手前ウィンドウが最小 zOrder の CGWindow へ照合されることを検証する
+    @Test("matchAXWindowsToCGWindows は双方未確定時にAXスキャン順およびMRU降順で前面CGWindowを割り当てる")
+    func matchAXWindowsToCGWindowsOrdersUnconfirmedSameBoundsByAXScanOrderThenMRU() {
+        let rect = CGRect(x: 0, y: 25, width: 1440, height: 875)
+        let cgEntries: [(zOrder: Int, info: WindowService.CGWindowMeta)] = [
+            (zOrder: 0, info: .init(windowID: 302, pid: 600, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: nil)),
+            (zOrder: 1, info: .init(windowID: 301, pid: 600, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: nil))
+        ]
+
+        // 1. AX スキャン順（index 1 が scanOrder=0 で手前、index 0 が scanOrder=1 で奥）が優先される
+        let byScanOrder: [WindowService.AXWindowMatchInput] = [
+            .init(
+                bounds: rect,
+                title: "新しいタブ - Google Chrome",
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 1,
+                lastActivatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                preferredCGWindowID: nil
+            ),
+            .init(
+                bounds: rect,
+                title: "新しいタブ - Google Chrome",
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 0,
+                lastActivatedAt: Date(timeIntervalSince1970: 1_700_000_010),
+                preferredCGWindowID: nil
+            )
+        ]
+        let scanOrderMatches = WindowService.matchAXWindowsToCGWindows(
+            byScanOrder,
+            applicationName: "Google Chrome",
+            cgEntries: cgEntries
+        )
+        #expect(scanOrderMatches[0]?.info.windowID == 301)
+        #expect(scanOrderMatches[1]?.info.windowID == 302)
+
+        // 2. AX スキャン順が未設定（nil）同士でも、MRU 降順で新しい index 1 が最小 zOrder(302) を確保する
+        let byMRU: [WindowService.AXWindowMatchInput] = [
+            .init(
+                bounds: rect,
+                title: "新しいタブ - Google Chrome",
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: nil,
+                lastActivatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                preferredCGWindowID: nil
+            ),
+            .init(
+                bounds: rect,
+                title: "新しいタブ - Google Chrome",
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: nil,
+                lastActivatedAt: Date(timeIntervalSince1970: 1_700_000_020),
+                preferredCGWindowID: nil
+            )
+        ]
+        let mruMatches = WindowService.matchAXWindowsToCGWindows(
+            byMRU,
+            applicationName: "Google Chrome",
+            cgEntries: cgEntries
+        )
+        #expect(mruMatches[0]?.info.windowID == 301)
+        #expect(mruMatches[1]?.info.windowID == 302)
+    }
+
+    /// タイトル一致する候補と未一致・無名候補が混在する場合に、タイトル一致候補が先に正しい CGWindow を確保し、
+    /// 他候補の nonEmptyNamePriority 等によって奪われないこと、また別スペース履歴窓より現在スペース表示中窓が優先されることを検証する
+    @Test("matchAXWindowsToCGWindows はタイトル一致候補を優先確保し別スペース同矩形履歴窓の奪取も防ぐ")
+    func matchAXWindowsToCGWindowsPrioritizesTitleMatchAndProtectsActiveSpaceOverOffscreenHistory() {
+        let rect = CGRect(x: 100, y: 100, width: 1200, height: 800)
+
+        // 1. index 0（手前・タイトル未一致）と index 1（奥・タイトル一致）が混在し、
+        //    CG 側が [無名 zOrder=0 (401), "Docs" zOrder=1 (402)] のとき、
+        //    index 1 が "Docs" (402) を先に確保し、index 0 が残りの 401 を得る
+        let mixedTitleCGEntries: [(zOrder: Int, info: WindowService.CGWindowMeta)] = [
+            (zOrder: 0, info: .init(windowID: 401, pid: 700, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: "")),
+            (zOrder: 1, info: .init(windowID: 402, pid: 700, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: "Docs"))
+        ]
+        let mixedTitleAXWindows: [WindowService.AXWindowMatchInput] = [
+            .init(
+                bounds: rect,
+                title: "Loading... - Google Chrome",
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 0,
+                preferredCGWindowID: nil
+            ),
+            .init(
+                bounds: rect,
+                title: "Docs - Google Chrome - Work",
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 1,
+                preferredCGWindowID: nil
+            )
+        ]
+        let mixedTitleMatches = WindowService.matchAXWindowsToCGWindows(
+            mixedTitleAXWindows,
+            applicationName: "Google Chrome",
+            cgEntries: mixedTitleCGEntries
+        )
+        #expect(mixedTitleMatches[1]?.info.windowID == 402)
+        #expect(mixedTitleMatches[0]?.info.windowID == 401)
+
+        // 2. 別スペース履歴窓（isPresentInLatestAXScan == false）が配列先頭かつ古い on-screen ID を持っていても、
+        //    現在スペース表示中窓（isPresentInLatestAXScan == true）が優先して on-screen CGWindow を確保する
+        let crossSpaceCGEntries: [(zOrder: Int, info: WindowService.CGWindowMeta)] = [
+            (zOrder: 0, info: .init(windowID: 501, pid: 800, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: nil)),
+            (zOrder: 1, info: .init(windowID: 502, pid: 800, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: false, name: nil))
+        ]
+        let crossSpaceAXWindows: [WindowService.AXWindowMatchInput] = [
+            .init(
+                bounds: rect,
+                title: "Other Space",
+                isMinimized: false,
+                isPresentInLatestAXScan: false,
+                latestAXScanOrderIndex: nil,
+                preferredCGWindowID: 501
+            ),
+            .init(
+                bounds: rect,
+                title: "Current Space",
+                isMinimized: false,
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 0,
+                preferredCGWindowID: nil
+            )
+        ]
+        let crossSpaceMatches = WindowService.matchAXWindowsToCGWindows(
+            crossSpaceAXWindows,
+            applicationName: "Google Chrome",
+            cgEntries: crossSpaceCGEntries
+        )
+        #expect(crossSpaceMatches[1]?.info.windowID == 501)
+        #expect(crossSpaceMatches[0]?.info.windowID == 502)
+
+        // 3. 過去に誤って逆転していた preferredCGWindowID があっても、タイトル一致が成立すれば第 1 段階で自動修復される
+        let recoveryCGEntries: [(zOrder: Int, info: WindowService.CGWindowMeta)] = [
+            (zOrder: 0, info: .init(windowID: 602, pid: 900, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: "Page B")),
+            (zOrder: 1, info: .init(windowID: 601, pid: 900, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: "Page A"))
+        ]
+        let recoveryAXWindows: [WindowService.AXWindowMatchInput] = [
+            .init(
+                bounds: rect,
+                title: "Page A - Google Chrome",
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 1,
+                preferredCGWindowID: 602
+            ),
+            .init(
+                bounds: rect,
+                title: "Page B - Google Chrome",
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 0,
+                preferredCGWindowID: 601
+            )
+        ]
+        let recoveryMatches = WindowService.matchAXWindowsToCGWindows(
+            recoveryAXWindows,
+            applicationName: "Google Chrome",
+            cgEntries: recoveryCGEntries
+        )
+        #expect(recoveryMatches[0]?.info.windowID == 601)
+        #expect(recoveryMatches[1]?.info.windowID == 602)
+
+        // 4. 表示中ウィンドウの preferredCGWindowID がオフスクリーン CGWindow を指していても、
+        //    第 2 段階でオフスクリーン ID に誤固定されず第 3 段階で on-screen CGWindow へ正しく再照合される
+        let onscreenRebindCGEntries: [(zOrder: Int, info: WindowService.CGWindowMeta)] = [
+            (zOrder: 0, info: .init(windowID: 701, pid: 950, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: false, name: nil)),
+            (zOrder: 1, info: .init(windowID: 702, pid: 950, layer: 0, bounds: rect, alpha: 1.0, isOnscreen: true, name: nil))
+        ]
+        let onscreenRebindAXWindows: [WindowService.AXWindowMatchInput] = [
+            .init(
+                bounds: rect,
+                title: "Active Window",
+                isMinimized: false,
+                isPresentInLatestAXScan: true,
+                latestAXScanOrderIndex: 0,
+                preferredCGWindowID: 701
+            )
+        ]
+        let onscreenRebindMatches = WindowService.matchAXWindowsToCGWindows(
+            onscreenRebindAXWindows,
+            applicationName: "Google Chrome",
+            cgEntries: onscreenRebindCGEntries
+        )
+        #expect(onscreenRebindMatches[0]?.info.windowID == 702)
+    }
 }
