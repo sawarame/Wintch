@@ -953,6 +953,8 @@ internal final class StageManagerDrumRollHostView: NSView {
     private final class GroupBackdropNode {
         let groupID: String
         let layer: CALayer
+        /// 3D 傾き背面枠へ手前辺→奥辺の奥行きフェードを適用するグラデーションマスクレイヤー
+        let depthFadeMaskLayer: CAGradientLayer
         var lastAxisOrigin: CGFloat
         var lastAxisExtent: CGFloat
 
@@ -963,6 +965,9 @@ internal final class StageManagerDrumRollHostView: NSView {
             self.layer.cornerRadius = 11
             self.layer.cornerCurve = .continuous
             self.layer.masksToBounds = true
+            self.depthFadeMaskLayer = CAGradientLayer()
+            self.depthFadeMaskLayer.anchorPoint = .zero
+            self.layer.mask = self.depthFadeMaskLayer
             self.lastAxisOrigin = 0
             self.lastAxisExtent = 0
         }
@@ -977,6 +982,8 @@ internal final class StageManagerDrumRollHostView: NSView {
         let perspectiveLayer: CALayer
         /// 角丸クリップと実画像／スケルトン・枠線を描画するコンテンツレイヤー
         let contentLayer: CALayer
+        /// 3D キャプチャ本体（実画像／スケルトン・枠線）へ手前辺→奥辺の奥行きフェードを適用するグラデーションマスクレイヤー
+        let depthFadeMaskLayer: CAGradientLayer
         /// サムネイルまたはスケルトン `CGImage` レイヤー
         let imageLayer: CALayer
         /// 外側枠線レイヤー
@@ -1017,6 +1024,10 @@ internal final class StageManagerDrumRollHostView: NSView {
             self.contentLayer.cornerRadius = 8.5
             self.contentLayer.cornerCurve = .continuous
             self.contentLayer.masksToBounds = true
+
+            self.depthFadeMaskLayer = CAGradientLayer()
+            self.depthFadeMaskLayer.anchorPoint = .zero
+            self.contentLayer.mask = self.depthFadeMaskLayer
 
             self.imageLayer = CALayer()
             self.imageLayer.anchorPoint = .zero
@@ -1215,6 +1226,53 @@ internal final class StageManagerDrumRollHostView: NSView {
     /// テスト検証用：現在キャッシュされているヒットテスト対象カード矩形一覧
     internal var hitTestCardCountForTesting: Int {
         hitTestCards.count
+    }
+
+    /// テスト検証用：指定ウィンドウ ID の背面キャプチャ層へ適用中の奥行きフェードマスクレイヤーを返す
+    /// - Parameter windowID: 対象のウィンドウ ID
+    /// - Returns: `contentLayer.mask` として設定された `CAGradientLayer`（未存在時は nil）
+    internal func captureDepthFadeMaskLayerForTesting(windowID: String) -> CAGradientLayer? {
+        captureCardNodes[windowID]?.contentLayer.mask as? CAGradientLayer
+    }
+
+    /// テスト検証用：指定グループ ID の透過背面枠へ適用中の奥行きフェードマスクレイヤーを返す
+    /// - Parameter groupID: 対象のグループセクション ID
+    /// - Returns: グループ背面枠の `mask` として設定された `CAGradientLayer`（未存在時は nil）
+    internal func groupBackdropDepthFadeMaskLayerForTesting(groupID: String) -> CAGradientLayer? {
+        groupBackdropNodes[groupID]?.layer.mask as? CAGradientLayer
+    }
+
+    /// テスト検証用：指定ウィンドウ ID の前面 2D オーバーレイ層に奥行きフェードマスクが掛かっていないことを確認する
+    /// - Parameter windowID: 対象のウィンドウ ID
+    /// - Returns: 前面 2D オーバーレイ層にマスクが存在する場合は true
+    internal func overlayNodeHasMaskForTesting(windowID: String) -> Bool {
+        guard let node = overlayCardNodes[windowID] else { return false }
+        return node.slotLayer.mask != nil
+            || node.iconShadowLayer.mask != nil
+            || node.titleShadowLayer.mask != nil
+    }
+
+    /// テスト検証用：指定ウィンドウ ID の背面 3D キャプチャ層にドロップシャドウパスが維持されているかを返す
+    /// - Parameter windowID: 対象のウィンドウ ID
+    /// - Returns: `perspectiveLayer.shadowPath != nil` かつ `shadowOpacity > 0` の場合は true
+    internal func captureHasActiveShadowForTesting(windowID: String) -> Bool {
+        guard let node = captureCardNodes[windowID] else { return false }
+        return node.perspectiveLayer.shadowPath != nil && node.perspectiveLayer.shadowOpacity > 0
+    }
+
+    /// テスト検証用：現在アニメーション中の退場・個別登場合成ノードの奥行きフェードマスクレイヤー一覧を返す
+    internal var transitionCaptureDepthFadeMaskLayersForTesting: [CAGradientLayer] {
+        var masks: [CAGradientLayer] = []
+        for node in exitingTransitionNodes.values {
+            if let mask = node.captureNode.contentLayer.mask as? CAGradientLayer {
+                masks.append(mask)
+            }
+        }
+        if let entering = enteringCompositeNode,
+           let mask = entering.captureNode.contentLayer.mask as? CAGradientLayer {
+            masks.append(mask)
+        }
+        return masks
     }
 
     /// 上原点座標系を有効化し、SwiftUI および `SwitcherStageManagerLayout` の座標系と完全一致させる
@@ -1547,8 +1605,17 @@ internal final class StageManagerDrumRollHostView: NSView {
             groupNode.layer.zPosition = CGFloat(
                 SwitcherStageManagerLayout.captureSectionZIndex(containsSelected: isHighlighted)
             )
-            groupNode.layer.bounds = CGRect(origin: .zero, size: targetBackdropRect.size)
+            let groupBackdropLocalRect = CGRect(origin: .zero, size: targetBackdropRect.size)
+            groupNode.layer.bounds = groupBackdropLocalRect
             groupNode.layer.position = targetBackdropRect.origin
+            applyDepthFadeMask(
+                groupNode.depthFadeMaskLayer,
+                style: SwitcherStageManagerDepthFadeStyle.resolveForGroupBackdrop(
+                    isHighlighted: isHighlighted,
+                    position: position
+                ),
+                bounds: groupBackdropLocalRect
+            )
 
             let targetTransform = StageManagerDrumRollCALayerGeometry.cardCaptureTransform3D(
                 elementSize: targetBackdropRect.size,
@@ -1944,6 +2011,25 @@ internal final class StageManagerDrumRollHostView: NSView {
         assetCache.clear()
     }
 
+    /// 3D キャプチャまたはグループ透過背面枠のマスクレイヤーへ奥行きフェードスタイルを適用する
+    /// - Parameters:
+    ///   - maskLayer: 更新対象の `CAGradientLayer` マスク
+    ///   - style: 適用する奥行きフェードスタイル
+    ///   - bounds: マスク対象レイヤーのローカル矩形
+    private func applyDepthFadeMask(
+        _ maskLayer: CAGradientLayer,
+        style: SwitcherStageManagerDepthFadeStyle,
+        bounds: CGRect
+    ) {
+        maskLayer.frame = bounds
+        maskLayer.startPoint = style.startPoint
+        maskLayer.endPoint = style.endPoint
+        maskLayer.colors = style.stops.map {
+            NSColor.black.withAlphaComponent(CGFloat($0.opacity)).cgColor
+        }
+        maskLayer.locations = style.stops.map { NSNumber(value: $0.location) }
+    }
+
     /// ビューポート両端の S 字ソフトフェードグラデーションマスクを更新する
     private func updateFadeMask(
         on rootLayer: CALayer,
@@ -2079,6 +2165,15 @@ internal final class StageManagerDrumRollHostView: NSView {
         )
 
         node.contentLayer.frame = thumbLocalRect
+        applyDepthFadeMask(
+            node.depthFadeMaskLayer,
+            style: SwitcherStageManagerDepthFadeStyle.resolveForCard(
+                isSelected: isSelected,
+                isHovered: isHovered,
+                position: position
+            ),
+            bounds: thumbLocalRect
+        )
         node.imageLayer.frame = thumbLocalRect
         node.imageLayer.contentsScale = scale
 

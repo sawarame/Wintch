@@ -4691,6 +4691,139 @@ struct SwitcherStageManagerTests {
         skeletonHost.layoutSubtreeIfNeeded()
         #expect(skeletonHost.fittingSize.height == SwitcherStageManagerLayout.cardBodyHeight)
     }
+
+    /// `SwitcherStageManagerDepthFadeStyle` が 4 辺配置・選択／ホバー／非選択・グループ透過背面枠の仕様通りに方向と不透明度カーブを算出することを検証する
+    @Test("SwitcherStageManagerDepthFadeStyle が 4 辺配置と状態別の奥行きフェード方向・不透明度カーブを正確に算出する")
+    func depthFadeStyleResolvesDirectionStopsAndStateOpacities() {
+        // 4 辺のグラデーション始点（手前辺）・終点（奥辺）
+        let expectedEndpoints: [(StageManagerPosition, CGPoint, CGPoint)] = [
+            (.left, CGPoint(x: 0.0, y: 0.5), CGPoint(x: 1.0, y: 0.5)),
+            (.right, CGPoint(x: 1.0, y: 0.5), CGPoint(x: 0.0, y: 0.5)),
+            (.top, CGPoint(x: 0.5, y: 0.0), CGPoint(x: 0.5, y: 1.0)),
+            (.bottom, CGPoint(x: 0.5, y: 1.0), CGPoint(x: 0.5, y: 0.0))
+        ]
+        for (position, expectedStart, expectedEnd) in expectedEndpoints {
+            let endpoints = SwitcherStageManagerDepthFadeStyle.gradientEndpoints(for: position)
+            #expect(endpoints.startPoint == expectedStart)
+            #expect(endpoints.endPoint == expectedEnd)
+
+            let defaultCard = SwitcherStageManagerDepthFadeStyle.resolveForCard(
+                isSelected: false,
+                isHovered: false,
+                position: position
+            )
+            let hoveredCard = SwitcherStageManagerDepthFadeStyle.resolveForCard(
+                isSelected: false,
+                isHovered: true,
+                position: position
+            )
+            let selectedCard = SwitcherStageManagerDepthFadeStyle.resolveForCard(
+                isSelected: true,
+                isHovered: false,
+                position: position
+            )
+            let selectedAndHoveredCard = SwitcherStageManagerDepthFadeStyle.resolveForCard(
+                isSelected: true,
+                isHovered: true,
+                position: position
+            )
+
+            #expect(defaultCard.position == position)
+            #expect(defaultCard.startPoint == expectedStart)
+            #expect(defaultCard.endPoint == expectedEnd)
+            #expect(defaultCard.farEdgeOpacity == SwitcherStageManagerDepthFadeStyle.defaultFarEdgeOpacity)
+            #expect(hoveredCard.farEdgeOpacity == SwitcherStageManagerDepthFadeStyle.hoveredFarEdgeOpacity)
+            #expect(selectedCard.farEdgeOpacity == SwitcherStageManagerDepthFadeStyle.selectedFarEdgeOpacity)
+            // 選択中かつホバー時は選択中の奥端不透明度を優先すること
+            #expect(selectedAndHoveredCard == selectedCard)
+            #expect(selectedCard.farEdgeOpacity > hoveredCard.farEdgeOpacity)
+            #expect(hoveredCard.farEdgeOpacity > defaultCard.farEdgeOpacity)
+
+            // 全状態で 4 ストップ構成、手前 1.0 → 奥 farEdgeOpacity へ単調減衰すること
+            for style in [defaultCard, hoveredCard, selectedCard] {
+                #expect(style.stops.count == 4)
+                #expect(style.stops.first?.location == 0.0)
+                #expect(style.stops.first?.opacity == 1.0)
+                #expect(style.stops.last?.location == 1.0)
+                #expect(abs((style.stops.last?.opacity ?? 0) - style.farEdgeOpacity) < 0.0001)
+                for idx in 1..<style.stops.count {
+                    #expect(style.stops[idx].location > style.stops[idx - 1].location)
+                    #expect(style.stops[idx].opacity < style.stops[idx - 1].opacity)
+                }
+            }
+
+            // 複数ウィンドウグループの透過背面枠も同一方向で選択 0.85 / 非選択 0.60 となること
+            let highlightedGroup = SwitcherStageManagerDepthFadeStyle.resolveForGroupBackdrop(
+                isHighlighted: true,
+                position: position
+            )
+            let defaultGroup = SwitcherStageManagerDepthFadeStyle.resolveForGroupBackdrop(
+                isHighlighted: false,
+                position: position
+            )
+            #expect(highlightedGroup.startPoint == expectedStart)
+            #expect(highlightedGroup.endPoint == expectedEnd)
+            #expect(highlightedGroup.farEdgeOpacity == SwitcherStageManagerDepthFadeStyle.selectedFarEdgeOpacity)
+            #expect(defaultGroup.startPoint == expectedStart)
+            #expect(defaultGroup.endPoint == expectedEnd)
+            #expect(defaultGroup.farEdgeOpacity == SwitcherStageManagerDepthFadeStyle.defaultFarEdgeOpacity)
+        }
+
+        // 異常値入力に対する安全クランプ
+        let negativeStop = SwitcherStageManagerDepthFadeStop(location: -0.5, opacity: -1.0)
+        #expect(negativeStop.location == 0.0)
+        #expect(negativeStop.opacity == 0.0)
+        let overflowStop = SwitcherStageManagerDepthFadeStop(location: 2.0, opacity: 1.5)
+        #expect(overflowStop.location == 1.0)
+        #expect(overflowStop.opacity == 1.0)
+        let nanStop = SwitcherStageManagerDepthFadeStop(location: .nan, opacity: .infinity)
+        #expect(nanStop.location == 0.0)
+        #expect(nanStop.opacity == 0.0)
+    }
+
+    /// `StageManagerWindowCardView` が全 4 辺配置・状態別に正しい奥行きフェードスタイルを解決し、スケルトン・終了スピナー付きでも崩れずレイアウトされることを検証する
+    @Test("StageManagerWindowCardView が全 4 辺配置と選択・ホバー状態で奥行きフェードを適用しつつ安全にレイアウトされる")
+    @MainActor
+    func stageManagerWindowCardDepthFadeStyleAndLayoutAcrossAllPositions() {
+        let entry = WindowEntry(
+            id: "w-depth-fade-card",
+            cgWindowID: 9910,
+            pid: 910,
+            applicationName: "Finder",
+            windowTitle: "Documents"
+        )
+        let result = WindowSearchResult(entry: entry)
+        let thumbnail = NSImage(size: CGSize(width: 320, height: 200))
+
+        for position in StageManagerPosition.allCases {
+            for (isSelected, isHovered) in [(false, false), (false, true), (true, false)] {
+                let card = StageManagerWindowCardView(
+                    result: result,
+                    thumbnail: isSelected ? thumbnail : nil,
+                    icon: NSImage(size: CGSize(width: 32, height: 32)),
+                    badgeLabel: "2",
+                    position: position,
+                    isSelected: isSelected,
+                    isHovered: isHovered,
+                    isClosing: isSelected,
+                    showsAppNameHighlight: false,
+                    titleTruncationMode: .middle,
+                    language: .japanese,
+                    onHoverChanged: { _ in }
+                )
+                let expectedStyle = SwitcherStageManagerDepthFadeStyle.resolveForCard(
+                    isSelected: isSelected,
+                    isHovered: isHovered,
+                    position: position
+                )
+                #expect(card.depthFadeStyle == expectedStyle)
+
+                let host = NSHostingView(rootView: card)
+                host.layoutSubtreeIfNeeded()
+                #expect(host.fittingSize.height == SwitcherStageManagerLayout.cardBodyHeight)
+            }
+        }
+    }
 }
 
 private extension ProjectionTransform {
