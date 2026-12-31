@@ -9,6 +9,20 @@
 
 > **Status**: Unreleased（未タグ付け・未公開）
 
+### Added
+
+- **ステージマネージャ型の奥行きフェード表現**: ステージマネージャ型（通常スイッチャー・検索ランチャー共通、上下左右 4 辺配置対応）において、3D パースの画面端側（手前辺 `1.0`）から画面内側（奥辺：非選択 `0.60`・ホバー `0.72`・選択中 `0.85`、グループ背面枠は非選択 `0.60`・選択中 `0.85`）へ向かって 4 ストップでなだらかに薄くなる奥行きフェード表現を追加（`SwitcherStageManagerDepthFadeStyle` ドメインモデル、通常スイッチャーの `StageManagerDrumRollCALayerView` での `CAGradientLayer` マスク適用、および検索ランチャーの `StageManagerDepthFadeMaskView` 適用によりドロップシャドウ・前面 2D アイコン／タイトル・終了処理中スピナーには影響しない構成を実装） ([PR #192](https://github.com/sawarame/Wintch/pull/192), [Issue #191](https://github.com/sawarame/Wintch/issues/191))
+
+## [v0.7.0] - 2026-12-30
+
+> **Status**: Released（[GitHub Release](https://github.com/sawarame/Wintch/releases/tag/v0.7.0) | Tag: `v0.7.0`）
+
+### Changed
+
+- **リリースワークフローの 1 ジョブ統合・`macos-26` 移行および手動実行時ランナー選択対応**: `.github/workflows/release.yml` の `prepare`／`release` 2 ジョブを単一の `release` ジョブへ統合して macOS ランナー確保回数を半減し、既定ランナーを `macos-26` へ移行、`workflow_dispatch` の `runner` 入力から `macos-26` / `macos-26-intel` / `macos-15` / `macos-15-intel` を選択可能に対応（必須シークレット検証・`swift test --no-parallel` のタグ作成前実行、既存タグ再利用時のタグコミット切替、`actions/checkout@v7` 更新、`timeout-minutes: 60`・`concurrency` 設定、macOS 26 浮遊サイドバー外側マージンを考慮した `AppCoordinatorTests` 更新、および `.context/development.md` / `.context/spec.md` の同期を実施） ([PR #190](https://github.com/sawarame/Wintch/pull/190), [Issue #189](https://github.com/sawarame/Wintch/issues/189))
+- **ステージマネージャ型ドラムロールの Core Animation（`CALayer`）ベース刷新（第 2 段階）**: 通常スイッチャーのステージマネージャ型ドラムロール（上下左右 4 辺配置・グルーピング ON/OFF・ファイルドラッグ中 `Tab` 起動対応）の描画・アニメーションエンジンを SwiftUI 再評価から AppKit + Core Animation（`StageManagerDrumRollCALayerView` / `StageManagerDrumRollHostView`）へ刷新し、`CALayer` ノード再利用・`presentation()` 起点の単一ターン GPU アニメーション投入・リング反対端折り返し制御（`StageManagerDrumRollCALayerGeometry`）・`allowsGroupOpacity` 単一合成ノードによる二重透け防止・`CAGradientLayer` 端ソフトフェード・`shadowPath` 事前指定・Retina オフスクリーン `CGImage` キャッシュ（`StageManagerDrumRollAssetCache`）を実装 ([PR #188](https://github.com/sawarame/Wintch/pull/188), [Issue #186](https://github.com/sawarame/Wintch/issues/186))
+- **ステージマネージャ型ドラムロールの描画軽量化とライブ前面表示割り込み解消（第 1 段階）**: 通常スイッチャーのステージマネージャ型ドラムロールのカクつきを軽減するため、ライブ前面表示の既定デバウンス時間（`StageManagerPreviewPolicy.defaultPreviewDebounceDuration`）を `100ms` → `180ms` へ延長するとともに直近前面化済みウィンドウ復帰時の同期再検証を非同期デバウンス内へ移動し、サムネイルおよび背面グラデーションへの `.drawingGroup()` 適用（`.ultraThinMaterial`・終了スピナー除外）・画像補間の `.medium` 軽量化・非遷移カードの `Animatable` 補間停止・1 描画あたりの `drumRollLayout` 重複算出削減を実装 ([PR #187](https://github.com/sawarame/Wintch/pull/187), [Issue #185](https://github.com/sawarame/Wintch/issues/185))
+
 ### Fixed
 
 - **macOS 標準ウィンドウタブ（`AXTabGroup`）に基づく非アクティブ裏タブの重複表示統合**: Finder・プレビュー・ターミナル・テキストエディット等の macOS 標準ウィンドウタブ機能（AppKit `NSWindowTabGroup`）を使用するアプリで、1 つのウィンドウに複数タブを開き別の独立ウィンドウも併用した際に非アクティブな裏タブが別ウィンドウとして重複表示される不具合を修正（バックグラウンド AX スキャンでの `AXTabGroup` タブタイトル一覧収集・別スペース退避中のキャッシュ維持、`WindowTabDeduplication` による移動／リサイズによる座標ズレや最大化／フルスクリーン時の統合、表示中 AX 独立ウィンドウ・最小化ウィンドウ・同名別ウィンドウ保護、および `WindowMenuCandidatePairing` でのメニュータイトル誤奪取・二重消費防止を実装） ([PR #184](https://github.com/sawarame/Wintch/pull/184), [Issue #183](https://github.com/sawarame/Wintch/issues/183))
@@ -457,7 +471,8 @@
 - **検索ランチャーとショートカットレコーダー**: トグル式のウィンドウ検索ランチャーモード（デフォルト `Option + Space`、スペース区切り AND ファジー検索）およびキャプチャ式ショートカット設定（双方向競合防止付き）を追加 ([PR #2](https://github.com/sawarame/Wintch/pull/2))
 - **Wintch MVP 初回実装**: macOS 14.0+ 向け軽量ウィンドウ単位スイッチャー（デフォルト `Option + Tab`、画面収録権限不要のリスト表示、複数スペース横断切り替え、MRU＋Z オーダーソート、メニューバー常駐、`scripts/build-app.sh`、ユニットテストおよびドキュメント）を実装 ([PR #1](https://github.com/sawarame/Wintch/pull/1))
 
-[Unreleased]: https://github.com/sawarame/Wintch/compare/v0.6.12...HEAD
+[Unreleased]: https://github.com/sawarame/Wintch/compare/v0.7.0...HEAD
+[v0.7.0]: https://github.com/sawarame/Wintch/compare/v0.6.12...v0.7.0
 [v0.6.12]: https://github.com/sawarame/Wintch/compare/v0.6.11...v0.6.12
 [v0.6.11]: https://github.com/sawarame/Wintch/compare/v0.6.10...v0.6.11
 [v0.6.10]: https://github.com/sawarame/Wintch/compare/v0.6.9...v0.6.10
