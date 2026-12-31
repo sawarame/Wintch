@@ -70,9 +70,76 @@ public final class WindowService: WindowServicing {
         var isPresentInLatestAXScan: Bool
         /// 直近の AX スキャンで `kAXWindowsAttribute` 本体に直接含まれていたか
         var isInPrimaryAXWindowsList: Bool
+        /// 直近の AX スキャンにおける前面→背面順のインデックス（不在時は nil）
+        var latestAXScanOrderIndex: Int?
         /// macOS 標準ウィンドウタブバー（AXTabGroup）から取得した全タブタイトル一覧（別スペース移動後も前回値を維持）
         var windowTabTitles: [String]
         var lastActivatedAt: Date?
+
+        /// 一括 CGWindow 照合用の純粋入力スナップショットへ変換する
+        /// - Returns: 照合に必要なメタデータのみを抽出した `AXWindowMatchInput`
+        func toMatchInput() -> AXWindowMatchInput {
+            AXWindowMatchInput(
+                bounds: bounds,
+                title: title,
+                isMinimized: isMinimized,
+                isPresentInLatestAXScan: isPresentInLatestAXScan,
+                latestAXScanOrderIndex: latestAXScanOrderIndex,
+                lastActivatedAt: lastActivatedAt,
+                preferredCGWindowID: cgWindowID,
+                allowOffscreenNonZeroLayer: WindowService.isFloatingAXSubrole(subrole)
+            )
+        }
+    }
+
+    /// AX ウィンドウ群と CGWindow 群の一括照合に使用する純粋入力スナップショット
+    struct AXWindowMatchInput: Equatable, Sendable {
+        /// AXUIElement のウィンドウ矩形（未取得時は nil）
+        let bounds: CGRect?
+        /// AXUIElement から取得したウィンドウタイトル（任意）
+        let title: String?
+        /// 最小化状態かどうか
+        let isMinimized: Bool
+        /// 直近の AX スキャンで捕捉されたか
+        let isPresentInLatestAXScan: Bool
+        /// 直近の AX スキャンにおける前面→背面順のインデックス（不在時は nil）
+        let latestAXScanOrderIndex: Int?
+        /// 最終アクティブ日時（MRU 降順比較用。未記録時は nil）
+        let lastActivatedAt: Date?
+        /// 前回照合されていた CoreGraphics ウィンドウ ID（未確定時は nil）
+        let preferredCGWindowID: UInt32?
+        /// オフスクリーンの非通常レイヤー（layer != 0）候補との照合を許可するか
+        let allowOffscreenNonZeroLayer: Bool
+
+        /// 照合用入力スナップショットを初期化する
+        /// - Parameters:
+        ///   - bounds: AXUIElement のウィンドウ矩形（未取得時は nil）
+        ///   - title: AXUIElement から取得したウィンドウタイトル（任意）
+        ///   - isMinimized: 最小化状態かどうか（既定値は false）
+        ///   - isPresentInLatestAXScan: 直近の AX スキャンで捕捉されたか（既定値は true）
+        ///   - latestAXScanOrderIndex: 直近の AX スキャンにおける前面→背面順のインデックス（既定値は nil）
+        ///   - lastActivatedAt: 最終アクティブ日時（既定値は nil）
+        ///   - preferredCGWindowID: 前回照合されていた CoreGraphics ウィンドウ ID（既定値は nil）
+        ///   - allowOffscreenNonZeroLayer: オフスクリーンの非通常レイヤー候補との照合を許可するか（既定値は false）
+        init(
+            bounds: CGRect?,
+            title: String? = nil,
+            isMinimized: Bool = false,
+            isPresentInLatestAXScan: Bool = true,
+            latestAXScanOrderIndex: Int? = nil,
+            lastActivatedAt: Date? = nil,
+            preferredCGWindowID: UInt32? = nil,
+            allowOffscreenNonZeroLayer: Bool = false
+        ) {
+            self.bounds = bounds
+            self.title = title
+            self.isMinimized = isMinimized
+            self.isPresentInLatestAXScan = isPresentInLatestAXScan
+            self.latestAXScanOrderIndex = latestAXScanOrderIndex
+            self.lastActivatedAt = lastActivatedAt
+            self.preferredCGWindowID = preferredCGWindowID
+            self.allowOffscreenNonZeroLayer = allowOffscreenNonZeroLayer
+        }
     }
 
     /// 終了要求を送出したウィンドウの追跡情報（別スペース解決済み cg-* 要素の破棄通知・生存確認用）
@@ -547,30 +614,19 @@ public final class WindowService: WindowServicing {
                 didPerformLiveOffscreenRefresh = true
             }
 
-            var matchedCGByIndex: [Int: (zOrder: Int, info: CGWindowMeta)] = [:]
-
-            // 現在スペース上でアクティブ捕捉された非最小化ウィンドウを優先して CGWindow と照合し、
-            // 同一サイズの別スペース履歴ウィンドウによる on-screen CGWindow 奪取を防ぐ
-            let activeIndices = updatedList.indices.filter {
-                updatedList[$0].isPresentInLatestAXScan && !updatedList[$0].isMinimized
-            }
-            let remainingIndices = updatedList.indices.filter {
-                !(updatedList[$0].isPresentInLatestAXScan && !updatedList[$0].isMinimized)
-            }
-
-            for index in activeIndices + remainingIndices {
-                let cached = updatedList[index]
-                let matchedCG = findMatchingCGWindow(
-                    for: cached,
-                    applicationName: appName,
-                    in: pidCGEntries,
-                    excluding: matchedCGWindowIDs
-                )
-                if let matchedCG {
-                    matchedCGWindowIDs.insert(matchedCG.info.windowID)
-                    updatedList[index].cgWindowID = matchedCG.info.windowID
-                    matchedCGByIndex[index] = matchedCG
-                }
+            // 現在スペース上でアクティブ捕捉された非最小化ウィンドウを優先しつつ、
+            // タイトル一致・前回確定済み ID 維持・前面優先（AX スキャン順／MRU 順）の段階照合で
+            // 同サイズ複数ウィンドウ間の cgWindowID 横取り・逆転固定を防ぐ
+            let matchInputs = updatedList.map { $0.toMatchInput() }
+            let matchedCGByIndex = Self.matchAXWindowsToCGWindows(
+                matchInputs,
+                applicationName: appName,
+                cgEntries: pidCGEntries,
+                initiallyExcludedCGWindowIDs: matchedCGWindowIDs
+            )
+            for (index, matchedCG) in matchedCGByIndex {
+                matchedCGWindowIDs.insert(matchedCG.info.windowID)
+                updatedList[index].cgWindowID = matchedCG.info.windowID
             }
 
             // orderOut 閉鎖後のオフスクリーンキャッシュを判定するため、必要な場合のみ「ウィンドウ」メニューを参照する
@@ -2161,6 +2217,7 @@ public final class WindowService: WindowServicing {
         for idx in existing.indices {
             existing[idx].isPresentInLatestAXScan = false
             existing[idx].isInPrimaryAXWindowsList = false
+            existing[idx].latestAXScanOrderIndex = nil
         }
 
         guard !snapshots.isEmpty else {
@@ -2188,6 +2245,7 @@ public final class WindowService: WindowServicing {
                 existing[matchIdx].isMinimized = snapshot.isMinimized
                 existing[matchIdx].isPresentInLatestAXScan = true
                 existing[matchIdx].isInPrimaryAXWindowsList = snapshot.isInPrimaryAXWindowsList
+                existing[matchIdx].latestAXScanOrderIndex = index
                 // 現在スペースで再スキャンされたウィンドウは最新のタブ構成へ更新する（単一タブ化時は空配列へクリア）
                 existing[matchIdx].windowTabTitles = snapshot.windowTabTitles
                 if markFrontmostAsActive && index == 0 && existing[matchIdx].lastActivatedAt == nil {
@@ -2207,6 +2265,7 @@ public final class WindowService: WindowServicing {
                         isMinimized: snapshot.isMinimized,
                         isPresentInLatestAXScan: true,
                         isInPrimaryAXWindowsList: snapshot.isInPrimaryAXWindowsList,
+                        latestAXScanOrderIndex: index,
                         windowTabTitles: snapshot.windowTabTitles,
                         lastActivatedAt: (markFrontmostAsActive && index == 0) ? now : nil
                     )
@@ -2402,13 +2461,35 @@ public final class WindowService: WindowServicing {
             resolvedCGWindowID = existingCGWindowID
         } else {
             let pidCGEntries = fetchOnScreenCGWindowInfos(for: pid)
-            let excludedIDs = Set(list.compactMap(\.cgWindowID))
-            guard let matched = findMatchingCGWindow(
-                for: list[targetIndex],
-                applicationName: frontmost.localizedName,
-                in: pidCGEntries,
-                excluding: excludedIDs
-            ) else {
+            let matched: (zOrder: Int, info: CGWindowMeta)?
+            if list[targetIndex].isPresentInLatestAXScan && !list[targetIndex].isMinimized {
+                // 現在スペース表示中ウィンドウ群を一括で段階照合し、他ウィンドウの確定済み／タイトル一致 CGWindow の誤奪取を防ぐ
+                let activeIndices = list.indices.filter {
+                    list[$0].isPresentInLatestAXScan && !list[$0].isMinimized
+                }
+                let otherSpaceExcludedIDs = Set(
+                    list.indices
+                        .filter { !(list[$0].isPresentInLatestAXScan && !list[$0].isMinimized) }
+                        .compactMap { list[$0].cgWindowID }
+                )
+                let activeInputs = activeIndices.map { list[$0].toMatchInput() }
+                let activeMatches = Self.matchAXWindowsToCGWindows(
+                    activeInputs,
+                    applicationName: frontmost.localizedName,
+                    cgEntries: pidCGEntries,
+                    initiallyExcludedCGWindowIDs: otherSpaceExcludedIDs
+                )
+                matched = activeIndices.firstIndex(of: targetIndex).flatMap { activeMatches[$0] }
+            } else {
+                let excludedIDs = Set(list.compactMap(\.cgWindowID))
+                matched = findMatchingCGWindow(
+                    for: list[targetIndex],
+                    applicationName: frontmost.localizedName,
+                    in: pidCGEntries,
+                    excluding: excludedIDs
+                )
+            }
+            guard let matched else {
                 return
             }
             resolvedCGWindowID = matched.info.windowID
@@ -2808,6 +2889,139 @@ public final class WindowService: WindowServicing {
     /// - Returns: フローティングウィンドウ系のサブロールであれば true
     private nonisolated static func isFloatingAXSubrole(_ subrole: String?) -> Bool {
         subrole == "AXFloatingWindow" || subrole == "AXSystemFloatingWindow"
+    }
+
+    /// 同一 PID の AX ウィンドウ群と CGWindow 群を段階的に照合し、各 AX インデックスに対応する CGWindow を返す
+    /// 1. 現在スペース捕捉済み・非最小化ウィンドウ群を別スペース履歴・最小化ウィンドウ群より先に照合する
+    /// 2. 各グループ内では「タイトル一致が成立する候補 → 前回確定済み ID を矛盾なく維持できる候補 → 残余候補」の 3 段階で確定し、
+    ///    同サイズ・タイトル区別不可の複数ウィンドウ間で奥の未確定キャッシュが手前の確定済み CGWindowID を横取りする逆転を防ぐ
+    /// 3. 各段階内のタイブレークは「直近 AX スキャン順（前面→背面）→ 直近アクティブ時刻（MRU 降順）→ 元の配列順」とする
+    /// - Parameters:
+    ///   - axWindows: 同一 PID の AX ウィンドウ入力配列
+    ///   - applicationName: 所有アプリケーションの表示名（サフィックス付きタイトル照合用。任意）
+    ///   - cgEntries: 該当 PID の CGWindow 情報一覧（Z オーダー付き）
+    ///   - initiallyExcludedCGWindowIDs: 照合前から除外すべき CGWindow ID 集合（既定値は空集合）
+    /// - Returns: 照合に成功した AX インデックスをキーとする `(zOrder, info)` 辞書
+    nonisolated static func matchAXWindowsToCGWindows(
+        _ axWindows: [AXWindowMatchInput],
+        applicationName: String? = nil,
+        cgEntries: [(zOrder: Int, info: CGWindowMeta)],
+        initiallyExcludedCGWindowIDs: Set<UInt32> = []
+    ) -> [Int: (zOrder: Int, info: CGWindowMeta)] {
+        guard !axWindows.isEmpty, !cgEntries.isEmpty else {
+            return [:]
+        }
+
+        var matchedByIndex: [Int: (zOrder: Int, info: CGWindowMeta)] = [:]
+        var excludedIDs = initiallyExcludedCGWindowIDs
+
+        // 現在スペース上でアクティブ捕捉された非最小化ウィンドウを優先して照合し、
+        // 同一サイズの別スペース履歴ウィンドウによる on-screen CGWindow 奪取を防ぐ
+        let activeIndices = axWindows.indices.filter {
+            axWindows[$0].isPresentInLatestAXScan && !axWindows[$0].isMinimized
+        }
+        let remainingIndices = axWindows.indices.filter {
+            !(axWindows[$0].isPresentInLatestAXScan && !axWindows[$0].isMinimized)
+        }
+
+        let isFrontmostOrdered: (Int, Int) -> Bool = { lhsIndex, rhsIndex in
+            let lhs = axWindows[lhsIndex]
+            let rhs = axWindows[rhsIndex]
+            switch (lhs.latestAXScanOrderIndex, rhs.latestAXScanOrderIndex) {
+            case let (lhsOrder?, rhsOrder?) where lhsOrder != rhsOrder:
+                return lhsOrder < rhsOrder
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            default:
+                break
+            }
+            switch (lhs.lastActivatedAt, rhs.lastActivatedAt) {
+            case let (lhsDate?, rhsDate?) where lhsDate != rhsDate:
+                return lhsDate > rhsDate
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            default:
+                break
+            }
+            return lhsIndex < rhsIndex
+        }
+
+        let bestMatchForIndex: (Int, Set<UInt32>) -> (zOrder: Int, info: CGWindowMeta)? = { index, currentExcluded in
+            let input = axWindows[index]
+            guard let axBounds = input.bounds else {
+                return nil
+            }
+            return selectBestCGWindowMatch(
+                axBounds: axBounds,
+                axTitle: input.title,
+                applicationName: applicationName,
+                isMinimized: input.isMinimized,
+                preferOnscreen: input.isPresentInLatestAXScan && !input.isMinimized,
+                preferredCGWindowID: input.preferredCGWindowID,
+                allowOffscreenNonZeroLayer: input.allowOffscreenNonZeroLayer,
+                in: cgEntries,
+                excluding: currentExcluded
+            )
+        }
+
+        for groupIndices in [activeIndices, remainingIndices] where !groupIndices.isEmpty {
+            // 第 1 段階: cgWindowName とタイトルが明確に一致する候補を先に確保する
+            // 同名タイトルが複数ある場合に未確定ウィンドウが確定済みウィンドウの ID を横取りしないよう、
+            // 前回確定済み ID 保有 → 前面順（AX スキャン順／MRU 順）の優先順で処理する
+            let titlePassOrder = groupIndices.sorted { lhsIndex, rhsIndex in
+                let lhsHasPreferred = axWindows[lhsIndex].preferredCGWindowID != nil
+                let rhsHasPreferred = axWindows[rhsIndex].preferredCGWindowID != nil
+                if lhsHasPreferred != rhsHasPreferred {
+                    return lhsHasPreferred
+                }
+                return isFrontmostOrdered(lhsIndex, rhsIndex)
+            }
+            for index in titlePassOrder {
+                let input = axWindows[index]
+                guard let matched = bestMatchForIndex(index, excludedIDs),
+                      doesCGWindowNameMatchTitle(
+                          matched.info.name,
+                          axTitle: input.title,
+                          applicationName: applicationName
+                      ) else {
+                    continue
+                }
+                matchedByIndex[index] = matched
+                excludedIDs.insert(matched.info.windowID)
+            }
+
+            // 第 2 段階: 未照合のうち前回確定済み preferredCGWindowID が生存かつ矛盾なく最適一致する候補を先に確定する
+            let preferredPassOrder = groupIndices
+                .filter { matchedByIndex[$0] == nil && axWindows[$0].preferredCGWindowID != nil }
+                .sorted(by: isFrontmostOrdered)
+            for index in preferredPassOrder {
+                guard let preferredID = axWindows[index].preferredCGWindowID,
+                      let matched = bestMatchForIndex(index, excludedIDs),
+                      matched.info.windowID == preferredID else {
+                    continue
+                }
+                matchedByIndex[index] = matched
+                excludedIDs.insert(matched.info.windowID)
+            }
+
+            // 第 3 段階: 残余の未照合候補を前面優先順（AX スキャン順 → MRU 降順 → 配列順）で照合する
+            let fallbackPassOrder = groupIndices
+                .filter { matchedByIndex[$0] == nil }
+                .sorted(by: isFrontmostOrdered)
+            for index in fallbackPassOrder {
+                guard let matched = bestMatchForIndex(index, excludedIDs) else {
+                    continue
+                }
+                matchedByIndex[index] = matched
+                excludedIDs.insert(matched.info.windowID)
+            }
+        }
+
+        return matchedByIndex
     }
 
     /// キャッシュ済み AX ウィンドウに対応する CGWindow を位置・サイズ・表示状態・履歴連続性・包含比較で特定する
