@@ -353,4 +353,146 @@ struct SwitcherStageManagerDrumRollCALayerTests {
         #expect(hostView.trackingAreaCountForTesting == 0)
         #expect(hostView.hitTestCardCountForTesting == 0)
     }
+
+    /// `StageManagerDrumRollHostView` の全 4 辺配置・選択／ホバー／非選択・グループ透過背面枠・Reduce Motion ON・独立遷移ノードで
+    /// 奥行きフェード用 `CAGradientLayer` マスクが仕様通り適用され、前面 2D 層やドロップシャドウを損なわないことを検証する
+    @Test("CALayer ドラムロールで全 4 辺・状態別・グループ背面枠・遷移ノードへ奥行きフェードマスクが正しく適用される")
+    @MainActor
+    func hostViewAppliesDepthFadeMaskToCardsGroupsAndTransitionsAcrossAllPositions() {
+        let now = Date()
+        let results = [
+            Self.makeResult(id: "g1-a", cgWindowID: 201, pid: 300, appName: "Xcode", title: "Editor", date: now),
+            Self.makeResult(id: "g1-b", cgWindowID: 202, pid: 300, appName: "Xcode", title: "Simulator", date: now.addingTimeInterval(-1)),
+            Self.makeResult(id: "g2-a", cgWindowID: 203, pid: 400, appName: "Safari", title: "Docs", date: now.addingTimeInterval(-2)),
+            Self.makeResult(id: "g2-b", cgWindowID: 204, pid: 400, appName: "Safari", title: "Search", date: now.addingTimeInterval(-3)),
+            Self.makeResult(id: "s1", cgWindowID: 205, pid: 500, appName: "Terminal", title: "zsh", date: now.addingTimeInterval(-4))
+        ]
+
+        let hostView = StageManagerDrumRollHostView(frame: CGRect(x: 0, y: 0, width: 248, height: 600))
+        defer { hostView.cleanup() }
+
+        /// `CAGradientLayer` マスクが期待する奥行きフェードスタイルと一致するかを検証するヘルパー
+        func assertMask(
+            _ maskLayer: CAGradientLayer?,
+            matches expected: SwitcherStageManagerDepthFadeStyle
+        ) {
+            guard let maskLayer else {
+                Issue.record("奥行きフェード用の CAGradientLayer マスクが設定されていない")
+                return
+            }
+            #expect(maskLayer.startPoint == expected.startPoint)
+            #expect(maskLayer.endPoint == expected.endPoint)
+            #expect(maskLayer.bounds.width > 0)
+            #expect(maskLayer.bounds.height > 0)
+
+            let locations = (maskLayer.locations ?? []).map(\.doubleValue)
+            #expect(locations.count == expected.stops.count)
+            for (actualLoc, expectedStop) in zip(locations, expected.stops) {
+                #expect(abs(actualLoc - expectedStop.location) < 0.0001)
+            }
+
+            let cgColors = (maskLayer.colors as? [CGColor]) ?? []
+            #expect(cgColors.count == expected.stops.count)
+            for (actualColor, expectedStop) in zip(cgColors, expected.stops) {
+                #expect(abs(Double(actualColor.alpha) - expectedStop.opacity) < 0.001)
+            }
+        }
+
+        // 1. 全 4 辺配置・選択中／ホバー中／非選択・グループ背面枠（選択・非選択）・Reduce Motion ON を検証
+        for position in StageManagerPosition.allCases {
+            let snapshot = Self.makeSnapshot(
+                results: results,
+                selectedIndex: 0, // g1-a を選択（Xcode グループがハイライト）
+                selectionStepSequence: 0,
+                direction: 0,
+                startSlideOffset: 0,
+                position: position,
+                isGrouped: true,
+                closingWindowIDs: ["g1-a"],
+                hoveredWindowID: "s1", // s1 をホバー
+                reduceMotion: position == .right || position == .bottom
+            )
+            hostView.apply(snapshot: snapshot)
+
+            // 選択中カード: 奥辺 0.85
+            assertMask(
+                hostView.captureDepthFadeMaskLayerForTesting(windowID: "g1-a"),
+                matches: .resolveForCard(isSelected: true, isHovered: false, position: position)
+            )
+            // ホバー中カード: 奥辺 0.72
+            assertMask(
+                hostView.captureDepthFadeMaskLayerForTesting(windowID: "s1"),
+                matches: .resolveForCard(isSelected: false, isHovered: true, position: position)
+            )
+            // 非選択カード: 奥辺 0.60
+            assertMask(
+                hostView.captureDepthFadeMaskLayerForTesting(windowID: "g2-a"),
+                matches: .resolveForCard(isSelected: false, isHovered: false, position: position)
+            )
+
+            // 複数ウィンドウグループの透過背面枠（選択グループ 0.85、非選択グループ 0.60）
+            for section in snapshot.layout.sections where section.isMultiWindowGroup {
+                let isHighlighted = section.containsSelectedIndex(snapshot.selectedIndex)
+                assertMask(
+                    hostView.groupBackdropDepthFadeMaskLayerForTesting(groupID: section.id),
+                    matches: .resolveForGroupBackdrop(isHighlighted: isHighlighted, position: position)
+                )
+            }
+
+            // 前面 2D オーバーレイ層にはマスクが掛かっていないこと、ドロップシャドウと終了スピナーが維持されること
+            for result in results {
+                #expect(!hostView.overlayNodeHasMaskForTesting(windowID: result.entry.id))
+                #expect(hostView.captureHasActiveShadowForTesting(windowID: result.entry.id))
+            }
+            #expect(hostView.activeClosingSpinnerCountForTesting == 1)
+        }
+
+        // 2. ドラムロール移動で生成される独立退場・登場合成ノードのキャプチャ層にも奥行きフェードマスクが適用されること
+        let initialSnapshot = Self.makeSnapshot(
+            results: results,
+            selectedIndex: 0,
+            selectionStepSequence: 0,
+            direction: 0,
+            startSlideOffset: 0,
+            position: .left,
+            isGrouped: false
+        )
+        hostView.apply(snapshot: initialSnapshot)
+
+        let nextLayout = Self.makeSnapshot(
+            results: results,
+            selectedIndex: 1,
+            selectionStepSequence: 1,
+            direction: 1,
+            startSlideOffset: SwitcherStageManagerLayout.defaultCardStepDistance,
+            position: .left,
+            isGrouped: false
+        ).layout
+        let transition = SwitcherStageManagerLayout.buildDrumRollTransition(
+            previousLayout: initialSnapshot.layout,
+            nextLayout: nextLayout,
+            direction: 1,
+            previousSlideOffset: 0,
+            resolvedSlideOffset: nextLayout.forwardStepDistance
+        )
+        let stepSnapshot = Self.makeSnapshot(
+            results: results,
+            selectedIndex: 1,
+            selectionStepSequence: 1,
+            direction: 1,
+            startSlideOffset: nextLayout.forwardStepDistance,
+            transition: transition,
+            position: .left,
+            isGrouped: false
+        )
+        hostView.apply(snapshot: stepSnapshot)
+
+        let transitionMasks = hostView.transitionCaptureDepthFadeMaskLayersForTesting
+        #expect(!transitionMasks.isEmpty)
+        for mask in transitionMasks {
+            #expect(mask.startPoint == CGPoint(x: 0.0, y: 0.5))
+            #expect(mask.endPoint == CGPoint(x: 1.0, y: 0.5))
+            #expect((mask.colors as? [CGColor])?.count == 4)
+        }
+    }
 }

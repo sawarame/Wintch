@@ -1668,7 +1668,11 @@ public struct SwitcherStageManagerView: View {
                 .padding(SwitcherStageManagerLayout.groupInnerPadding)
                 .background {
                     if renderLayer != .overlayOnly {
-                        // 複数ウィンドウグループの透過背面枠は内部サムネイルと同一 3D 平面・共通消失点で傾けて描画する
+                        // 複数ウィンドウグループの透過背面枠は内部サムネイルと同一 3D 平面・共通消失点で傾け、同一方向の奥行きフェードを適用する
+                        let groupDepthFadeStyle = SwitcherStageManagerDepthFadeStyle.resolveForGroupBackdrop(
+                            isHighlighted: isGroupHighlighted,
+                            position: position
+                        )
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .fill(
                                 isGroupHighlighted
@@ -1683,6 +1687,9 @@ public struct SwitcherStageManagerView: View {
                                             : Color.white.opacity(0.20),
                                         lineWidth: isGroupHighlighted ? 1.5 : 1.0
                                     )
+                            }
+                            .mask {
+                                StageManagerDepthFadeMaskView(style: groupDepthFadeStyle)
                             }
                             .modifier(
                                 StageManagerSharedPerspectiveEffect(
@@ -2666,6 +2673,23 @@ internal struct StageManagerDrumRollEdgeTransitionModifier: ViewModifier, Animat
     }
 }
 
+/// ステージマネージャ型の 3D キャプチャおよびグループ背面枠へ適用する奥行きフェードマスクビュー
+internal struct StageManagerDepthFadeMaskView: View {
+    /// 適用する奥行きフェードスタイル
+    let style: SwitcherStageManagerDepthFadeStyle
+
+    /// グラデーションマスクビューの本体構築
+    var body: some View {
+        LinearGradient(
+            stops: style.stops.map { stop in
+                Gradient.Stop(color: .black.opacity(stop.opacity), location: stop.location)
+            },
+            startPoint: UnitPoint(x: style.startPoint.x, y: style.startPoint.y),
+            endPoint: UnitPoint(x: style.endPoint.x, y: style.endPoint.y)
+        )
+    }
+}
+
 /// ステージマネージャ型の単体カード左下および複数ウィンドウグループ枠左下に重ねて表示する正面向きアプリアイコンビュー
 internal struct StageManagerOverlayAppIconView: View {
     /// 表示対象のアプリケーションアイコン画像（未取得時は macwindow シンボルをフォールバック表示）
@@ -2820,6 +2844,15 @@ internal struct StageManagerWindowCardView: View {
             isSelected: isSelected,
             isHovered: isHovered,
             reduceMotion: reduceMotion
+        )
+    }
+
+    /// 現在の選択・ホバー状態および配置位置に応じた奥行きフェードスタイル
+    internal var depthFadeStyle: SwitcherStageManagerDepthFadeStyle {
+        SwitcherStageManagerDepthFadeStyle.resolveForCard(
+            isSelected: isSelected,
+            isHovered: isHovered,
+            position: position
         )
     }
 
@@ -2979,9 +3012,9 @@ internal struct StageManagerWindowCardView: View {
                 maxWidth: maxPreviewWidth,
                 maxHeight: SwitcherStageManagerLayout.previewHeight
             )
-            // 元画像比率と完全一致する実描画サイズへ角丸クリップ・枠線オーバーレイを適用し、
+            // 元画像比率と完全一致する実描画サイズへ角丸クリップ・枠線オーバーレイ・奥行きフェードマスクを適用し、
             // GPU（Metal）テクスチャへ事前合成してから 3D 射影へ渡すことで毎フレームの描画負荷を軽減する
-            // （AppKit スピナーを含む closingOverlay は .drawingGroup() の外側へ配置して描画崩れを防ぐ）
+            // （AppKit スピナーを含む closingOverlay はマスクおよび .drawingGroup() の外側へ配置して視認性と描画崩れを防ぐ）
             Image(nsImage: thumbnail)
                 .resizable()
                 .interpolation(.medium)
@@ -2992,6 +3025,9 @@ internal struct StageManagerWindowCardView: View {
                     thumbnailBorderOverlay(shape: shape)
                         .animation(selectionHighlightAnimation, value: isSelected)
                         .animation(hoverHighlightAnimation, value: isHovered)
+                }
+                .mask {
+                    StageManagerDepthFadeMaskView(style: depthFadeStyle)
                 }
                 .drawingGroup()
                 .overlay {
@@ -3011,13 +3047,19 @@ internal struct StageManagerWindowCardView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: SwitcherStageManagerLayout.previewHeight)
-            .overlay { closingOverlay }
             .clipShape(shape)
             .overlay {
                 // 枠線の選択・ホバー変化のみを 3D 射影エフェクトの内側で独立アニメーションさせる
                 thumbnailBorderOverlay(shape: shape)
                     .animation(selectionHighlightAnimation, value: isSelected)
                     .animation(hoverHighlightAnimation, value: isHovered)
+            }
+            .mask {
+                StageManagerDepthFadeMaskView(style: depthFadeStyle)
+            }
+            .overlay {
+                closingOverlay
+                    .clipShape(shape)
             }
         }
     }

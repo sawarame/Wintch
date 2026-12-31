@@ -105,6 +105,168 @@ public struct SwitcherStageManagerCardVisualState: Equatable, Sendable {
     }
 }
 
+/// ステージマネージャ型の奥行きフェードマスクを構成するグラデーションストップ値
+public struct SwitcherStageManagerDepthFadeStop: Equatable, Sendable {
+    /// 手前辺（0.0）〜奥辺（1.0）の正規化位置
+    public let location: Double
+
+    /// マスク不透明度（0.0 = 完全透明、1.0 = 完全不透明）
+    public let opacity: Double
+
+    /// 奥行きフェードのグラデーションストップを初期化する
+    /// - Parameters:
+    ///   - location: 手前辺基準の正規化位置（0.0〜1.0）
+    ///   - opacity: マスク不透明度（0.0〜1.0）
+    public init(location: Double, opacity: Double) {
+        self.location = location.isFinite ? min(max(location, 0.0), 1.0) : 0.0
+        self.opacity = opacity.isFinite ? min(max(opacity, 0.0), 1.0) : 0.0
+    }
+}
+
+/// ステージマネージャ型の 3D キャプチャおよびグループ透過背面枠へ適用する奥行きフェードスタイル（手前辺 → 奥辺へなだらかに薄くなるマスク定義）
+public struct SwitcherStageManagerDepthFadeStyle: Equatable, Sendable {
+    /// 画面端側（手前辺）の基準不透明度（完全不透明）
+    public static let nearEdgeOpacity: Double = 1.0
+
+    /// 非選択カードおよび非選択グループ背面枠の画面内側（奥辺）不透明度
+    public static let defaultFarEdgeOpacity: Double = 0.60
+
+    /// ホバー中カード（非選択）の画面内側（奥辺）不透明度
+    public static let hoveredFarEdgeOpacity: Double = 0.72
+
+    /// 選択中カードおよび選択中グループ背面枠の画面内側（奥辺）不透明度
+    public static let selectedFarEdgeOpacity: Double = 0.85
+
+    /// 手前側を十分に鮮明に保つ前半中間ストップ位置
+    public static let midNearLocation: Double = 0.35
+
+    /// 前半中間ストップでの減衰係数（手前〜中盤の鮮明さを維持）
+    public static let midNearAttenuation: Double = 0.14
+
+    /// 中盤から奥辺にかけて自然減衰させる後半中間ストップ位置
+    public static let midFarLocation: Double = 0.72
+
+    /// 後半中間ストップでの減衰係数
+    public static let midFarAttenuation: Double = 0.56
+
+    /// 適用対象のステージマネージャ配置位置
+    public let position: StageManagerPosition
+
+    /// グラデーション開始点（手前辺・上原点 `[0, 1] × [0, 1]` 正規化座標）
+    public let startPoint: CGPoint
+
+    /// グラデーション終了点（奥辺・上原点 `[0, 1] × [0, 1]` 正規化座標）
+    public let endPoint: CGPoint
+
+    /// 画面内側（奥辺）の最終不透明度
+    public let farEdgeOpacity: Double
+
+    /// 手前辺（0.0）〜奥辺（1.0）の 4 段階グラデーションストップ配列
+    public let stops: [SwitcherStageManagerDepthFadeStop]
+
+    /// 奥行きフェードスタイルを初期化する
+    /// - Parameters:
+    ///   - position: ステージマネージャ配置位置
+    ///   - startPoint: 手前辺側の正規化開始座標
+    ///   - endPoint: 奥辺側の正規化終了座標
+    ///   - farEdgeOpacity: 奥辺の目標不透明度
+    ///   - stops: 正規化位置昇順のグラデーションストップ配列
+    public init(
+        position: StageManagerPosition,
+        startPoint: CGPoint,
+        endPoint: CGPoint,
+        farEdgeOpacity: Double,
+        stops: [SwitcherStageManagerDepthFadeStop]
+    ) {
+        self.position = position
+        self.startPoint = startPoint
+        self.endPoint = endPoint
+        self.farEdgeOpacity = farEdgeOpacity.isFinite ? min(max(farEdgeOpacity, 0.0), 1.0) : Self.nearEdgeOpacity
+        self.stops = stops
+    }
+
+    /// 配置位置に応じた「画面端側（手前辺）→ 画面内側（奥辺）」の正規化グラデーション始点・終点を返す
+    /// - Parameter position: ステージマネージャ配置位置
+    /// - Returns: 上原点 `[0, 1] × [0, 1]` 座標系の始点・終点ペア
+    public static func gradientEndpoints(
+        for position: StageManagerPosition
+    ) -> (startPoint: CGPoint, endPoint: CGPoint) {
+        switch position {
+        case .left:
+            return (CGPoint(x: 0.0, y: 0.5), CGPoint(x: 1.0, y: 0.5))
+        case .right:
+            return (CGPoint(x: 1.0, y: 0.5), CGPoint(x: 0.0, y: 0.5))
+        case .top:
+            return (CGPoint(x: 0.5, y: 0.0), CGPoint(x: 0.5, y: 1.0))
+        case .bottom:
+            return (CGPoint(x: 0.5, y: 1.0), CGPoint(x: 0.5, y: 0.0))
+        }
+    }
+
+    /// 奥辺の目標不透明度から、手前側を鮮明に保ちながら奥辺へなだらかに薄くなる 4 ストップ配列を生成する
+    /// - Parameter farEdgeOpacity: 奥辺（`location == 1.0`）の目標不透明度（0.0〜1.0）
+    /// - Returns: 4 点のグラデーションストップ配列
+    public static func makeStops(farEdgeOpacity: Double) -> [SwitcherStageManagerDepthFadeStop] {
+        let clampedFar = farEdgeOpacity.isFinite ? min(max(farEdgeOpacity, 0.0), 1.0) : nearEdgeOpacity
+        let drop = nearEdgeOpacity - clampedFar
+        return [
+            SwitcherStageManagerDepthFadeStop(location: 0.0, opacity: nearEdgeOpacity),
+            SwitcherStageManagerDepthFadeStop(location: midNearLocation, opacity: nearEdgeOpacity - drop * midNearAttenuation),
+            SwitcherStageManagerDepthFadeStop(location: midFarLocation, opacity: nearEdgeOpacity - drop * midFarAttenuation),
+            SwitcherStageManagerDepthFadeStop(location: 1.0, opacity: clampedFar)
+        ]
+    }
+
+    /// 個別ウィンドウカードの選択・ホバー状態と配置位置から適用すべき奥行きフェードスタイルを算出する
+    /// - Parameters:
+    ///   - isSelected: カードが現在選択中かどうか
+    ///   - isHovered: マウスカーソルがカード上にあるかどうか
+    ///   - position: ステージマネージャ配置位置
+    /// - Returns: カードのキャプチャ本体（実画像／スケルトン・枠線）へ適用する奥行きフェードスタイル
+    public static func resolveForCard(
+        isSelected: Bool,
+        isHovered: Bool,
+        position: StageManagerPosition
+    ) -> SwitcherStageManagerDepthFadeStyle {
+        let farOpacity: Double
+        if isSelected {
+            farOpacity = selectedFarEdgeOpacity
+        } else if isHovered {
+            farOpacity = hoveredFarEdgeOpacity
+        } else {
+            farOpacity = defaultFarEdgeOpacity
+        }
+        let endpoints = gradientEndpoints(for: position)
+        return SwitcherStageManagerDepthFadeStyle(
+            position: position,
+            startPoint: endpoints.startPoint,
+            endPoint: endpoints.endPoint,
+            farEdgeOpacity: farOpacity,
+            stops: makeStops(farEdgeOpacity: farOpacity)
+        )
+    }
+
+    /// 複数ウィンドウグループの 3D 透過背面枠に適用する奥行きフェードスタイルを算出する
+    /// - Parameters:
+    ///   - isHighlighted: グループ内に選択中ウィンドウを含むかどうか
+    ///   - position: ステージマネージャ配置位置
+    /// - Returns: グループ透過背面枠へ適用する奥行きフェードスタイル
+    public static func resolveForGroupBackdrop(
+        isHighlighted: Bool,
+        position: StageManagerPosition
+    ) -> SwitcherStageManagerDepthFadeStyle {
+        let farOpacity = isHighlighted ? selectedFarEdgeOpacity : defaultFarEdgeOpacity
+        let endpoints = gradientEndpoints(for: position)
+        return SwitcherStageManagerDepthFadeStyle(
+            position: position,
+            startPoint: endpoints.startPoint,
+            endPoint: endpoints.endPoint,
+            farEdgeOpacity: farOpacity,
+            stops: makeStops(farEdgeOpacity: farOpacity)
+        )
+    }
+}
+
 /// ステージマネージャ型一覧内に配置する個別ウィンドウカードのスナップショットモデル
 public struct SwitcherStageManagerCardItem: Identifiable, Equatable, Sendable {
     /// 全体表示配列上の統一インデックス
