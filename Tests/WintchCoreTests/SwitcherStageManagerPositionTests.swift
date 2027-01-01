@@ -459,7 +459,7 @@ struct SwitcherStageManagerPositionTests {
 
         // 右矢印（次候補）で横ステップ距離（+200pt）のスライドと遷移モデルが同期設定される
         viewModel.moveSelection(.right)
-        #expect(viewModel.drumRollSlideOffsetY == SwitcherStageManagerLayout.defaultCardStepDistance(for: .top))
+        #expect(viewModel.drumRollSlideStartOffsetY == SwitcherStageManagerLayout.defaultCardStepDistance(for: .top))
         #expect(viewModel.drumRollTransition != nil)
         #expect(viewModel.drumRollTransition?.exitingEdge == .top)
     }
