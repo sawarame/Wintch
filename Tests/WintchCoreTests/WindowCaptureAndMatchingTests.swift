@@ -273,18 +273,38 @@ struct WindowCaptureAndMatchingTests {
     }
 
     /// 実行中に権限失効を検知した場合、サービスおよび共有権限サービスが未許可状態へ切り替わり、
-    /// 次回以降の captureThumbnails 呼び出しが即座に抑止されることを検証する
-    @Test("権限拒否検知時は共有権限サービスへ失効を記録し以降のステータス確認と再リクエストを抑止する")
+    /// 通常ステータス確認および captureThumbnails は即座に抑止される一方、
+    /// requestPermission() はスキップされず OS 要求クロージャを実行して許可時に失効フラグを解除することを検証する
+    @Test("権限拒否検知後は通常確認とキャプチャを抑止しつつ requestPermission はスキップせず許可時に失効解除する")
     @MainActor
-    func permissionDeniedMarksSessionRevokedAndSuppressesSubsequentRequests() async {
-        let permissionService = ScreenRecordingPermissionService()
-        let captureService = WindowCaptureService(screenRecordingPermissionService: permissionService)
+    func permissionDeniedMarksSessionRevokedAndRequestPermissionRunsWithoutSkipping() async {
+        var preflightGranted = true
+        var requestGranted = false
+        var preflightCallCount = 0
+        var requestCallCount = 0
 
-        // 権限拒否を検知すると共有サービスもセッション内失効状態へ遷移する
+        let permissionService = ScreenRecordingPermissionService(
+            preflightAccessProvider: {
+                preflightCallCount += 1
+                return preflightGranted
+            },
+            requestAccessProvider: {
+                requestCallCount += 1
+                return requestGranted
+            }
+        )
+        let captureService = WindowCaptureService(screenRecordingPermissionService: permissionService)
+        let dummyImage = NSImage(size: NSSize(width: 20, height: 12))
+        captureService.storeInCache(dummyImage, for: 101)
+
+        // 権限拒否を検知すると共有サービスもセッション内失効状態へ遷移し、既存キャッシュは破棄される
         captureService.handlePermissionDenied()
 
+        #expect(captureService.cachedThumbnail(for: 101) == nil)
+        #expect(captureService.hasScreenRecordingPermission() == false)
         #expect(permissionService.currentStatus() == .denied)
-        #expect(permissionService.requestPermission() == false)
+        // セッション内失効中は通常確認で OS preflight へ進まず .denied を返す
+        #expect(preflightCallCount == 0)
 
         // 失効後は captureThumbnails を呼んでも OS API に進まず安全に即終了する
         var capturedCount = 0
@@ -295,6 +315,83 @@ struct WindowCaptureAndMatchingTests {
             capturedCount += 1
         }
         #expect(capturedCount == 0)
+
+        // 失効状態でも requestPermission() はスキップせず OS 要求クロージャを必ず実行する（未許可なら失効維持）
+        #expect(permissionService.requestPermission() == false)
+        #expect(requestCallCount == 1)
+        #expect(permissionService.currentStatus() == .denied)
+        #expect(preflightCallCount == 0)
+
+        // OS 要求クロージャが true を返した場合は失効フラグが解除され、currentStatus() も .granted へ復帰する
+        requestGranted = true
+        preflightGranted = true
+        #expect(permissionService.requestPermission() == true)
+        #expect(requestCallCount == 2)
+        #expect(permissionService.currentStatus() == .granted)
+        #expect(preflightCallCount == 1)
+    }
+
+    /// ScreenRecordingPermissionService の明示的再確認（recheckStatus）で OS 側が許可済みを返した場合のみ
+    /// セッション内失効フラグが解除されて .granted へ復帰し、未許可の場合は .denied が維持されることを検証する
+    @Test("ScreenRecordingPermissionService.recheckStatus は OS 許可時のみ失効フラグを解除し未許可時は denied を維持する")
+    @MainActor
+    func recheckStatusClearsRevokedFlagOnlyWhenOSReportsGranted() {
+        var preflightGranted = false
+        var preflightCallCount = 0
+
+        let permissionService = ScreenRecordingPermissionService(
+            preflightAccessProvider: {
+                preflightCallCount += 1
+                return preflightGranted
+            },
+            requestAccessProvider: { false }
+        )
+
+        permissionService.markAccessRevoked()
+        #expect(permissionService.currentStatus() == .denied)
+        #expect(preflightCallCount == 0)
+
+        // OS 側が未許可（false）のまま再確認した場合は .denied を維持し、通常の currentStatus() も失効扱いを継続する
+        #expect(permissionService.recheckStatus() == .denied)
+        #expect(preflightCallCount == 1)
+        #expect(permissionService.currentStatus() == .denied)
+        #expect(preflightCallCount == 1)
+
+        // OS 側が許可済み（true）を返した状態で明示的に再確認すると失効フラグが解除されて .granted へ復帰する
+        preflightGranted = true
+        #expect(permissionService.recheckStatus() == .granted)
+        #expect(preflightCallCount == 2)
+        #expect(permissionService.currentStatus() == .granted)
+        #expect(preflightCallCount == 3)
+    }
+
+    /// WindowCaptureService で実行時拒否を検知したあと、権限サービス復帰と resetPermissionDeniedState() により
+    /// セッション内のキャプチャ処理が再び許可状態へ復帰することを検証する
+    @Test("WindowCaptureService は実行時拒否検知後に権限復帰とリセットでキャプチャを再開可能になる")
+    @MainActor
+    func windowCaptureServiceResumesAfterResetPermissionDeniedState() {
+        var preflightGranted = true
+        let permissionService = ScreenRecordingPermissionService(
+            preflightAccessProvider: { preflightGranted },
+            requestAccessProvider: { preflightGranted }
+        )
+        let captureService = WindowCaptureService(screenRecordingPermissionService: permissionService)
+
+        #expect(captureService.hasScreenRecordingPermission() == true)
+
+        // 実行時拒否検知でキャプチャ側・権限側ともに拒否状態になる
+        captureService.handlePermissionDenied()
+        #expect(permissionService.currentStatus() == .denied)
+        #expect(captureService.hasScreenRecordingPermission() == false)
+
+        // 権限サービスだけ明示再確認で復帰しても、キャプチャ側の拒否状態リセット前は安全に抑止される
+        preflightGranted = true
+        #expect(permissionService.recheckStatus() == .granted)
+        #expect(captureService.hasScreenRecordingPermission() == false)
+
+        // 権限復帰に伴い resetPermissionDeniedState() を呼ぶと、キャプチャ処理が再び再開可能になる
+        captureService.resetPermissionDeniedState()
+        #expect(captureService.hasScreenRecordingPermission() == true)
     }
 
     /// 全体スキャン時や別スペースに独立 CGWindow が生存している場合、通常サイズの同矩形キャッシュを誤削除しないことを検証する

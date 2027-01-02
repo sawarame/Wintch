@@ -702,4 +702,148 @@ struct SettingsViewModelTests {
         #expect(store.saveDragTabSwitcherEnabledCallCount == 2)
         #expect(monitor.updatedDragTabSwitcherEnabledHistory == [false, true])
     }
+
+    /// 画面収録権限リクエスト後に依然未許可の場合はフィードバック表示が有効になり、
+    /// 許可への遷移または双方非キャプチャ形式への切替時にリセットされること、
+    /// さらに初回ユーザー保護（システム設定を自動起動しない）とオプトイン原則が維持されることを検証する
+    @Test("画面収録権限リクエスト後のフィードバック表示・リセット条件・初回保護・オプトイン原則を検証する")
+    @MainActor
+    func screenRecordingRequestFeedbackLifecycleAndOptInGuard() {
+        let screenRecordingService = MockScreenRecordingPermissionService()
+        screenRecordingService.stubbedStatus = .denied
+        let viewModel = SettingsViewModel(
+            preferencesStore: MockPreferencesStore(),
+            hotKeyMonitor: MockHotKeyMonitor(),
+            launchAtLoginService: MockLaunchAtLoginService(),
+            permissionService: MockAccessibilityPermissionService(),
+            screenRecordingPermissionService: screenRecordingService
+        )
+
+        var grantedNotificationCount = 0
+        viewModel.onScreenRecordingPermissionGranted = {
+            grantedNotificationCount += 1
+        }
+
+        // 初期状態（双方リスト型）では画面収録権限 API を一切呼ばずフィードバックも無効
+        #expect(viewModel.usesCaptureDisplayStyle == false)
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == false)
+        viewModel.requestScreenRecordingPermission()
+        viewModel.recheckScreenRecordingPermission()
+        viewModel.refreshStatus()
+        #expect(screenRecordingService.requestPermissionCallCount == 0)
+        #expect(screenRecordingService.recheckStatusCallCount == 0)
+        #expect(screenRecordingService.currentStatusCallCount == 0)
+        #expect(screenRecordingService.openSystemSettingsCallCount == 0)
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == false)
+
+        // 通常・ランチャー双方をキャプチャ系へ切り替え、未許可状態で「権限をリクエスト」を押下
+        viewModel.updateNormalDisplayStyle(.capture)
+        viewModel.updateLauncherDisplayStyle(.stageManager)
+        #expect(viewModel.screenRecordingStatus == .denied)
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == false)
+
+        viewModel.requestScreenRecordingPermission()
+        #expect(screenRecordingService.requestPermissionCallCount == 1)
+        // 初回 OS ダイアログと競合しないよう自動でシステム設定ウィンドウを開かない
+        #expect(screenRecordingService.openSystemSettingsCallCount == 0)
+        #expect(viewModel.screenRecordingStatus == .denied)
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == true)
+        #expect(grantedNotificationCount == 0)
+
+        // 未許可のまま明示再確認・refreshStatus してもフィードバック表示は維持される
+        viewModel.recheckScreenRecordingPermission()
+        #expect(screenRecordingService.recheckStatusCallCount == 1)
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == true)
+        viewModel.refreshStatus()
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == true)
+
+        // 片方だけ非キャプチャ（リスト型）に戻しても、もう片方がキャプチャ系ならフィードバックは維持される
+        viewModel.updateNormalDisplayStyle(.list)
+        #expect(viewModel.usesCaptureDisplayStyle == true)
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == true)
+
+        // 双方を非キャプチャ（リスト型）へ戻すとフィードバックが即座にリセットされ、以降は権限 API を呼ばない
+        let statusCallsBeforeBothNonCapture = screenRecordingService.currentStatusCallCount
+        let recheckCallsBeforeBothNonCapture = screenRecordingService.recheckStatusCallCount
+        let requestCallsBeforeBothNonCapture = screenRecordingService.requestPermissionCallCount
+        viewModel.updateLauncherDisplayStyle(.list)
+        #expect(viewModel.usesCaptureDisplayStyle == false)
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == false)
+        viewModel.requestScreenRecordingPermission()
+        viewModel.recheckScreenRecordingPermission()
+        viewModel.refreshStatus()
+        #expect(screenRecordingService.currentStatusCallCount == statusCallsBeforeBothNonCapture)
+        #expect(screenRecordingService.recheckStatusCallCount == recheckCallsBeforeBothNonCapture)
+        #expect(screenRecordingService.requestPermissionCallCount == requestCallsBeforeBothNonCapture)
+
+        // 再度キャプチャ系でリクエスト後に「再確認」で .granted になった場合はフィードバックが解除され復帰通知が発火する
+        viewModel.updateNormalDisplayStyle(.stageManager)
+        viewModel.requestScreenRecordingPermission()
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == true)
+
+        screenRecordingService.stubbedStatus = .granted
+        viewModel.recheckScreenRecordingPermission()
+        #expect(viewModel.screenRecordingStatus == .granted)
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == false)
+        #expect(grantedNotificationCount == 1)
+
+        // 再度未許可 → リクエスト後に refreshStatus() で .granted になった場合もリセットされる
+        screenRecordingService.stubbedStatus = .denied
+        viewModel.requestScreenRecordingPermission()
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == true)
+
+        screenRecordingService.stubbedStatus = .granted
+        viewModel.refreshStatus()
+        #expect(viewModel.screenRecordingStatus == .granted)
+        #expect(viewModel.hasRequestedScreenRecordingWithoutGrant == false)
+        #expect(grantedNotificationCount == 2)
+    }
+
+    /// AppCoordinator 経由で設定画面の「権限をリクエスト」または「再確認」により画面収録権限が許可へ復帰した際、
+    /// WindowCaptureService のセッション内拒否状態が連動してリセットされることを検証する
+    @Test("AppCoordinator で画面収録権限の復帰時に WindowCaptureService の拒否状態が連動リセットされる")
+    @MainActor
+    func coordinatorResetsWindowCaptureDeniedStateWhenScreenRecordingRecovered() {
+        var preflightGranted = false
+        var requestGranted = false
+        let permissionService = ScreenRecordingPermissionService(
+            preflightAccessProvider: { preflightGranted },
+            requestAccessProvider: { requestGranted }
+        )
+        let captureService = WindowCaptureService(screenRecordingPermissionService: permissionService)
+        let store = MockPreferencesStore()
+        store.storedNormalDisplayStyle = .capture
+
+        let coordinator = AppCoordinator(
+            windowService: MockWindowService(),
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            preferencesStore: store,
+            launchAtLoginService: MockLaunchAtLoginService(),
+            iconProvider: MockIconProvider(),
+            installedAppService: MockInstalledAppService(),
+            screenRecordingPermissionService: permissionService,
+            windowCaptureService: captureService
+        )
+
+        // 実行時拒否をシミュレート
+        captureService.handlePermissionDenied()
+        #expect(captureService.hasScreenRecordingPermission() == false)
+
+        // 設定画面の「再確認」で OS 側が許可済みを返すと、権限・キャプチャ双方の拒否状態が解除される
+        preflightGranted = true
+        coordinator.settingsViewModel.recheckScreenRecordingPermission()
+        #expect(coordinator.settingsViewModel.screenRecordingStatus == .granted)
+        #expect(captureService.hasScreenRecordingPermission() == true)
+
+        // 再度実行時拒否を検知したあと、設定画面の「権限をリクエスト」で許可された場合も連動して解除される
+        captureService.handlePermissionDenied()
+        #expect(captureService.hasScreenRecordingPermission() == false)
+        requestGranted = true
+        preflightGranted = true
+        coordinator.settingsViewModel.requestScreenRecordingPermission()
+        #expect(coordinator.settingsViewModel.screenRecordingStatus == .granted)
+        #expect(coordinator.settingsViewModel.hasRequestedScreenRecordingWithoutGrant == false)
+        #expect(captureService.hasScreenRecordingPermission() == true)
+    }
 }

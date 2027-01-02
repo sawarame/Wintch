@@ -781,8 +781,14 @@ final class MockScreenRecordingPermissionService: ScreenRecordingPermissionServi
     var stubbedStatus: ScreenRecordingPermissionStatus = .granted
     /// requestPermission() の戻り値スタブ（nil の場合は stubbedStatus == .granted）
     var requestPermissionResult: Bool?
+    /// requestPermission() 実行時に任意の副作用を差し込むフック
+    var onRequestPermission: (() -> Void)?
+    /// recheckStatus() 実行時に任意の副作用を差し込むフック
+    var onRecheckStatus: (() -> Void)?
     /// currentStatus が呼ばれた回数
     var currentStatusCallCount = 0
+    /// recheckStatus が呼ばれた回数
+    var recheckStatusCallCount = 0
     /// requestPermission が呼ばれた回数
     var requestPermissionCallCount = 0
     /// openSystemSettings が呼ばれた回数
@@ -797,11 +803,20 @@ final class MockScreenRecordingPermissionService: ScreenRecordingPermissionServi
         return stubbedStatus
     }
 
+    /// 明示的な再確認として画面収録権限状態を返す
+    /// - Returns: スタブ設定された画面収録権限状態
+    func recheckStatus() -> ScreenRecordingPermissionStatus {
+        recheckStatusCallCount += 1
+        onRecheckStatus?()
+        return stubbedStatus
+    }
+
     /// 画面収録権限リクエストを記録する
     /// - Returns: 設定されたスタブ結果
     @discardableResult
     func requestPermission() -> Bool {
         requestPermissionCallCount += 1
+        onRequestPermission?()
         if let requestPermissionResult {
             return requestPermissionResult
         }
@@ -861,6 +876,8 @@ final class MockWindowCaptureService: WindowCaptureServicing {
     var cachedThumbnailLookupOrder: [UInt32] = []
     /// clearCache が呼ばれた回数
     var clearCacheCallCount = 0
+    /// resetPermissionDeniedState が呼ばれた回数
+    var resetPermissionDeniedStateCallCount = 0
     /// updateExclusionRules が呼ばれた際のルール履歴
     var updatedExclusionRulesHistory: [[CaptureExclusionRule]] = []
     /// 現在設定されているキャプチャ除外ルール一覧
@@ -1042,6 +1059,11 @@ final class MockWindowCaptureService: WindowCaptureServicing {
     func updateExclusionRules(_ rules: [CaptureExclusionRule]) {
         currentExclusionRules = rules
         updatedExclusionRulesHistory.append(rules)
+    }
+
+    /// 画面収録権限の拒否状態リセットを記録する
+    func resetPermissionDeniedState() {
+        resetPermissionDeniedStateCallCount += 1
     }
 }
 

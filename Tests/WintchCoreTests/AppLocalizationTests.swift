@@ -136,6 +136,11 @@ struct AppLocalizationTests {
             #expect(!strings.updateErrorMessage(for: .rateLimited).isEmpty)
             #expect(!strings.updateErrorMessage(for: .teamIdentifierMismatch).isEmpty)
 
+            // 画面収録権限の常時補足およびリクエスト後フィードバックが全 5 言語で独立定義されていること
+            #expect(!strings.settingsScreenRecordingRestartNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            #expect(!strings.settingsScreenRecordingRequestFeedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            #expect(strings.settingsScreenRecordingRestartNote != strings.settingsScreenRecordingRequestFeedback)
+
             // ドメイン列挙型の表示文言も全言語で非空であること
             for tab in SettingsTab.allCases {
                 #expect(!tab.title(in: language).isEmpty)
@@ -423,10 +428,13 @@ struct AppLocalizationTests {
             legacyPermissionVM.updateLanguage(language)
             overridePermissionVM.updateLanguage(language)
 
-            // 両権限未許可状態での全 4 タブ（システムタブの権限リクエストボタン展開時を含む）レイアウトを検証
+            // 両権限未許可状態かつリクエスト後フィードバック表示状態での全タブ（「スイッチャー」「ランチャー」「システム」の 3 箇所を含む）レイアウトを検証
             permissionService.stubbedStatus = .denied
             screenRecordingService.stubbedStatus = .denied
-            settingsVM.refreshStatus()
+            settingsVM.updateNormalDisplayStyle(.capture)
+            settingsVM.updateLauncherDisplayStyle(.stageManager)
+            settingsVM.requestScreenRecordingPermission()
+            #expect(settingsVM.hasRequestedScreenRecordingWithoutGrant == true)
 
             for tab in SettingsTab.allCases {
                 settingsVM.selectTab(tab)
@@ -444,10 +452,12 @@ struct AppLocalizationTests {
                 #expect(settingsHosting.fittingSize.height >= SettingsView.minimumHeight)
             }
 
-            // 両権限許可済み状態でのシステムタブレイアウトも検証
+            // 両権限許可済み状態でのシステムタブレイアウトも検証（フィードバックも解除されること）
             permissionService.stubbedStatus = .granted
             screenRecordingService.stubbedStatus = .granted
+            settingsVM.recheckScreenRecordingPermission()
             settingsVM.refreshStatus()
+            #expect(settingsVM.hasRequestedScreenRecordingWithoutGrant == false)
             settingsVM.selectTab(.system)
             settingsHosting.rootView = SettingsView(viewModel: settingsVM, appIdentity: identity)
             settingsHosting.frame = NSRect(

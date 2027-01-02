@@ -658,6 +658,10 @@ public final class AppCoordinator {
             self.updatePermissionState(.granted)
         }
 
+        settingsViewModel.onScreenRecordingPermissionGranted = { [weak self] in
+            self?.windowCaptureService.resetPermissionDeniedState()
+        }
+
         settingsViewModel.onSelectedTabChanged = { [weak self] _ in
             self?.syncSettingsWindowTitle()
         }

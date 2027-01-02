@@ -119,7 +119,9 @@ public enum AppStringKey: String, CaseIterable, Equatable, Sendable {
     case openSystemSettingsButton
     /// 共通ボタン: 再確認
     case recheckButton
-    /// 設定キャプチャ未許可ガイド: 再起動補足
+    /// 設定キャプチャ未許可ガイド: 権限リクエスト後に未許可のまま返った際のフィードバック案内
+    case settingsScreenRecordingRequestFeedback
+    /// 設定キャプチャ未許可ガイド: 再起動および再登録補足
     case settingsScreenRecordingRestartNote
     /// ショートカットレコーダー: キー入力待機文言
     case shortcutRecorderPrompt
@@ -768,13 +770,21 @@ public struct AppStrings: Equatable, Sendable {
                 zhHant: "重新檢查",
                 ko: "다시 확인"
             )
+        case .settingsScreenRecordingRequestFeedback:
+            LocalizedEntry(
+                ja: "許可ダイアログが表示されない場合や設定変更後も反映されない場合は、「システム設定を開く」から状態を確認し（すでにオンの場合は一度オフ→オンに切り替え）、アプリを再起動してください。",
+                en: "If no permission prompt appeared or the change has not taken effect, click \"Open System Settings\" to verify the toggle (turn it off and back on if already enabled), then restart the app.",
+                zhHans: "如果未显示权限弹窗或更改尚未生效，请点击「打开系统设置」检查开关状态（如已开启请先关闭再重新开启），然后重启应用。",
+                zhHant: "如果未顯示權限彈窗或變更尚未生效，請點擊「開啟系統設定」檢查開關狀態（如已開啟請先關閉再重新開啟），然後重啟應用程式。",
+                ko: "권한 요청 대화상자가 표시되지 않거나 변경 사항이 반영되지 않은 경우 「시스템 설정 열기」에서 상태를 확인하고(이미 켜져 있다면 껐다가 다시 켜기) 앱을 재시작하세요."
+            )
         case .settingsScreenRecordingRestartNote:
             LocalizedEntry(
-                ja: "※ macOS の仕様上、権限を許可した後にアプリの再起動が必要になる場合があります。",
-                en: "* Due to macOS behavior, you may need to restart the app after granting permission.",
-                zhHans: "※ 受 macOS 机制限制，授予权限后可能需要重新启动应用。",
-                zhHant: "※ 受 macOS 機制限制，授予權限後可能需要重新啟動應用程式。",
-                ko: "※ macOS 특성상 권한을 허용한 후 앱을 재시작해야 할 수 있습니다."
+                ja: "※ macOS の仕様上、権限の許可後にアプリの再起動が必要になる場合があります。システム設定の一覧ですでにオンになっている場合は、一度オフ→オンに切り替えてからアプリを再起動してください。",
+                en: "* Due to macOS behavior, you may need to restart the app after granting permission. If it is already turned on in System Settings, turn it off and back on, then restart the app.",
+                zhHans: "※ 受 macOS 机制限制，授予权限后可能需要重新启动应用。如果系统设置列表中已处于开启状态，请先关闭再重新开启，然后重启应用。",
+                zhHant: "※ 受 macOS 機制限制，授予權限後可能需要重新啟動應用程式。如果系統設定列表中已處於開啟狀態，請先關閉再重新開啟，然後重啟應用程式。",
+                ko: "※ macOS 특성상 권한을 허용한 후 앱을 재시작해야 할 수 있습니다. 시스템 설정 목록에서 이미 켜져 있는 경우 한 번 껐다가 다시 켠 뒤 앱을 재시작하세요."
             )
         case .shortcutRecorderPrompt:
             LocalizedEntry(
@@ -1375,7 +1385,9 @@ public struct AppStrings: Equatable, Sendable {
     public var openSystemSettingsButton: String { text(for: .openSystemSettingsButton) }
     /// 共通ボタン: 再確認
     public var recheckButton: String { text(for: .recheckButton) }
-    /// 設定キャプチャ未許可ガイド: 再起動補足
+    /// 設定キャプチャ未許可ガイド: 権限リクエスト後に未許可のまま返った際のフィードバック案内
+    public var settingsScreenRecordingRequestFeedback: String { text(for: .settingsScreenRecordingRequestFeedback) }
+    /// 設定キャプチャ未許可ガイド: 再起動および再登録補足
     public var settingsScreenRecordingRestartNote: String { text(for: .settingsScreenRecordingRestartNote) }
     /// ショートカットレコーダー: キー入力待機文言
     public var shortcutRecorderPrompt: String { text(for: .shortcutRecorderPrompt) }

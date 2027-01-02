@@ -178,6 +178,9 @@ public final class SettingsViewModel {
     /// 画面収録権限状態（通常スイッチャーまたは検索ランチャーのいずれかでキャプチャ表示型が選択されている場合のみ確認対象となる）
     public private(set) var screenRecordingStatus: ScreenRecordingPermissionStatus = .denied
 
+    /// 画面収録権限をリクエストしたが未許可のまま返った状態かどうか（設定画面内の案内フィードバック表示用）
+    public private(set) var hasRequestedScreenRecordingWithoutGrant: Bool = false
+
     /// 通常スイッチャーまたは検索ランチャーのいずれかでキャプチャを使用する表示形式（キャプチャ表示型／ステージマネージャ型）が選択されているか
     public var usesCaptureDisplayStyle: Bool {
         normalDisplayStyle.usesCapture || launcherDisplayStyle.usesCapture
@@ -230,6 +233,9 @@ public final class SettingsViewModel {
 
     /// 設定画面での権限確認・リクエストによりアクセシビリティ権限の許可を検知した際の通知ハンドラ
     public var onAccessibilityPermissionGranted: (() -> Void)?
+
+    /// 設定画面での画面収録権限リクエスト・再確認により許可状態への復帰を検知した際の通知ハンドラ
+    public var onScreenRecordingPermissionGranted: (() -> Void)?
 
     /// 設定永続化ストア
     private let preferencesStore: any PreferencesStoring
@@ -516,7 +522,14 @@ public final class SettingsViewModel {
         }
         // 通常スイッチャー・検索ランチャーの双方が非キャプチャの間は画面収録権限を一切確認しない（最小権限原則）
         if usesCaptureDisplayStyle {
-            screenRecordingStatus = screenRecordingPermissionService?.currentStatus() ?? .denied
+            let latestStatus = screenRecordingPermissionService?.currentStatus() ?? .denied
+            screenRecordingStatus = latestStatus
+            if latestStatus == .granted {
+                hasRequestedScreenRecordingWithoutGrant = false
+                onScreenRecordingPermissionGranted?()
+            }
+        } else {
+            hasRequestedScreenRecordingWithoutGrant = false
         }
     }
 
@@ -787,7 +800,26 @@ public final class SettingsViewModel {
     public func requestScreenRecordingPermission() {
         guard usesCaptureDisplayStyle else { return }
         _ = screenRecordingPermissionService?.requestPermission()
-        screenRecordingStatus = screenRecordingPermissionService?.currentStatus() ?? .denied
+        let latestStatus = screenRecordingPermissionService?.currentStatus() ?? .denied
+        screenRecordingStatus = latestStatus
+        if latestStatus == .granted {
+            hasRequestedScreenRecordingWithoutGrant = false
+            onScreenRecordingPermissionGranted?()
+        } else {
+            // 初回ユーザーへの OS ダイアログと競合しないよう自動でシステム設定は開かず、画面内フィードバックを表示する
+            hasRequestedScreenRecordingWithoutGrant = true
+        }
+    }
+
+    /// いずれかのモードでキャプチャ表示型が選択されている場合のみ、画面収録権限を明示的に再確認する
+    public func recheckScreenRecordingPermission() {
+        guard usesCaptureDisplayStyle else { return }
+        let latestStatus = screenRecordingPermissionService?.recheckStatus() ?? .denied
+        screenRecordingStatus = latestStatus
+        if latestStatus == .granted {
+            hasRequestedScreenRecordingWithoutGrant = false
+            onScreenRecordingPermissionGranted?()
+        }
     }
 
     /// いずれかのモードでキャプチャ表示型が選択されている場合のみ、システム設定の画面収録ペインを開く
@@ -799,9 +831,15 @@ public final class SettingsViewModel {
     /// 現在の表示形式設定に応じて画面収録権限ステータスを同期する（双方非キャプチャ時は確認を行わず .denied へ戻す）
     private func syncScreenRecordingStatus() {
         if usesCaptureDisplayStyle {
-            screenRecordingStatus = screenRecordingPermissionService?.currentStatus() ?? .denied
+            let latestStatus = screenRecordingPermissionService?.currentStatus() ?? .denied
+            screenRecordingStatus = latestStatus
+            if latestStatus == .granted {
+                hasRequestedScreenRecordingWithoutGrant = false
+                onScreenRecordingPermissionGranted?()
+            }
         } else {
             screenRecordingStatus = .denied
+            hasRequestedScreenRecordingWithoutGrant = false
         }
     }
 
