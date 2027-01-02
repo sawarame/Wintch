@@ -692,6 +692,9 @@ public struct SettingsDetailView: View {
                 systemPermissionRow(
                     title: strings.settingsScreenRecordingPermissionLabel,
                     isGranted: viewModel.screenRecordingStatus == .granted,
+                    requestFeedback: viewModel.hasRequestedScreenRecordingWithoutGrant
+                        ? strings.settingsScreenRecordingRequestFeedback
+                        : nil,
                     restartNote: strings.settingsScreenRecordingRestartNote,
                     onRequestPermission: {
                         viewModel.requestScreenRecordingPermission()
@@ -700,17 +703,18 @@ public struct SettingsDetailView: View {
                         viewModel.openScreenRecordingSettings()
                     },
                     onRecheck: {
-                        viewModel.refreshStatus()
+                        viewModel.recheckScreenRecordingPermission()
                     }
                 )
             }
         }
     }
 
-    /// 「システム」メニュー内の各システム権限行を構築する（未許可時は操作ボタン群および任意の補足文言を直下に展開）
+    /// 「システム」メニュー内の各システム権限行を構築する（未許可時は操作ボタン群および任意の案内・補足文言を直下に展開）
     /// - Parameters:
     ///   - title: 権限名の見出しラベル
     ///   - isGranted: 権限が許可済みの場合は true
+    ///   - requestFeedback: 権限リクエスト後に未許可のまま返った際に表示するフィードバック案内（不要な場合は nil）
     ///   - restartNote: 未許可時にボタン群の下へ表示する補足テキスト（不要な場合は nil）
     ///   - onRequestPermission: 「権限をリクエスト」ボタン押下時のアクション
     ///   - onOpenSettings: 「システム設定を開く」ボタン押下時のアクション
@@ -720,6 +724,7 @@ public struct SettingsDetailView: View {
     private func systemPermissionRow(
         title: String,
         isGranted: Bool,
+        requestFeedback: String? = nil,
         restartNote: String?,
         onRequestPermission: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
@@ -749,6 +754,13 @@ public struct SettingsDetailView: View {
                     Button(strings.recheckButton, action: onRecheck)
                         .buttonStyle(.link)
                         .font(.caption)
+                }
+
+                if let requestFeedback {
+                    Label(requestFeedback, systemImage: "info.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if let restartNote {
@@ -862,10 +874,20 @@ public struct SettingsDetailView: View {
                 .font(.caption)
 
                 Button(strings.recheckButton) {
-                    viewModel.refreshStatus()
+                    viewModel.recheckScreenRecordingPermission()
                 }
                 .buttonStyle(.link)
                 .font(.caption)
+            }
+
+            if viewModel.hasRequestedScreenRecordingWithoutGrant {
+                Label(
+                    strings.settingsScreenRecordingRequestFeedback,
+                    systemImage: "info.circle.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             Text(strings.settingsScreenRecordingRestartNote)

@@ -1013,32 +1013,28 @@ struct SwitcherStageManagerTests {
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.selectionStepSequence == 1)
         #expect(viewModel.lastSelectionStepDirection == 1)
-        #expect(viewModel.drumRollSlideOffsetY == expectedStep)
+        #expect(viewModel.drumRollSlideStartOffsetY == expectedStep)
 
-        // スライド復帰完了前に続けて Tab を押した場合は残り移動量へ加算され、途切れず連続移動すること
+        // スライド完了直前に続けて Tab を押した場合は経過時間に応じた残り移動量へ加算され、途切れず連続移動すること
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.selectionStepSequence == 2)
         #expect(viewModel.lastSelectionStepDirection == 1)
-        #expect(viewModel.drumRollSlideOffsetY == expectedStep * 2)
+        #expect(viewModel.drumRollSlideStartOffsetY > expectedStep)
+        #expect(viewModel.drumRollSlideStartOffsetY <= expectedStep * 2)
 
-        // 最新トークンで復帰開始するとモデル値が 0 へ戻る（画面上は 0.16 秒かけて減衰中）
-        let activeToken = viewModel.drumRollSlideToken
-        viewModel.completeDrumRollSlideOffsetIfCurrent(token: activeToken)
-        #expect(viewModel.drumRollSlideOffsetY == 0)
-
-        // 2 ステップ前進の復帰開始直後に 1 ステップ逆戻り（Shift+Tab）すると、残存オフセット（約 +2step）と -1step が合成されワープせず連続位置になること
+        // 連続前進の直後に 1 ステップ逆戻り（Shift+Tab）すると、残存オフセットと -1step が合成されワープせず連続位置になること
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
         #expect(viewModel.selectionStepSequence == 3)
         #expect(viewModel.lastSelectionStepDirection == -1)
-        #expect(viewModel.drumRollSlideOffsetY > 0)
-        #expect(viewModel.drumRollSlideOffsetY <= expectedStep)
+        #expect(viewModel.drumRollSlideStartOffsetY > 0)
+        #expect(viewModel.drumRollSlideStartOffsetY <= expectedStep)
 
         // 前回スライドが完全に終了した状態から Shift+Tab（前へ）を押すと、負のオフセット（-step）から下方向へスライドすること
         viewModel.resetDrumRollSlideOffset()
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
         #expect(viewModel.selectionStepSequence == 4)
         #expect(viewModel.lastSelectionStepDirection == -1)
-        #expect(viewModel.drumRollSlideOffsetY == -expectedStep)
+        #expect(viewModel.drumRollSlideStartOffsetY == -expectedStep)
 
         // 多数枚時でも NSHostingView の実測高さが maxScrollHeight を超えないこと（overlay による膨張防止）
         let hostingView = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
@@ -1442,21 +1438,19 @@ struct SwitcherStageManagerTests {
         )
         viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
 
-        // 初期表示時は遷移なし・進捗 1.0（静止状態）
+        // 初期表示時は遷移なし（静止状態）
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.selectedIndex == 1)
         #expect(viewModel.drumRollTransition == nil)
-        #expect(viewModel.drumRollTransitionProgress == 1.0)
-        #expect(viewModel.drumRollSlideOffsetY == 0)
+        #expect(viewModel.drumRollSlideStartOffsetY == 0)
 
         // Tab（次へ）で 1 -> 2 へ移動: 移動前の先頭 w1 が退場カード、移動後の末尾 w1 が登場 ID として設定されること
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.selectedIndex == 2)
-        #expect(viewModel.drumRollSlideOffsetY == SwitcherStageManagerLayout.defaultCardStepDistance)
+        #expect(viewModel.drumRollSlideStartOffsetY == SwitcherStageManagerLayout.defaultCardStepDistance)
         #expect(viewModel.drumRollTransition?.exitingEdge == .top)
         #expect(viewModel.drumRollTransition?.exitingCard?.result.entry.id == "w1")
         #expect(viewModel.drumRollTransition?.enteringWindowID == "w1")
-        #expect(viewModel.drumRollTransitionProgress == 0.0)
         let firstToken = viewModel.drumRollSlideToken
 
         // 遷移中であっても NSHostingView の高さがビューポート高さを超えて膨張しないこと
@@ -1471,39 +1465,29 @@ struct SwitcherStageManagerTests {
         let secondToken = viewModel.drumRollSlideToken
         #expect(secondToken != firstToken)
         #expect(viewModel.drumRollTransition?.exitingCard?.result.entry.id == "w2")
-        #expect(viewModel.drumRollTransitionProgress == 0.0)
 
-        viewModel.completeDrumRollSlideOffsetIfCurrent(token: firstToken)
         viewModel.finishDrumRollTransitionIfCurrent(token: firstToken)
         #expect(viewModel.drumRollTransition != nil)
-        #expect(viewModel.drumRollTransitionProgress == 0.0)
 
-        // 最新トークンで復帰開始すると offset=0・progress=1.0 になり、完了通知で一時退場カードが破棄されること
-        viewModel.completeDrumRollSlideOffsetIfCurrent(token: secondToken)
-        #expect(viewModel.drumRollSlideOffsetY == 0)
-        #expect(viewModel.drumRollTransitionProgress == 1.0)
-        #expect(viewModel.drumRollTransition != nil)
-
+        // 最新トークンでの完了通知によりオフセットと一時退場カードが破棄されること
         viewModel.finishDrumRollTransitionIfCurrent(token: secondToken)
         #expect(viewModel.drumRollTransition == nil)
-        #expect(viewModel.drumRollTransitionProgress == 1.0)
+        #expect(viewModel.drumRollSlideStartOffsetY == 0)
 
         // Shift+Tab（前へ）で下端退場・上端登場が設定され、グルーピング切替で即座にリセットされること
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
         #expect(viewModel.drumRollTransition?.exitingEdge == .bottom)
-        #expect(viewModel.drumRollTransitionProgress == 0.0)
 
         viewModel.updateNormalSwitcherGrouping(true)
         #expect(viewModel.drumRollTransition == nil)
-        #expect(viewModel.drumRollTransitionProgress == 1.0)
-        #expect(viewModel.drumRollSlideOffsetY == 0)
+        #expect(viewModel.drumRollSlideStartOffsetY == 0)
 
         // キャンセル時にも確実にリセットされること
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.drumRollTransition != nil)
         viewModel.cancel()
         #expect(viewModel.drumRollTransition == nil)
-        #expect(viewModel.drumRollTransitionProgress == 1.0)
+        #expect(viewModel.drumRollSlideStartOffsetY == 0)
     }
 
     /// ひと回り縮小後のステージマネージャ型寸法定数・最大サムネイル幅・縦ライン揃え整合性を検証する
@@ -1984,35 +1968,26 @@ struct SwitcherStageManagerTests {
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.selectionStepSequence == 0)
         #expect(viewModel.lastSelectionStepDirection == 0)
-        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: viewModel.selectionStepSequence) == false)
-        #expect(stageView.activeDrumRollSlideOffsetY == 0)
+        #expect(stageView.activeDrumRollSlideStartOffsetY == 0)
         #expect(stageView.activeDrumRollTransition == nil)
-        stageView.triggerDrumRollSlide(forSequence: 0)
-        #expect(viewModel.drumRollSlideOffsetY == 0)
-        #expect(viewModel.drumRollTransition == nil)
-        #expect(viewModel.drumRollTransitionProgress == 1.0)
 
-        // 2. 通常起動の Tab（次へ）移動では、視差効果を減らす設定に依存せずスライドおよび退場・登場フェードが適用され復帰完了すること
+        // 2. 通常起動の Tab（次へ）移動では、視差効果を減らす設定に依存せずスライドおよび退場・登場フェードが適用され、完了後に自動クリアされること
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.selectionStepSequence == 1)
         #expect(viewModel.lastSelectionStepDirection == 1)
-        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: viewModel.selectionStepSequence) == true)
-        #expect(stageView.activeDrumRollSlideOffsetY == SwitcherStageManagerLayout.defaultCardStepDistance)
+        #expect(stageView.activeDrumRollSlideStartOffsetY == SwitcherStageManagerLayout.defaultCardStepDistance)
         #expect(stageView.activeDrumRollTransition?.exitingEdge == .top)
         #expect(stageView.activeDrumRollTransition?.exitingCard?.result.entry.id == "w1")
         #expect(stageView.activeDrumRollTransition?.enteringWindowID == "w1")
 
-        stageView.triggerDrumRollSlide(forSequence: viewModel.selectionStepSequence)
-        try? await Task.sleep(for: .milliseconds(30))
-        #expect(viewModel.drumRollSlideOffsetY == 0)
-        #expect(viewModel.drumRollTransitionProgress == 1.0)
+        try? await Task.sleep(for: .milliseconds(220))
+        #expect(viewModel.drumRollSlideStartOffsetY == 0)
+        #expect(viewModel.drumRollTransition == nil)
 
         // 3. 静止状態からの Shift+Tab（前へ）移動でも下方向スライドと下端退場・上端登場フェードが適用されること
-        viewModel.resetDrumRollSlideOffset()
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
         #expect(viewModel.lastSelectionStepDirection == -1)
-        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: viewModel.selectionStepSequence) == true)
-        #expect(stageView.activeDrumRollSlideOffsetY == -SwitcherStageManagerLayout.defaultCardStepDistance)
+        #expect(stageView.activeDrumRollSlideStartOffsetY == -SwitcherStageManagerLayout.defaultCardStepDistance)
         #expect(stageView.activeDrumRollTransition?.exitingEdge == .bottom)
 
         // 4. ファイルドラッグ中の Tab 起動セッションでも同様にドラムロールのスライドおよびフェードが適用されること
@@ -2020,48 +1995,32 @@ struct SwitcherStageManagerTests {
         viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
         #expect(viewModel.isDragSessionForCurrentPresentation == true)
         #expect(stageView.usesDrumRollLayout == true)
-        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: viewModel.selectionStepSequence) == false)
+        #expect(stageView.activeDrumRollSlideStartOffsetY == 0)
 
         viewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
-        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: viewModel.selectionStepSequence) == true)
-        #expect(stageView.activeDrumRollSlideOffsetY == SwitcherStageManagerLayout.defaultCardStepDistance)
+        #expect(stageView.activeDrumRollSlideStartOffsetY == SwitcherStageManagerLayout.defaultCardStepDistance)
         #expect(stageView.activeDrumRollTransition?.exitingEdge == .top)
 
-        // 5. 移動方向が 0 のときは sequence > 0 でも即時リセットされること
-        viewModel.cancel()
-        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
-        _ = viewModel.beginDrumRollSlideOffset(SwitcherStageManagerLayout.defaultCardStepDistance)
-        #expect(viewModel.lastSelectionStepDirection == 0)
-        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: 1) == false)
-        stageView.triggerDrumRollSlide(forSequence: 1)
-        #expect(viewModel.drumRollSlideOffsetY == 0)
-        #expect(viewModel.drumRollTransition == nil)
-        #expect(viewModel.drumRollTransitionProgress == 1.0)
-
-        // 6. 検索ランチャーモードではドラムロール対象外として即時リセットされること
+        // 5. 検索ランチャーモードではドラムロール対象外としてオフセット・遷移が設定されないこと
         viewModel.cancel()
         viewModel.handleHotKeyEvent(.launcherTriggerPressed)
         #expect(stageView.usesDrumRollLayout == false)
-        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: 1) == false)
-        _ = viewModel.beginDrumRollSlideOffset(SwitcherStageManagerLayout.defaultCardStepDistance)
-        stageView.triggerDrumRollSlide(forSequence: 1)
-        #expect(viewModel.drumRollSlideOffsetY == 0)
+        viewModel.moveSelection(.down)
+        #expect(viewModel.drumRollSlideStartOffsetY == 0)
         #expect(viewModel.drumRollTransition == nil)
 
-        // 7. 候補 1 件以下のときは通常スイッチャーでも即時リセットされること
+        // 6. 候補 1 件以下のときは通常スイッチャーでもスライド・遷移が設定されないこと
         viewModel.cancel()
         windowService.stubbedCandidates = [
             RawWindowCandidate(id: "only-1", cgWindowID: 1299, pid: 99, bundleIdentifier: "com.apple.Safari", applicationName: "Safari", title: "Single", lastActivatedAt: now)
         ]
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.displayedResults.count == 1)
-        #expect(stageView.shouldTriggerDrumRollSlide(forSequence: 1) == false)
-        _ = viewModel.beginDrumRollSlideOffset(SwitcherStageManagerLayout.defaultCardStepDistance)
-        stageView.triggerDrumRollSlide(forSequence: 1)
-        #expect(viewModel.drumRollSlideOffsetY == 0)
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+        #expect(viewModel.drumRollSlideStartOffsetY == 0)
         #expect(viewModel.drumRollTransition == nil)
 
-        // 8. 対象外の既存挙動（Reduce Motion ON 時の 3D パース角度 14° 維持・選択中 1.10 倍 / 非選択 1.0 倍のサイズ差維持）が正しいこと
+        // 7. 対象外の既存挙動（Reduce Motion ON 時の 3D パース角度 14° 維持・選択中 1.10 倍 / 非選択 1.0 倍のサイズ差維持）が正しいこと
         let reducedVisual = SwitcherStageManagerCardVisualState.resolve(
             isSelected: true,
             isHovered: false,
@@ -3354,11 +3313,11 @@ struct SwitcherStageManagerTests {
         dragViewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
         let dragStageView = SwitcherStageManagerView(viewModel: dragViewModel)
         let beforeDragLayout = dragStageView.drumRollLayout
-        let beforeDragContext = makeContext(layout: beforeDragLayout, dynamicOffsetY: dragStageView.activeDrumRollSlideOffsetY)
+        let beforeDragContext = makeContext(layout: beforeDragLayout, dynamicOffsetY: dragStageView.activeDrumRollSlideStartOffsetY)
 
         dragViewModel.handleHotKeyEvent(.dragTriggerPressed(isShiftPressed: false))
         let afterDragLayout = dragStageView.drumRollLayout
-        let afterDragContext = makeContext(layout: afterDragLayout, dynamicOffsetY: dragStageView.activeDrumRollSlideOffsetY)
+        let afterDragContext = makeContext(layout: afterDragLayout, dynamicOffsetY: dragStageView.activeDrumRollSlideStartOffsetY)
 
         let previousSelectedID = SwitcherStageManagerLayout.windowScrollID(for: flatResults[1].id)
         let nextSelectedID = SwitcherStageManagerLayout.windowScrollID(for: flatResults[2].id)
@@ -4169,28 +4128,23 @@ struct SwitcherStageManagerTests {
         )
         viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
 
-        // 1. 15 枚超過時: transition == nil でもスライド開始時は startOffset != 0・progress == 0.0 で縮小ロール同期可能になること
+        // 1. 15 枚超過時: transition == nil でもスライド開始時は startOffset != 0 で縮小ロール同期可能になること
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.drumRollSlideStartOffsetY == 0)
-        #expect(viewModel.drumRollTransitionProgress == 1.0)
 
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         #expect(viewModel.drumRollTransition == nil)
         #expect(viewModel.drumRollSlideStartOffsetY > 0)
-        #expect(viewModel.drumRollTransitionProgress == 0.0)
 
         let overflowHosting = NSHostingView(rootView: SwitcherContentView(viewModel: viewModel))
         overflowHosting.layoutSubtreeIfNeeded()
         let overflowView = SwitcherStageManagerView(viewModel: viewModel)
         #expect(overflowHosting.fittingSize.height.rounded() == overflowView.drumRollLayout.viewportHeight.rounded())
 
-        // 連続押下後に逆方向へ切り返してもクラッシュ・残像なく完了時に 0 / 1.0 へ収束すること
+        // 連続押下後に逆方向へ切り返してもクラッシュ・残像なく完了時に 0 / nil へ収束すること
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
         viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
         let latestToken = viewModel.drumRollSlideToken
-        viewModel.completeDrumRollSlideOffsetIfCurrent(token: latestToken)
-        #expect(viewModel.drumRollSlideOffsetY == 0)
-        #expect(viewModel.drumRollTransitionProgress == 1.0)
         viewModel.finishDrumRollTransitionIfCurrent(token: latestToken)
         #expect(viewModel.drumRollSlideStartOffsetY == 0)
         #expect(viewModel.drumRollTransition == nil)
@@ -4579,48 +4533,6 @@ struct SwitcherStageManagerTests {
         launcherHost.rootView = SwitcherContentView(viewModel: viewModel)
         launcherHost.layoutSubtreeIfNeeded()
         #expect(launcherHost.fittingSize.width.rounded() == SwitcherPanelLayout.stageManagerPanelWidth)
-    }
-
-    /// 端遷移エフェクトが `.none` のカードでは実効進捗が常に 1.0 へ固定され、
-    /// `.exiting` / `.entering` の端遷移カードでのみ生進捗が透過されることを検証する
-    @Test("ドラムロール端遷移モディファイアの実効進捗が .none カードで定数 1.0 に固定される")
-    @MainActor
-    func effectiveDrumRollEdgeTransitionProgressLocksNoneRoleToOne() {
-        #expect(
-            SwitcherStageManagerView.effectiveDrumRollEdgeTransitionProgress(
-                rawProgress: 0.0,
-                effect: .none
-            ) == 1.0
-        )
-        #expect(
-            SwitcherStageManagerView.effectiveDrumRollEdgeTransitionProgress(
-                rawProgress: 0.35,
-                effect: .none
-            ) == 1.0
-        )
-
-        let exitingEffect = SwitcherStageManagerDrumRollCardEdgeEffect(
-            role: .exiting,
-            usesOpacityFade: true,
-            scaleIntensity: 1.0
-        )
-        let enteringEffect = SwitcherStageManagerDrumRollCardEdgeEffect(
-            role: .entering,
-            usesOpacityFade: false,
-            scaleIntensity: 0.8
-        )
-        #expect(
-            SwitcherStageManagerView.effectiveDrumRollEdgeTransitionProgress(
-                rawProgress: 0.25,
-                effect: exitingEffect
-            ) == 0.25
-        )
-        #expect(
-            SwitcherStageManagerView.effectiveDrumRollEdgeTransitionProgress(
-                rawProgress: 0.75,
-                effect: enteringEffect
-            ) == 0.75
-        )
     }
 
     /// GPU 合成（.drawingGroup）適用後のサムネイルカード・終了処理中スピナー付きカード・スケルトンカードがいずれも安全にレイアウト計測できることを検証する

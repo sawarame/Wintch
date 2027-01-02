@@ -654,12 +654,19 @@ public final class WindowCaptureService: WindowCaptureServicing {
 
     /// 現在のセッションで ScreenCaptureKit を安全に呼び出せる権限状態かどうかを確認する
     /// - Returns: 許可されており未失効であれば true
-    private func hasScreenRecordingPermission() -> Bool {
+    func hasScreenRecordingPermission() -> Bool {
         guard !isAccessDeniedInSession else { return false }
         if let screenRecordingPermissionService {
             return screenRecordingPermissionService.currentStatus() == .granted
         }
         return CGPreflightScreenCaptureAccess()
+    }
+
+    /// 実行中プロセス内で検知した画面収録権限の拒否状態をリセットし、キャプチャ処理を再開可能にする
+    public func resetPermissionDeniedState() {
+        guard isAccessDeniedInSession else { return }
+        isAccessDeniedInSession = false
+        Self.logger.info("画面収録権限の復帰に伴いセッション内の拒否状態をリセットしました")
     }
 
     /// ScreenCaptureKit 呼び出しによる権限拒否を検知した際、セッション内失効の記録とキャッシュ破棄を行う
