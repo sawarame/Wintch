@@ -84,6 +84,9 @@ public protocol WindowCaptureServicing: AnyObject {
     /// キャプチャ除外ルール一覧を更新する（更新時は既存キャッシュも破棄して残留を防ぐ）
     /// - Parameter rules: 適用するキャプチャ除外ルール一覧
     func updateExclusionRules(_ rules: [CaptureExclusionRule])
+
+    /// 実行中プロセス内で検知した画面収録権限の拒否状態をリセットし、キャプチャ処理を再開可能にする
+    func resetPermissionDeniedState()
 }
 
 public extension WindowCaptureServicing {
@@ -172,4 +175,7 @@ public extension WindowCaptureServicing {
     /// デフォルト実装として除外ルール更新を何もしない（テストモック互換用）
     /// - Parameter rules: 適用するキャプチャ除外ルール一覧
     func updateExclusionRules(_ rules: [CaptureExclusionRule]) {}
+
+    /// デフォルト実装として権限拒否状態リセットを何もしない（テストモック互換用）
+    func resetPermissionDeniedState() {}
 }
