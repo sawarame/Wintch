@@ -495,4 +495,286 @@ struct SwitcherStageManagerDrumRollCALayerTests {
             #expect((mask.colors as? [CGColor])?.count == 4)
         }
     }
+
+    /// 退場カードの開始・目標座標解決ロジックが、直前の実表示位置を優先して他カード上へのワープを防止することを検証する
+    @Test("resolveExitingCardAxisRange が直前の実表示位置から進行方向外側へ確実に押し出す")
+    func resolveExitingCardAxisRangeUsesPreviousPresentedAxisAndPreventsWarp() {
+        let step = SwitcherStageManagerLayout.defaultCardStepDistance
+
+        // 1. 通常の前進（direction = +1）: 直前の先頭カード実位置からそのまま 1 ステップ外側へ退場する
+        let normalForward = StageManagerDrumRollCALayerGeometry.resolveExitingCardAxisRange(
+            previousPresentedAxis: 72,
+            transitionTargetAxis: 72 - step,
+            startSlideOffset: step,
+            stepDistance: step,
+            direction: 1
+        )
+        #expect(normalForward.start == 72)
+        #expect(normalForward.target == 72 - step)
+
+        // 2. 仮に過大なオフセット（2.5 倍相当）が渡されても、実位置が 72 なら必ず 72 から開始し中央側へワープしない
+        let guardedForward = StageManagerDrumRollCALayerGeometry.resolveExitingCardAxisRange(
+            previousPresentedAxis: 72,
+            transitionTargetAxis: 72,
+            startSlideOffset: step * 2.5,
+            stepDistance: step,
+            direction: 1
+        )
+        #expect(guardedForward.start == 72)
+        #expect(guardedForward.target == 72 - step)
+
+        // 3. 逆方向移動（direction = -1）: 直前の末尾カード実位置から末尾外側（正方向）へ最低 1 ステップ押し出す
+        let guardedBackward = StageManagerDrumRollCALayerGeometry.resolveExitingCardAxisRange(
+            previousPresentedAxis: 520,
+            transitionTargetAxis: 520,
+            startSlideOffset: -step * 2.5,
+            stepDistance: step,
+            direction: -1
+        )
+        #expect(guardedBackward.start == 520)
+        #expect(guardedBackward.target == 520 + step)
+
+        // 4. 直前ノードが存在しない場合（nil）は遷移モデルの目標座標＋開始オフセットへフォールバックする
+        let fallback = StageManagerDrumRollCALayerGeometry.resolveExitingCardAxisRange(
+            previousPresentedAxis: nil,
+            transitionTargetAxis: -40,
+            startSlideOffset: step,
+            stepDistance: step,
+            direction: 1
+        )
+        #expect(fallback.start == -40 + step)
+        #expect(fallback.target == -40)
+    }
+
+    /// アニメーション時間（0.16s）経過後の連続移動でスライドオフセットが 2.5 倍へ誤累積せず、
+    /// 静止後の逆方向切替・高速連打時の減衰・完了後自動クリーンアップが正しく機能することを検証する
+    @Test("SwitcherViewModel のドラムロールスライド開始時刻が即時記録されオフセット誤累積と逆方向崩れが起きない")
+    @MainActor
+    func viewModelSlideOffsetDoesNotAccumulateAfterAnimationDurationAndHandlesReverse() async {
+        final class MutableUptimeClock: @unchecked Sendable {
+            var now: TimeInterval = 100.0
+        }
+
+        let clock = MutableUptimeClock()
+        let baseDate = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "ant1", cgWindowID: 901, pid: 100, bundleIdentifier: "com.google.Antigravity", applicationName: "Antigravity", title: "index.html", lastActivatedAt: baseDate),
+            RawWindowCandidate(id: "ant2", cgWindowID: 902, pid: 100, bundleIdentifier: "com.google.Antigravity", applicationName: "Antigravity", title: "package.json", lastActivatedAt: baseDate.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "ant3", cgWindowID: 903, pid: 100, bundleIdentifier: "com.google.Antigravity", applicationName: "Antigravity", title: "keymap.keymap", lastActivatedAt: baseDate.addingTimeInterval(-2)),
+            RawWindowCandidate(id: "chr1", cgWindowID: 904, pid: 200, bundleIdentifier: "com.google.Chrome", applicationName: "Chrome", title: "Refactor", lastActivatedAt: baseDate.addingTimeInterval(-3)),
+            RawWindowCandidate(id: "fnd1", cgWindowID: 905, pid: 300, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "ダウンロード", lastActivatedAt: baseDate.addingTimeInterval(-4))
+        ]
+
+        let viewModel = SwitcherViewModel(
+            windowService: windowService,
+            hotKeyMonitor: MockHotKeyMonitor(),
+            permissionService: MockAccessibilityPermissionService(),
+            iconProvider: MockIconProvider(),
+            screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+            windowCaptureService: MockWindowCaptureService(),
+            normalDisplayStyle: .stageManager,
+            launcherDisplayStyle: .stageManager,
+            normalStageManagerPosition: .bottom,
+            isNormalSwitcherGroupedByApp: true,
+            isLauncherGroupedByApp: true,
+            normalPanelPresentationDelay: .zero,
+            uptimeProvider: { clock.now }
+        )
+        viewModel.updateAvailableScreenSize(CGSize(width: 1440, height: 900))
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+
+        let maxHorizontalWidth = SwitcherPanelLayout.maxStageManagerHorizontalScrollWidth(availableScreenWidth: 1440)
+
+        // 1. 0.20s（> 0.16s）間隔で 6 回連続 Tab 移動しても、毎回オフセットが 1 ステップ分のみで累積しないこと
+        for _ in 0..<6 {
+            clock.now += 0.20
+            viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+            let layout = SwitcherStageManagerLayout.buildDrumRollLayout(
+                windowResults: viewModel.displayedResults,
+                selectedIndex: viewModel.selectedIndex,
+                isGrouped: true,
+                maxViewportHeight: maxHorizontalWidth,
+                position: .bottom
+            )
+            #expect(abs(viewModel.drumRollSlideStartOffsetY - layout.forwardStepDistance) < 0.001)
+            #expect(viewModel.drumRollTransition?.exitingEdge == .top)
+            #expect(viewModel.drumRollTransition?.exitingCard != nil)
+        }
+
+        // 2. 静止後（0.20s 経過）に逆方向（Shift+Tab）へ切り替えても負の 1 ステップ分で正しく遷移が発火すること
+        clock.now += 0.20
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
+        let reverseLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: viewModel.displayedResults,
+            selectedIndex: viewModel.selectedIndex,
+            isGrouped: true,
+            maxViewportHeight: maxHorizontalWidth,
+            position: .bottom
+        )
+        #expect(abs(viewModel.drumRollSlideStartOffsetY - (-reverseLayout.backwardStepDistance)) < 0.001)
+        #expect(viewModel.drumRollTransition?.exitingEdge == .bottom)
+        #expect(viewModel.drumRollTransition?.exitingCard != nil)
+
+        // 3. 高速連打（0.05s 間隔）時は 100% 累積ではなく減衰後の残りオフセットのみが引き継がれること
+        let firstReverseOffset = viewModel.drumRollSlideStartOffsetY
+        clock.now += 0.05
+        viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
+        let secondReverseLayout = SwitcherStageManagerLayout.buildDrumRollLayout(
+            windowResults: viewModel.displayedResults,
+            selectedIndex: viewModel.selectedIndex,
+            isGrouped: true,
+            maxViewportHeight: maxHorizontalWidth,
+            position: .bottom
+        )
+        let expectedRemaining = SwitcherStageManagerLayout.estimatedRemainingDrumRollOffset(
+            previousStartOffset: firstReverseOffset,
+            elapsedTime: 0.05
+        )
+        let expectedCombined = max(
+            min(expectedRemaining - secondReverseLayout.backwardStepDistance, secondReverseLayout.backwardStepDistance * SwitcherStageManagerLayout.drumRollMaxAccumulatedStepMultiplier),
+            -secondReverseLayout.backwardStepDistance * SwitcherStageManagerLayout.drumRollMaxAccumulatedStepMultiplier
+        )
+        #expect(abs(viewModel.drumRollSlideStartOffsetY - expectedCombined) < 0.001)
+        #expect(abs(viewModel.drumRollSlideStartOffsetY) < abs(firstReverseOffset) + secondReverseLayout.backwardStepDistance)
+
+        // 4. アニメーション完了待機後は自動クリーンアップによりオフセットと遷移モデルがクリアされること
+        try? await Task.sleep(for: .milliseconds(240))
+        #expect(viewModel.drumRollSlideStartOffsetY == 0)
+        #expect(viewModel.drumRollTransition == nil)
+    }
+
+    /// 動画再現構成（5 枚・グルーピング ON/OFF・全 4 辺配置）で複数回連続移動しても、
+    /// `StageManagerDrumRollHostView` の退場カードが常に直前の端の実表示位置から外側へ退場し別カード上へワープしないことを検証する
+    @Test("StageManagerDrumRollHostView が全 4 辺・グルーピング ON/OFF の連続切替で退場カードを端の実位置から押し出す")
+    @MainActor
+    func hostViewExitingCardStartsAtPreviousRealEdgePositionWithoutWarpingOverOtherCards() {
+        final class MutableUptimeClock: @unchecked Sendable {
+            var now: TimeInterval = 50.0
+        }
+
+        let baseDate = Date()
+        let windowService = MockWindowService()
+        windowService.stubbedCandidates = [
+            RawWindowCandidate(id: "ant1", cgWindowID: 911, pid: 100, bundleIdentifier: "com.google.Antigravity", applicationName: "Antigravity", title: "index.html", lastActivatedAt: baseDate),
+            RawWindowCandidate(id: "ant2", cgWindowID: 912, pid: 100, bundleIdentifier: "com.google.Antigravity", applicationName: "Antigravity", title: "package.json", lastActivatedAt: baseDate.addingTimeInterval(-1)),
+            RawWindowCandidate(id: "ant3", cgWindowID: 913, pid: 100, bundleIdentifier: "com.google.Antigravity", applicationName: "Antigravity", title: "keymap.keymap", lastActivatedAt: baseDate.addingTimeInterval(-2)),
+            RawWindowCandidate(id: "chr1", cgWindowID: 914, pid: 200, bundleIdentifier: "com.google.Chrome", applicationName: "Chrome", title: "Refactor", lastActivatedAt: baseDate.addingTimeInterval(-3)),
+            RawWindowCandidate(id: "fnd1", cgWindowID: 915, pid: 300, bundleIdentifier: "com.apple.finder", applicationName: "Finder", title: "ダウンロード", lastActivatedAt: baseDate.addingTimeInterval(-4))
+        ]
+
+        let screenSize = CGSize(width: 1440, height: 900)
+        let panelWidth = SwitcherPanelLayout.stageManagerPanelWidth(availableScreenWidth: screenSize.width)
+
+        for isGrouped in [true, false] {
+            for position in StageManagerPosition.allCases {
+                let clock = MutableUptimeClock()
+                let viewModel = SwitcherViewModel(
+                    windowService: windowService,
+                    hotKeyMonitor: MockHotKeyMonitor(),
+                    permissionService: MockAccessibilityPermissionService(),
+                    iconProvider: MockIconProvider(),
+                    screenRecordingPermissionService: MockScreenRecordingPermissionService(),
+                    windowCaptureService: MockWindowCaptureService(),
+                    normalDisplayStyle: .stageManager,
+                    launcherDisplayStyle: .stageManager,
+                    normalStageManagerPosition: position,
+                    isNormalSwitcherGroupedByApp: isGrouped,
+                    isLauncherGroupedByApp: isGrouped,
+                    normalPanelPresentationDelay: .zero,
+                    uptimeProvider: { clock.now }
+                )
+                viewModel.updateAvailableScreenSize(screenSize)
+                viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+
+                let hostView = StageManagerDrumRollHostView(frame: .zero)
+                defer { hostView.cleanup() }
+
+                let maxExtent: CGFloat = position.isHorizontal
+                    ? SwitcherPanelLayout.maxStageManagerHorizontalScrollWidth(availableScreenWidth: screenSize.width)
+                    : SwitcherPanelLayout.maxStageManagerScrollHeight(
+                        availableScreenHeight: screenSize.height,
+                        hasSearchHeader: false,
+                        hasPermissionBanner: false
+                    )
+
+                func currentSnapshot() -> StageManagerDrumRollRenderSnapshot {
+                    let layout = SwitcherStageManagerLayout.buildDrumRollLayout(
+                        windowResults: viewModel.displayedResults,
+                        selectedIndex: viewModel.selectedIndex,
+                        isGrouped: isGrouped,
+                        maxViewportHeight: maxExtent,
+                        position: position
+                    )
+                    return StageManagerDrumRollRenderSnapshot(
+                        position: position,
+                        panelWidth: panelWidth,
+                        layout: layout,
+                        selectedIndex: viewModel.selectedIndex,
+                        selectionStepSequence: viewModel.selectionStepSequence,
+                        lastSelectionStepDirection: viewModel.lastSelectionStepDirection,
+                        drumRollSlideStartOffsetY: viewModel.drumRollSlideStartOffsetY,
+                        drumRollTransition: viewModel.drumRollTransition,
+                        hoveredWindowID: nil,
+                        closingWindowIDs: [],
+                        isCaptureActive: true,
+                        isDarkMode: true,
+                        reduceMotion: false,
+                        titleTruncationMode: .middle,
+                        language: .japanese,
+                        thumbnailsByWindowID: [:],
+                        iconsByPID: [:],
+                        badgesByWindowID: [:],
+                        badgesBySectionID: [:]
+                    )
+                }
+
+                // 初期表示を描画
+                var previousSnapshot = currentSnapshot()
+                hostView.apply(snapshot: previousSnapshot)
+
+                // 6 ステップ連続で 0.20s 間隔移動（リング 1 周以上して Finder 退場を含む全カード退場を網羅）
+                for _ in 0..<6 {
+                    let expectedExitingAxis = previousSnapshot.layout.firstCardTopY
+                    let expectedExitingWindowID = previousSnapshot.layout.sections.first?.items.first?.result.entry.id
+
+                    clock.now += 0.20
+                    viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: false))
+                    let nextSnapshot = currentSnapshot()
+                    hostView.apply(snapshot: nextSnapshot)
+
+                    if let expectedExitingAxis, let expectedExitingWindowID {
+                        guard let range = hostView.latestExitingCardAnimationAxisRangeForTesting else {
+                            Issue.record("退場カードアニメーション範囲が記録されていない (position=\(position), grouped=\(isGrouped))")
+                            continue
+                        }
+                        #expect(range.windowID == expectedExitingWindowID)
+                        // 退場カードの開始座標が直前の先頭端カード実位置に一致し、中央の別カード側へワープしないこと
+                        #expect(abs(range.start - expectedExitingAxis) < 0.5)
+                        // 退場カードの目標座標が開始位置より先頭外側（小さい値）へ向かっていること
+                        #expect(range.target < range.start - 10)
+                    }
+                    previousSnapshot = nextSnapshot
+                }
+
+                // 静止後に逆方向へ 1 ステップ移動しても、末尾端の実位置から末尾外側（大きい値）へ退場すること
+                let expectedBackwardExitingAxis = previousSnapshot.layout.lastCardTopY
+                let expectedBackwardExitingWindowID = previousSnapshot.layout.sections.last?.items.last?.result.entry.id
+                clock.now += 0.20
+                viewModel.handleHotKeyEvent(.triggerPressed(isShiftPressed: true))
+                let backwardSnapshot = currentSnapshot()
+                hostView.apply(snapshot: backwardSnapshot)
+
+                if let expectedBackwardExitingAxis, let expectedBackwardExitingWindowID {
+                    guard let range = hostView.latestExitingCardAnimationAxisRangeForTesting else {
+                        Issue.record("逆方向移動時の退場カードアニメーション範囲が記録されていない (position=\(position), grouped=\(isGrouped))")
+                        continue
+                    }
+                    #expect(range.windowID == expectedBackwardExitingWindowID)
+                    #expect(abs(range.start - expectedBackwardExitingAxis) < 0.5)
+                    #expect(range.target > range.start + 10)
+                }
+            }
+        }
+    }
 }

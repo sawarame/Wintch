@@ -200,17 +200,11 @@ public final class SwitcherViewModel {
     /// ステージマネージャ型で現在マウスホバー中のウィンドウ ID（未ホバー時・閉鎖時は nil）
     public private(set) var hoveredWindowID: String?
 
-    /// 通常スイッチャーのステージマネージャ型ドラムロール移動時に一時適用する垂直スライドオフセット（ポイント）
-    public private(set) var drumRollSlideOffsetY: CGFloat = 0
-
-    /// ドラムロールの連続キー入力時に古い非同期スライド復帰・完了コールバックを破棄するための世代トークン
+    /// ドラムロールの連続キー入力時に古い非同期クリーンアップタスクを破棄するための世代トークン
     public private(set) var drumRollSlideToken: Int = 0
 
     /// ドラムロール移動中に一時表示する退場カードおよびフェードイン対象カードの遷移モデル（静止時は nil）
     public private(set) var drumRollTransition: SwitcherStageManagerDrumRollTransition?
-
-    /// ドラムロール遷移のフェード進捗（0.0 = 移動開始、1.0 = 移動完了・静止状態）
-    public private(set) var drumRollTransitionProgress: Double = 1.0
 
     /// ステージマネージャ型検索ランチャーのスクロール上端 Y 座標（ビューポート上端基準、初期値 0）
     public private(set) var stageManagerLauncherScrollOriginY: CGFloat = 0
@@ -251,8 +245,14 @@ public final class SwitcherViewModel {
     /// 直前のドラムロールスライド開始時に適用したオフセット値（連続キー移動時の残り移動量引き継ぎおよび超過端通過判定に使用）
     public private(set) var drumRollSlideStartOffsetY: CGFloat = 0
 
-    /// 直前のドラムロール復帰アニメーション開始時刻（`ProcessInfo.systemUptime`・未開始時は nil）
+    /// 直前のドラムロール GPU アニメーション開始時刻（`uptimeProvider` 値・未開始時は nil）
     @ObservationIgnored private var drumRollSlideAnimationStartedAt: TimeInterval?
+
+    /// ドラムロールアニメーション完了後にスライド状態・遷移モデルを自動クリーンアップする非同期タスク
+    @ObservationIgnored private var drumRollSlideCleanupTask: Task<Void, Never>?
+
+    /// ドラムロール経過時間算出用の単調増加時刻プロバイダ（通常稼働時は `ProcessInfo.processInfo.systemUptime`）
+    @ObservationIgnored private let uptimeProvider: @Sendable () -> TimeInterval
 
     /// アイコン型・キャプチャ表示型グリッドで現在適用中の 1 行あたり列数（上下矢印の行間移動計算に使用）
     public private(set) var gridColumnCount: Int = 1
@@ -499,6 +499,7 @@ public final class SwitcherViewModel {
     ///   - partialClipRetryDelay: パネル表示中・フォーカス遷移時の異常フレーム検知に対する 1 回限定リトライ待機時間（既定値は 380ms）
     ///   - stageManagerPreviewDebounceDuration: ステージマネージャ型のライブ前面表示発動前デバウンス時間（既定値は 180ms）
     ///   - normalPanelPresentationDelay: 通常スイッチャー起動後にパネルの実表示を開始するまでの遅延時間（既定値は 120ms）
+    ///   - uptimeProvider: ドラムロール経過時間計測に使用する単調増加時刻プロバイダ（既定値は `ProcessInfo.processInfo.systemUptime`）
     public init(
         windowService: any WindowServicing,
         hotKeyMonitor: any HotKeyMonitoring,
@@ -528,7 +529,8 @@ public final class SwitcherViewModel {
         spaceChangeCaptureCooldownDuration: Duration = WindowCaptureValidationPolicy.defaultSpaceChangeCooldownDuration,
         partialClipRetryDelay: Duration = WindowCaptureValidationPolicy.defaultPartialClipRetryDelay,
         stageManagerPreviewDebounceDuration: Duration = StageManagerPreviewPolicy.defaultPreviewDebounceDuration,
-        normalPanelPresentationDelay: Duration = SwitcherViewModel.defaultNormalPanelPresentationDelay
+        normalPanelPresentationDelay: Duration = SwitcherViewModel.defaultNormalPanelPresentationDelay,
+        uptimeProvider: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.windowService = windowService
         self.hotKeyMonitor = hotKeyMonitor
@@ -562,6 +564,7 @@ public final class SwitcherViewModel {
         self.partialClipRetryDelay = partialClipRetryDelay
         self.stageManagerPreviewDebounceDuration = stageManagerPreviewDebounceDuration
         self.normalPanelPresentationDelay = normalPanelPresentationDelay
+        self.uptimeProvider = uptimeProvider
 
         // 初期除外ルールが 1 件以上登録されている場合はキャプチャサービスへ即時同期する
         if !captureExclusionRules.isEmpty {
@@ -868,49 +871,28 @@ public final class SwitcherViewModel {
         launcherStageManagerPosition = position
     }
 
-    /// ドラムロールのスライドオフセットおよび退場・登場フェード状態を即座にリセットし、進行中の復帰アニメーションを無効化する
+    /// ドラムロールのスライドオフセットおよび退場・登場フェード状態を即座にリセットし、進行中の完了クリーンアップタスクを無効化する
     public func resetDrumRollSlideOffset() {
+        drumRollSlideCleanupTask?.cancel()
+        drumRollSlideCleanupTask = nil
         drumRollSlideToken &+= 1
         drumRollSlideStartOffsetY = 0
         drumRollSlideAnimationStartedAt = nil
-        drumRollSlideOffsetY = 0
         drumRollTransition = nil
-        drumRollTransitionProgress = 1.0
-    }
-
-    /// ドラムロールのスライド開始オフセットを設定し、対応する世代トークンを返す
-    /// - Parameter offsetY: 開始時の垂直オフセット（ポイント）
-    /// - Returns: このスライド要求を識別する世代トークン
-    public func beginDrumRollSlideOffset(_ offsetY: CGFloat) -> Int {
-        drumRollSlideToken &+= 1
-        drumRollSlideStartOffsetY = offsetY
-        drumRollSlideAnimationStartedAt = nil
-        drumRollSlideOffsetY = offsetY
-        drumRollTransitionProgress = 0.0
-        return drumRollSlideToken
-    }
-
-    /// 指定トークンが最新のスライド要求と一致する場合に限り、スライドオフセットを 0・フェード進捗を 1.0 へ遷移させる
-    /// - Parameter token: 発行済みのドラムロール世代トークン
-    public func completeDrumRollSlideOffsetIfCurrent(token: Int) {
-        guard drumRollSlideToken == token else { return }
-        drumRollSlideAnimationStartedAt = ProcessInfo.processInfo.systemUptime
-        drumRollSlideOffsetY = 0
-        drumRollTransitionProgress = 1.0
     }
 
     /// 指定トークンが最新のスライド要求と一致する場合に限り、アニメーション完了後のスライド追跡状態および一時退場カード参照を破棄する
     /// - Parameter token: 発行済みのドラムロール世代トークン
     public func finishDrumRollTransitionIfCurrent(token: Int) {
         guard drumRollSlideToken == token else { return }
+        drumRollSlideCleanupTask = nil
         drumRollSlideStartOffsetY = 0
         drumRollSlideAnimationStartedAt = nil
         drumRollTransition = nil
-        drumRollTransitionProgress = 1.0
     }
 
     /// 通常スイッチャーのステージマネージャ型における選択移動と同時にドラムロールの開始オフセットおよび退場・登場遷移モデルを同期設定する
-    /// `selectedIndex` 更新と同一フレームで状態を確定することで、1 フレームの逆戻りチラつきや連打時の移動途切れ・退場カード消失を防ぐ
+    /// Core Animation（`CALayer`）による単一ターン即時 GPU アニメーション投入に合わせ、開始時刻を即座に記録し完了後の自動クリーンアップを予約する
     /// - Parameters:
     ///   - direction: 移動方向（次へ: +1、前へ: -1）
     ///   - previousSelectedIndex: 移動直前の選択インデックス
@@ -951,13 +933,13 @@ public final class SwitcherViewModel {
             maxViewportHeight: maxViewportExtent,
             position: position
         )
-        // 次へ（+1）時は新しい並びを上方向へスライドさせるため +step から 0 へ戻す
-        // 前へ（-1）時は新しい並びを下方向へスライドさせるため -step から 0 へ戻す
+        // 次へ（+1）時は新しい並びを上方向／左方向へスライドさせるため +step から 0 へ戻す
+        // 前へ（-1）時は新しい並びを下方向／右方向へスライドさせるため -step から 0 へ戻す
         let stepOffset: CGFloat = direction > 0
             ? nextLayout.forwardStepDistance
             : -nextLayout.backwardStepDistance
-        let now = ProcessInfo.processInfo.systemUptime
-        let elapsed = drumRollSlideAnimationStartedAt.map { now - $0 }
+        let now = uptimeProvider()
+        let elapsed = drumRollSlideAnimationStartedAt.map { max(now - $0, 0) }
         let previousRemainingOffset = SwitcherStageManagerLayout.estimatedRemainingDrumRollOffset(
             previousStartOffset: drumRollSlideStartOffsetY,
             elapsedTime: elapsed
@@ -975,13 +957,20 @@ public final class SwitcherViewModel {
             resolvedSlideOffset: resolvedOffset
         )
 
+        drumRollSlideCleanupTask?.cancel()
         drumRollSlideToken &+= 1
+        let activeToken = drumRollSlideToken
         drumRollSlideStartOffsetY = resolvedOffset
-        drumRollSlideAnimationStartedAt = nil
-        drumRollSlideOffsetY = resolvedOffset
+        drumRollSlideAnimationStartedAt = now
         drumRollTransition = transition
-        // 超過時で transition == nil の場合も上下端通過カードの縮小ロールを同期補間するため、スライド発生時は進捗 0.0 から開始する
-        drumRollTransitionProgress = (transition == nil && resolvedOffset == 0) ? 1.0 : 0.0
+
+        // GPU アニメーション完了後にスライド状態・一時遷移モデルが不要に残留しないよう自動クリーンアップを予約する
+        let cleanupDelay = Duration.seconds(SwitcherStageManagerLayout.drumRollSlideDuration + 0.02)
+        drumRollSlideCleanupTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: cleanupDelay)
+            guard !Task.isCancelled else { return }
+            self?.finishDrumRollTransitionIfCurrent(token: activeToken)
+        }
     }
 
     /// 権限剥奪・監視停止・アプリ終了時に進行中のキャプチャタスク・切り替え待機タスクを即座にキャンセルしキャッシュを全破棄する

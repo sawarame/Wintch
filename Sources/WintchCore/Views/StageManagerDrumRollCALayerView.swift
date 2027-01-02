@@ -463,6 +463,44 @@ internal enum StageManagerDrumRollCALayerGeometry {
         return presentedOrPreviousAxis
     }
 
+    /// ドラムロール退場カードのアニメーション開始・目標主軸座標を解決する
+    /// 直前まで画面上に存在していた実レイヤーの主軸座標（`previousPresentedAxis`）が取得できる場合は、
+    /// それを開始位置として優先利用し、他カード上へワープ出現して横切る現象を構造的に防止する
+    /// - Parameters:
+    ///   - previousPresentedAxis: 直前のステップで実表示されていた退場対象ノードの主軸座標（未存在時は nil）
+    ///   - transitionTargetAxis: `SwitcherStageManagerDrumRollTransition.exitingCardTargetY` の算出目標座標
+    ///   - startSlideOffset: 現在ステップの開始スライドオフセット（次へ: 正、前へ: 負）
+    ///   - stepDistance: 現在レイアウトにおける 1 ステップの基準移動距離（正値）
+    ///   - direction: 移動方向（次へ: +1、前へ: -1）
+    /// - Returns: 退場アニメーションの開始主軸座標および目標主軸座標のタプル
+    static func resolveExitingCardAxisRange(
+        previousPresentedAxis: CGFloat?,
+        transitionTargetAxis: CGFloat,
+        startSlideOffset: CGFloat,
+        stepDistance: CGFloat,
+        direction: Int
+    ) -> (start: CGFloat, target: CGFloat) {
+        guard let previousPresentedAxis, previousPresentedAxis.isFinite else {
+            return (
+                start: transitionTargetAxis + startSlideOffset,
+                target: transitionTargetAxis
+            )
+        }
+
+        let safeStep = max(abs(stepDistance), 1)
+        let targetAxis: CGFloat
+        if direction > 0 {
+            // 次へ移動（先頭端へ押し出し）時は必ず実表示位置から先頭外側方向へ最低 1 ステップ押し出す
+            targetAxis = min(transitionTargetAxis, previousPresentedAxis - safeStep)
+        } else if direction < 0 {
+            // 前へ移動（末尾端へ押し出し）時は必ず実表示位置から末尾外側方向へ最低 1 ステップ押し出す
+            targetAxis = max(transitionTargetAxis, previousPresentedAxis + safeStep)
+        } else {
+            targetAxis = transitionTargetAxis
+        }
+        return (start: previousPresentedAxis, target: targetAxis)
+    }
+
     /// スポットライトアクセントバーの描画矩形を算出する
     /// - Parameters:
     ///   - spotlight: 計算済みのスポットライトジオメトリ
@@ -1213,6 +1251,13 @@ internal final class StageManagerDrumRollHostView: NSView {
         exitingTransitionNodes.count + (enteringCompositeNode != nil ? 1 : 0)
     }
 
+    /// テスト検証用：直近で生成した退場カード合成ノードのウィンドウ ID とアニメーション開始・目標主軸座標
+    internal private(set) var latestExitingCardAnimationAxisRangeForTesting: (
+        windowID: String,
+        start: CGFloat,
+        target: CGFloat
+    )?
+
     /// テスト検証用：現在表示中の終了スピナー数
     internal var activeClosingSpinnerCountForTesting: Int {
         captureCardNodes.values.compactMap(\.closingSpinner).count
@@ -1748,6 +1793,17 @@ internal final class StageManagerDrumRollHostView: NSView {
         }
 
         // 5. 各ウィンドウカード（背面 3D キャプチャ層 ＋ 前面 2D オーバーレイ層）を更新・GPU アニメーション投入する
+        // 退場カードの開始位置を直前の実表示位置へ整合させるため、通常ノードのモデル座標を上書きする前に全既存ノードの実主軸位置を退避する
+        var previousCardAxisByWindowID: [String: CGFloat] = [:]
+        previousCardAxisByWindowID.reserveCapacity(captureCardNodes.count)
+        for (windowID, node) in captureCardNodes {
+            previousCardAxisByWindowID[windowID] = currentPresentedAxisOrigin(
+                for: node.slotLayer,
+                fallback: node.lastAxisOrigin,
+                position: position
+            )
+        }
+
         var activeWindowIDs: Set<String> = []
         var nextHitTestCards: [HitTestCardEntry] = []
         let cardExtent = SwitcherStageManagerLayout.cardAxisExtent(for: position)
@@ -1950,6 +2006,7 @@ internal final class StageManagerDrumRollHostView: NSView {
             spawnCompositeTransitionNodes(
                 transition: activeTransition,
                 startSlideOffset: startSlideOffset,
+                previousCardAxisByWindowID: previousCardAxisByWindowID,
                 snapshot: snapshot,
                 duration: slideDuration,
                 timingFunction: easeOutTiming,
@@ -2541,9 +2598,18 @@ internal final class StageManagerDrumRollHostView: NSView {
     }
 
     /// 退場カードおよび個別フェードイン中の登場カードを単一合成ノード（`allowsGroupOpacity = true`）で生成し GPU アニメーションさせる
+    /// - Parameters:
+    ///   - transition: 適用するドラムロール遷移モデル
+    ///   - startSlideOffset: 現在ステップの開始スライドオフセット
+    ///   - previousCardAxisByWindowID: 同一ステップで通常ノードを更新する直前の各ウィンドウ実表示主軸座標マップ
+    ///   - snapshot: 現在の描画スナップショット
+    ///   - duration: アニメーション時間（秒）
+    ///   - timingFunction: タイミング関数
+    ///   - scale: バッキングスケール
     private func spawnCompositeTransitionNodes(
         transition: SwitcherStageManagerDrumRollTransition,
         startSlideOffset: CGFloat,
+        previousCardAxisByWindowID: [String: CGFloat],
         snapshot: StageManagerDrumRollRenderSnapshot,
         duration: TimeInterval,
         timingFunction: CAMediaTimingFunction,
@@ -2560,8 +2626,23 @@ internal final class StageManagerDrumRollHostView: NSView {
             let token = transitionNodeToken
             let windowID = exitingCard.result.entry.id
             let isMultiGroup = !transition.exitingCardPresentation.showsOverlayAppIcon
-            let targetAxis = transition.exitingCardTargetY
-            let startAxis = targetAxis + startSlideOffset
+            let stepDistance = snapshot.lastSelectionStepDirection >= 0
+                ? snapshot.layout.forwardStepDistance
+                : snapshot.layout.backwardStepDistance
+            let exitingAxisRange = StageManagerDrumRollCALayerGeometry.resolveExitingCardAxisRange(
+                previousPresentedAxis: previousCardAxisByWindowID[windowID],
+                transitionTargetAxis: transition.exitingCardTargetY,
+                startSlideOffset: startSlideOffset,
+                stepDistance: stepDistance,
+                direction: snapshot.lastSelectionStepDirection
+            )
+            let startAxis = exitingAxisRange.start
+            let targetAxis = exitingAxisRange.target
+            latestExitingCardAnimationAxisRangeForTesting = (
+                windowID: windowID,
+                start: startAxis,
+                target: targetAxis
+            )
             let targetSlotRect = StageManagerDrumRollCALayerGeometry.cardSlotFrame(
                 axisOrigin: targetAxis,
                 isMultiWindowGroup: isMultiGroup,
@@ -2865,6 +2946,7 @@ internal final class StageManagerDrumRollHostView: NSView {
             node.slotLayer.removeFromSuperlayer()
         }
         exitingTransitionNodes.removeAll()
+        latestExitingCardAnimationAxisRangeForTesting = nil
 
         if let entering = enteringCompositeNode {
             entering.slotLayer.removeAllAnimations()
